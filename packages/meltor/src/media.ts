@@ -1,0 +1,141 @@
+/** Reading and converting media files with the engine's ffmpeg. */
+import { spawn } from "node:child_process";
+import type { ClipOutput, VideoFormat } from "./clip.ts";
+import type { Engine } from "./engine.ts";
+import { MeltorError } from "./errors.ts";
+import { exec, lastLines, must } from "./process.ts";
+import { rate, type Rate } from "./time.ts";
+
+export interface MediaInfo {
+  /** Seconds, 0 for a still image. */
+  duration: number;
+  audio: boolean;
+  video?: { codec: string; width: number; height: number; fps: Rate; transfer: string; matrix: string; pixelFormat: string; alpha: boolean; image: boolean };
+}
+
+const IMAGE_CODECS = new Set(["png", "mjpeg", "webp", "bmp", "tiff", "jpegxl", "svg", "exr"]);
+const fraction = (s: string | undefined): Rate => { const [n, d] = (s ?? "0/1").split("/").map(Number); return [n || 0, d || 1]; };
+
+export async function probe(engine: Engine, file: string): Promise<MediaInfo> {
+  const r = await exec(engine.ffprobe, ["-v", "error", "-show_streams", "-show_format", "-of", "json", file]);
+  if (r.code) throw new MeltorError(`${file} can't be read as media:\n${lastLines(r.stderr, 3)}`);
+  interface Stream { codec_type: string; codec_name: string; width: number; height: number; r_frame_rate: string; avg_frame_rate: string; color_transfer?: string; color_space?: string; pix_fmt?: string; duration?: string; tags?: Record<string, string>; disposition?: { attached_pic?: number } }
+  const info = JSON.parse(r.stdout.toString()) as { streams?: Stream[]; format?: { duration?: string; format_name?: string } };
+  const v = info.streams?.find((s) => s.codec_type === "video" && !s.disposition?.attached_pic), pix = v?.pix_fmt ?? "";
+  const image = !!v && /(^|,)(image2|\w+_pipe)(,|$)/.test(info.format?.format_name ?? "") && IMAGE_CODECS.has(v.codec_name);
+  const a = info.streams?.some((s) => s.codec_type === "audio") ?? false;
+  if (!v && !a) throw new MeltorError(`${file} has no picture and no sound`);
+  return {
+    duration: image ? 0 : Number(v?.duration ?? info.format?.duration ?? 0), audio: a,
+    ...(v ? { video: {
+      codec: v.codec_name, width: v.width, height: v.height, fps: fraction(v.r_frame_rate), transfer: v.color_transfer ?? "unknown", matrix: v.color_space ?? "unknown", pixelFormat: pix, image,
+      alpha: /^(yuva|rgba|bgra|argb|abgr|gbrap|ya\d|pal8)/.test(pix) || v.tags?.["alpha_mode"] === "1",
+    } } : {}),
+  };
+}
+
+export async function countFrames(engine: Engine, file: string): Promise<number> {
+  const r = await exec(engine.ffprobe, ["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", file]);
+  const n = parseInt(r.stdout.toString(), 10);
+  return Number.isNaN(n) ? -1 : n;
+}
+
+// Rec.709 to HLG with SDR white at 203 nits (BT.2408), the way HLG editors place graphics.
+const TO_HLG = "format=gbrpf32le,zscale=tin=bt709:pin=bt709:min=bt709:rin=tv:t=arib-std-b67:p=bt2020:m=bt2020nc:r=tv:npl=203:dither=error_diffusion,format=yuv420p10le";
+// The same for pictures with straight alpha (RGB in, RGB out): zscale leaves the alpha plane alone.
+const TO_HLG_ALPHA = "format=gbrap16le,zscale=tin=bt709:pin=bt709:min=gbr:rin=pc:t=arib-std-b67:p=bt2020:m=gbr:r=pc:npl=203,format=gbrap16le";
+/**
+ * MLT hands pictures with transparency to movit as Rec.709 primaries, and movit converts them to BT.2020 in what it takes
+ * for linear light: the HLG signal through the Rec.709 camera curve. So this writes the clip through the inverse of that.
+ * (zscale can't: its bt709 is the display curve, gamma 2.4, which leaves saturated colours off by up to 5 %.)
+ */
+const MOVIT_ALPHA = (() => {
+  const all = (f: string) => `lutrgb=r='${f}':g='${f}':b='${f}'`, v = "val/maxval";
+  return ["format=gbrap16le", all(`maxval*if(lt(${v},0.081),${v}/4.5,pow((${v}+0.099)/1.099,1/0.45))`),
+    "colorchannelmixer=rr=1.6605:rg=-0.5876:rb=-0.0728:gr=-0.1246:gg=1.1329:gb=-0.0083:br=-0.0182:bg=-0.1006:bb=1.1187",
+    all(`maxval*if(lt(${v},0.018),${v}*4.5,1.099*pow(${v},0.45)-0.099)`),
+    "setparams=color_primaries=bt709:color_trc=arib-std-b67:colorspace=gbr:range=pc", "zscale=m=bt2020nc:r=tv", "format=yuva444p12le"].join(",");
+})();
+const HLG_ALPHA_IN = "zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=tv:p=bt2020:t=arib-std-b67:m=gbr:r=pc,";
+
+const PRORES = (primaries: string) => ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p12le",
+  "-color_primaries", primaries, "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", "-color_range", "tv"];
+const HEVC = (hlg: boolean) => ["-c:v", "hevc_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "16", "-b:v", "0", "-pix_fmt", "p010le",
+  ...(hlg ? ["-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67"]
+    : ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]), "-color_range", "tv", "-tag:v", "hvc1"];
+
+export interface Conversion {
+  /** `matrix`: how to read a file that doesn't say its YUV matrix. */
+  source: Pick<ClipOutput, "color" | "alpha"> & { fps: number | Rate; matrix?: "bt709" | "smpte170m" };
+  video: VideoFormat;
+  /** A file of the user's: take only this part of it, keep its sound, and go by its timestamps (it may have a variable rate). */
+  part?: { from: number; frames: number };
+}
+
+const close = (a: Rate, b: Rate, tolerance: number) => Math.abs((a[0] * b[1]) / (a[1] * b[0]) - 1) < tolerance;
+
+/** Can the timeline use this file as it is? */
+export function fits({ source, video }: Conversion): boolean {
+  return source.color === video.color && !source.matrix && !(source.alpha && video.color === "hlg") && close(rate(source.fps), video.fps, 1e-6);
+}
+
+/** Rewrite a clip in the video's colour space and frame rate. Rates within 0.2 % (60 and 59.94) keep every frame. */
+export async function convert(engine: Engine, input: string, out: string, c: Conversion): Promise<void> {
+  const { source, video } = c, [n, d] = video.fps;
+  if (source.color === "hlg" && video.color === "sdr") throw new MeltorError(`${input} is HLG but the video is SDR. Set color: "hlg" in video(), or convert the file first`);
+  const time = !c.part && close(rate(source.fps), video.fps, 0.002) ? `setpts=N*${d}/${n}/TB` : `fps=${n}/${d},setpts=N*${d}/${n}/TB`;
+  const color = source.color === video.color ? (source.alpha && video.color === "hlg" ? HLG_ALPHA_IN + MOVIT_ALPHA : (video.color === "sdr" && !source.alpha ? "scale=out_color_matrix=bt709:out_range=tv" : "null"))
+    : source.alpha ? `${TO_HLG_ALPHA},${MOVIT_ALPHA}` : TO_HLG;
+  const codec = source.alpha ? PRORES("bt709") : HEVC(video.color === "hlg");
+  if (source.alpha && video.color === "sdr") codec.splice(codec.indexOf("arib-std-b67"), 1, "bt709"), codec.splice(codec.indexOf("bt2020nc"), 1, "bt709");
+  const part = c.part && { in: ["-ss", String(c.part.from)], out: ["-map", "0:a:0?", "-c:a", "pcm_s24le", "-frames:v", String(c.part.frames), "-t", String((c.part.frames * d) / n)] };
+  await must(`converting ${input}`, engine.ffmpeg, ["-v", "error", "-y", ...(part?.in ?? []), "-i", input,
+    "-filter_complex", `[0:v:0]${source.matrix ? `setparams=colorspace=${source.matrix},` : ""}${time},${color}[v]`, "-map", "[v]", "-r", `${n}/${d}`, ...codec, ...(part?.out ?? ["-an"]), out]);
+}
+
+/** One still picture (sRGB PNG) of a clip as a video of one frame, coloured like the rendered clip. MLT holds that frame. */
+export async function stillClip(engine: Engine, png: string, out: string, output: ClipOutput, video: VideoFormat): Promise<void> {
+  if (output.color === "hlg") throw new MeltorError("a still of an HLG clip is not supported");
+  await convert(engine, png, out, { source: { color: "sdr", alpha: !!output.alpha, fps: video.fps }, video, part: { from: 0, frames: 1 } });
+}
+
+const W = 480, H = 270, BLOCK = 12;
+
+/**
+ * Seconds [from, to] where the picture has a solid block of pure black: what a browser leaves when it hands over a
+ * screenshot before every tile is painted. The frame count is right then, and a few stills miss it, so this reads every frame.
+ */
+export async function blackBlocks(engine: Engine, file: string, fps: Rate): Promise<[number, number][]> {
+  const p = spawn(engine.ffmpeg, ["-nostdin", "-v", "error", "-i", file, "-an", "-vf", `scale=${W}:${H}:flags=neighbor,format=gray`, "-f", "rawvideo", "-"], { stdio: ["ignore", "pipe", "pipe"] });
+  const closed = new Promise<number>((done) => p.on("close", (c) => done(c ?? 1)));
+  let err = "", rest: Buffer = Buffer.alloc(0), n = 0;
+  p.stderr.on("data", (x) => { err += x; });
+  const runs: [number, number][] = [];
+  for await (const chunk of p.stdout as AsyncIterable<Buffer>) {
+    rest = rest.length ? Buffer.concat([rest, chunk]) : chunk;
+    let at = 0;
+    for (; rest.length - at >= W * H; at += W * H, n++) {
+      if (!hasBlock(rest.subarray(at, at + W * H))) continue;
+      const last = runs.at(-1);
+      if (last && n - last[1] <= 3) last[1] = n; else runs.push([n, n]);
+    }
+    rest = rest.subarray(at);
+  }
+  if (await closed || !n) throw new MeltorError(`${file} could not be read:\n${lastLines(err)}`);
+  return runs.map(([a, b]) => [(a * fps[1]) / fps[0], ((b + 1) * fps[1]) / fps[0]]);
+}
+
+/** Is there a BLOCK x BLOCK square of black? `side[x]` is the largest black square whose lower right corner is here. */
+export function hasBlock(gray: Uint8Array): boolean {
+  const side = new Uint16Array(W + 1);
+  for (let y = 0; y < H; y++) {
+    let diagonal = 0;
+    for (let x = 1; x <= W; x++) {
+      const above = side[x]!;
+      side[x] = gray[y * W + x - 1]! <= 1 ? Math.min(above, side[x - 1]!, diagonal) + 1 : 0;
+      if (side[x]! >= BLOCK) return true;
+      diagonal = above;
+    }
+  }
+  return false;
+}

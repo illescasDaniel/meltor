@@ -1,0 +1,188 @@
+/** Timeline and change detection with a small plugin that draws test patterns with the engine's ffmpeg (no graphics card). */
+import assert from "node:assert/strict";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test, type TestContext } from "node:test";
+import type { Clip } from "../src/clip.ts";
+import { Clips } from "../src/clips.ts";
+import { type Engine, findEngine } from "../src/engine.ts";
+import { must } from "../src/process.ts";
+import type { Project } from "../src/project.ts";
+import { Timeline } from "../src/timeline.ts";
+import { type Build, video } from "../src/video.ts";
+
+let engine: Engine | undefined, dir = "", renders: string[] = [];
+try { engine = findEngine(); } catch { /* the tests below are skipped */ }
+const skip = engine ? false : "the engine is not installed (meltor setup)";
+const lock = async () => ({ release: async () => {} });
+
+before(async () => {
+  dir = await mkdtemp(join(tmpdir(), "meltor-test-"));
+  if (!engine) return;
+  await writeFile(join(dir, "scene.txt"), "one");
+  await ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2", "-f", "lavfi", "-i", "sine=d=2"], "sound.mp4");
+  await ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=1"], "silent.mp4");
+  await must("tone", engine.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=d=2", join(dir, "tone.wav")]);
+  await must("picture", engine.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64", "-frames:v", "1", join(dir, "picture.png")]);
+});
+after(() => rm(dir, { recursive: true, force: true }));
+
+const TAGS = ["-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"];
+const ffmpeg = (args: string[], out: string) => must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-y", ...args, "-c:v", "mpeg4", ...TAGS, join(dir, out)]);
+
+function pattern(o: Partial<Clip> & { source?: string; frames?: number; options?: object } = {}): Clip {
+  const { source = "testsrc2=s=320x180:r=30", frames = 30, ...rest } = o;
+  return {
+    name: "pattern", plugin: "test 1", file: "scene.txt", gpu: false, inputs: () => ["scene.txt"],
+    output: { width: 320, height: 180, frames, color: "sdr" },
+    render: async (out) => { renders.push(rest.name ?? "pattern"); await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", source, "-frames:v", String(frames), "-c:v", "mpeg4", ...TAGS, out]); },
+    ...rest,
+  };
+}
+
+/** Like `meltor video.ts --mlt`, without the checks of the finished project. */
+async function run(build: Build, { force = false, dry = false } = {}): Promise<{ project: Project; rendered: string[]; why: string[]; log: string[]; clips: Clips }> {
+  const v = await video({ size: [320, 180], fps: 30 }, build).load(), log: string[] = [];
+  renders = [];
+  const clips = new Clips({ engine: engine!, dir, work: join(dir, ".meltor"), video: v.format, log: (l) => log.push(l) });
+  const timeline = new Timeline(v, dir, engine!, clips);
+  await timeline.open();
+  const jobs = [...timeline.jobs.values()], why = jobs.map((j) => (j.done ? "current" : j.why));
+  if (!dry) await clips.render(jobs, lock, () => force);
+  return { project: await timeline.build({ lock, dry }), rendered: renders, why, log, clips };
+}
+const fresh = async (t: TestContext) => { await rm(join(dir, ".meltor"), { recursive: true, force: true }); t.after(() => writeFile(join(dir, "scene.txt"), "one")); };
+const one = (c = pattern()): Build => (v) => { v.track("a").add(c); };
+
+test("an unchanged clip is not rendered again; a changed input is, and going back finds the old one", { skip }, async (t) => {
+  await fresh(t);
+  assert.deepEqual((await run(one())).rendered, ["pattern"]);
+  assert.deepEqual((await run(one())).rendered, []);
+  await writeFile(join(dir, "scene.txt"), "two");
+  const second = await run(one());
+  assert.deepEqual([second.rendered, second.why], [["pattern"], ["changed: scene.txt"]]);
+  await writeFile(join(dir, "scene.txt"), "one");
+  assert.deepEqual((await run(one())).rendered, []);
+  assert.deepEqual((await run(one(), { force: true })).rendered, ["pattern"]);
+});
+
+test("options and the plugin's version decide too", { skip }, async (t) => {
+  await fresh(t);
+  await run(one());
+  assert.match((await run(one(pattern({ options: { props: { x: 1 } } })))).why[0]!, /options/);
+  assert.deepEqual((await run(one(pattern({ plugin: "test 2" })))).rendered, ["pattern"]);
+});
+
+test("the timeline's length matters only to clips that look at it", { skip }, async (t) => {
+  await fresh(t);
+  const cut = (duration: number, c: Clip): Build => (v) => { v.track("a").add(c, { duration }); };
+  await run(cut(1, pattern()));
+  assert.deepEqual((await run(cut(0.5, pattern()))).rendered, []);
+  const asks = () => pattern({ output: (ctx) => ({ width: 320, height: 180, frames: ctx.frames!, color: "sdr" }), render: async (out, ctx) => pattern({ frames: ctx.frames! }).render(out, ctx) });
+  await run(cut(1, { ...asks(), name: "asks" }));
+  assert.deepEqual((await run(cut(1, { ...asks(), name: "asks" }))).rendered, []);
+  assert.deepEqual((await run(cut(0.5, { ...asks(), name: "asks" }))).rendered, ["pattern"]);
+});
+
+test("a finished file that is gone or cut short is rendered again", { skip }, async (t) => {
+  await fresh(t);
+  const file = async () => join(dir, ".meltor/clips", (await readdir(join(dir, ".meltor/clips"))).find((f) => f.endsWith(".mp4"))!);
+  await run(one());
+  await rm(await file());
+  assert.match((await run(one())).why[0]!, /is gone/);
+  await truncate(await file(), 1000);
+  const again = await run(one());
+  assert.match(again.why[0]!, /not the one Meltor wrote/);
+  assert.deepEqual(again.rendered, ["pattern"]);
+});
+
+test("a render that fails or is interrupted never counts as finished", { skip }, async (t) => {
+  await fresh(t);
+  const half = pattern({ render: async (out) => { await writeFile(out, "half a file"); throw new Error("power cut"); } });
+  await assert.rejects(run(one(half)), /clip "pattern" \(scene\.txt\) was not rendered: power cut/);
+  assert.deepEqual((await run(one(), { dry: true })).why, ["not rendered yet"]);
+  await run(one());
+  await writeFile(join(dir, "scene.txt"), "two");
+  await assert.rejects(run(one(half)), /power cut/);
+  await assert.rejects(run(one(pattern({ render: () => Promise.reject(new Error("still broken")) }))), /still broken/); // and not the old clip
+});
+
+test("an input that changes during the render is an error", { skip }, async (t) => {
+  await fresh(t);
+  const edited = pattern({ render: async (out, ctx) => { await pattern().render(out, ctx); await appendFile(join(dir, "scene.txt"), "!"); } });
+  await assert.rejects(run(one(edited)), /scene\.txt changed while it rendered/);
+});
+
+test("missing files are named with their place on the timeline", { skip }, async () => {
+  await assert.rejects(run((v) => { v.track("a").add("gone.mp4", { start: 2 }); v.voice("me", [{ path: "gone.wav", duration: 1 }]); }), /2 files are missing:\n.*gone\.mp4 \(track "a", clip 1 at 2 s\)\n.*gone\.wav \(voice "me", cut 1\)/);
+  await assert.rejects(run(one(pattern({ inputs: () => ["nope.txt"] }))), /clip "pattern" \(scene\.txt\) needs .*nope\.txt, which does not exist/);
+});
+
+test("a wrong number of frames is an error", { skip }, async (t) => {
+  await fresh(t);
+  await assert.rejects(run(one(pattern({ output: { width: 320, height: 180, frames: 31, color: "sdr" } }))), /wrote 30 frames instead of 31/);
+});
+
+test("black blocks: one more try, then an error unless they are allowed", { skip }, async (t) => {
+  await fresh(t);
+  const black = { source: "testsrc2=s=320x180:r=30,drawbox=x=100:y=50:w=60:h=60:color=black:t=fill" };
+  await assert.rejects(run(one(pattern(black))), /solid black blocks at 0\.00-1\.00 s, the same in two renders.*allowBlack/);
+  assert.equal(renders.length, 2);
+  await assert.rejects(run(one(pattern(black))), /it had black blocks/);
+  assert.equal(renders.length, 0);
+  const { rendered } = await run(one(pattern({ ...black, allowBlack: true })));
+  assert.deepEqual(rendered, []); // it was looked at and accepted: no need to render it again
+});
+
+test("one clip used twice is rendered once", { skip }, async (t) => {
+  await fresh(t);
+  const { rendered, project } = await run((v) => { v.track("a").add(pattern()).add(pattern()); });
+  assert.deepEqual([rendered, project.length], [["pattern"], 60]);
+});
+
+test("clips follow each other; order of adding does not matter with a start", { skip }, async () => {
+  const { project } = await run((v) => { v.track("a").add("silent.mp4", { start: 2 }).add("sound.mp4", { start: 0, duration: 1.5 }).add("picture.png", { duration: 0.5 }); });
+  assert.deepEqual(project.tracks[0]!.entries.map((e) => [e.start, e.b - e.a + 1]), [[60, 30], [0, 45], [45, 15]]);
+});
+
+test("timing errors say what to do", { skip }, async () => {
+  const at = (o: object, file = "silent.mp4") => run((v) => { v.track("a").add(file, o); });
+  await assert.rejects(at({ duration: 3 }), /track "a", clip 1 \(silent\.mp4\): it needs 3 s of source, which is 1 s long.*hold: true/);
+  assert.equal((await at({ duration: 3, hold: true })).project.length, 90);
+  await assert.rejects(at({}, "picture.png"), /an image needs a duration/);
+  await assert.rejects(at({ from: 5 }), /nothing is left after 5 s/);
+  await assert.rejects(at({ audio: true }), /silent\.mp4 has no sound/);
+  await assert.rejects(at({}, "tone.wav"), /only sound/);
+  await assert.rejects(run((v) => { v.track("a").add("silent.mp4").add("sound.mp4", { start: 0.5 }); }), /clip 2 at 0\.5 s \(sound\.mp4\): it is on screen from 0\.5 to 2\.5 s, but track "a", clip 1 \(silent\.mp4\)/);
+  await assert.rejects(run((v) => { v.voice("me", [{ path: "tone.wav", duration: 3 }]); }), /voice "me", cut 1 \(tone\.wav\): it needs 3 s/);
+});
+
+test("the camera's own sound is off when the voice track uses it", { skip }, async () => {
+  const sound = async (build: Build) => /<producer id="p1".*?<\/producer>/s.exec((await run(build)).project.toXml())![0].includes("audio_index");
+  assert.equal(await sound((v) => { v.track("a").add("sound.mp4"); }), false);
+  assert.equal(await sound((v) => { v.track("a").add("sound.mp4"); v.voice("me", [{ path: "sound.mp4", duration: 1 }]); }), true);
+  assert.equal(await sound((v) => { v.track("a").add("sound.mp4", { audio: false }); }), true);
+});
+
+test("a length only the render can tell", { skip }, async (t) => {
+  await fresh(t);
+  const unknown = pattern({ output: { width: 320, height: 180, color: "sdr" } });
+  await assert.rejects(run(one(unknown), { dry: true }), /known only after it is rendered/);
+  const { project } = await run((v) => { v.track("a").add(unknown).add("silent.mp4"); });
+  assert.deepEqual(project.tracks[0]!.entries.map((e) => e.start), [0, 30]);
+});
+
+test("folders are inputs, without node_modules", { skip }, async (t) => {
+  await fresh(t);
+  await mkdir(join(dir, "data/node_modules"), { recursive: true });
+  await writeFile(join(dir, "data/a.json"), "1");
+  await writeFile(join(dir, "data/node_modules/x"), "1");
+  const c = pattern({ inputs: () => ["data"] });
+  await run(one(c));
+  await writeFile(join(dir, "data/node_modules/x"), "2");
+  assert.deepEqual((await run(one(c))).rendered, []);
+  await writeFile(join(dir, "data/b.json"), "1");
+  assert.match((await run(one(c))).why[0]!, /changed: data\/b\.json/);
+  assert.ok(JSON.parse(await readFile(join(dir, ".meltor/hashes.json"), "utf8")));
+});

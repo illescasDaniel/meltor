@@ -1,0 +1,110 @@
+/** Remotion scenes as clips, Three.js inside Remotion included. Remotion itself is the user's own install. */
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { availableParallelism } from "node:os";
+import { dirname, join, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { type Clip, MeltorError, type PlanContext, rate, type RenderContext } from "meltor";
+import { isSoftware, requireGpu, sceneCache, SceneFile, type SceneMeta, type SceneOptions } from "meltor/browser";
+
+export type { SceneMeta };
+
+export interface RemotionOptions extends SceneOptions {
+  /** Browser tabs that draw at the same time. Default: 8, or 4 for scenes with Three.js, which fill the graphics memory. */
+  tabs?: number;
+}
+
+const HERE = fileURLToPath(import.meta.url);
+
+/** The user's copy of a package: near the scene first, then near the video, then near this plugin. */
+function locate(name: string, scene: SceneFile, ctx: PlanContext): string {
+  for (const from of [scene.file(ctx), join(ctx.dir, "x"), join(process.cwd(), "x"), HERE]) {
+    try { return createRequire(from).resolve(name); } catch { /* next */ }
+  }
+  throw new MeltorError(`${name.replace(/\/package\.json$/, "")} is not installed. Remotion is not part of Meltor (it has its own licence, https://remotion.dev/license): npm install remotion @remotion/bundler @remotion/renderer react react-dom`);
+}
+
+/**
+ * A Remotion scene: a .tsx file whose default export is the component. Length and size come from `duration` in add(), or
+ * from `export const meta = { duration: 5, width, height, alpha }` in the scene. `useVideoConfig()` has the final values,
+ * and the component gets `props`.
+ */
+export function remotion(path: string, options: RemotionOptions = {}): Clip {
+  const { tabs, ...shared } = options, scene = new SceneFile(path, shared);
+  let three = false;
+  const base = scene.clip({
+    name: "meltor-plugin-remotion", url: import.meta.url,
+    files: (ctx) => ["remotion/package.json", "@remotion/renderer/package.json", "@remotion/bundler/package.json"].map((p) => locate(p, scene, ctx)),
+  });
+  return {
+    ...base,
+    inputs: async (ctx) => {
+      const files = await base.inputs(ctx);
+      three = files.some((f) => f.includes(`${sep}node_modules${sep}three${sep}`));
+      return files;
+    },
+    render: (out, ctx) => draw(scene, ctx, out, { tabs: tabs ?? Math.min(three ? 4 : 8, Math.max(1, availableParallelism() - 2)) }),
+    still: (second, out, ctx) => draw(scene, ctx, out, { second }),
+  };
+}
+
+async function draw(scene: SceneFile, ctx: RenderContext, out: string, { second, tabs = 1 }: { second?: number; tabs?: number }): Promise<void> {
+  const { output } = ctx, [n, d] = rate(output.fps), fps = n / d, frames = output.frames!, still = second !== undefined, browserExecutable = ctx.browser();
+  if (!still) await requireGpu(browserExecutable);
+  const load = async <T>(name: string): Promise<T> => { const m = await import(pathToFileURL(locate(name, scene, ctx)).href) as T & { default?: T }; return "default" in m && m.default && Object.keys(m).length <= 2 ? m.default : m; };
+  const { bundle } = await load<typeof import("@remotion/bundler")>("@remotion/bundler");
+  const { openBrowser, renderMedia, renderStill, selectComposition } = await load<typeof import("@remotion/renderer")>("@remotion/renderer");
+
+  const file = scene.file(ctx), dir = sceneCache(ctx, file, `remotion-${process.pid}`), entry = join(dir, "entry.jsx"), props = scene.options.props ?? {};
+  await mkdir(dir, { recursive: true });
+  await writeFile(entry, `import React from "react";
+import { Composition, registerRoot } from "remotion";
+import * as module from ${JSON.stringify(file)};
+const scene = { ...module };
+const gl = document.createElement("canvas").getContext("webgl"), info = gl?.getExtension("WEBGL_debug_renderer_info");
+console.log("[meltor gl] " + (gl ? gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) : "none"));
+gl?.getExtension("WEBGL_lose_context")?.loseContext();
+if (typeof scene.default !== "function" && typeof scene.default !== "object") throw new Error("the scene must export a React component by default");
+registerRoot(() => React.createElement(Composition, { id: "scene", component: scene.default, width: ${output.width}, height: ${output.height}, fps: ${fps},
+  durationInFrames: ${frames}, defaultProps: ${JSON.stringify(props)}, calculateMetadata: scene.calculateMetadata }));
+`);
+  try {
+    const publicDir = await scene.stage(ctx, sceneCache(ctx, file, "public"));
+    const alias = scene.alias(ctx), folders = [...scene.modules(ctx, HERE)];
+    const override = <C extends { resolve?: object; resolveLoader?: object }>(c: C): C => ({
+      ...c,
+      resolve: { ...c.resolve, modules: ["node_modules", ...folders], alias: { ...(c.resolve as { alias?: object } | undefined)?.alias, ...alias } },
+      resolveLoader: { ...c.resolveLoader, modules: ["node_modules", ...folders] },
+    });
+    const serveUrl = await bundle({
+      entryPoint: entry, outDir: join(dir, "bundle"), publicDir, symlinkPublicDir: true, rspack: true, rootDir: dirname(file), ignoreRegisterRootWarning: true,
+      enableCaching: false, webpackOverride: override, rspackOverride: override,
+    }).catch((e: unknown) => { throw new MeltorError(`Remotion could not bundle ${file}: ${e instanceof Error ? e.message : String(e)}`); });
+
+    let renderer = "";
+    const onBrowserLog = ({ text, type }: { text: string; type: string }) => {
+      if (text.startsWith("[meltor gl] ")) renderer ||= text.slice(12);
+      else if (type === "error" || !/deprecated|THREE\.Clock|Download the React DevTools/.test(text)) ctx.log(`[scene] ${text.split("\n").slice(0, 4).join("\n")}`);
+    };
+    const chromiumOptions = { gl: "angle-egl" as const };
+    const browser = await openBrowser("chrome", { browserExecutable, chromiumOptions });
+    const common = { serveUrl, puppeteerInstance: browser, chromiumOptions, onBrowserLog, inputProps: props, logLevel: "error" as const, timeoutInMilliseconds: 90_000 };
+    try {
+      const found = await selectComposition({ ...common, id: "scene" });
+      // The timeline counts on these numbers, whatever calculateMetadata says.
+      const composition = { ...found, width: output.width, height: output.height, fps, durationInFrames: frames };
+      if (still) {
+        await renderStill({ ...common, composition, output: out, frame: Math.min(frames - 1, Math.max(0, Math.round(second * fps))), imageFormat: "png", overwrite: true });
+        return;
+      }
+      if (isSoftware(renderer || "none")) throw new MeltorError(`the scene would be drawn without the graphics card (${renderer || "no WebGL"})`);
+      let shown = 0;
+      await renderMedia({
+        ...common, composition, outputLocation: out, overwrite: true, muted: true, concurrency: Math.min(tabs, frames), offthreadVideoCacheSizeInBytes: 2 * 1024 ** 3,
+        ...(output.alpha ? { codec: "prores" as const, proResProfile: "4444" as const, imageFormat: "png" as const, pixelFormat: "yuva444p10le" as const }
+          : { codec: "h264" as const, crf: 12, imageFormat: "jpeg" as const, jpegQuality: 100, pixelFormat: "yuv420p" as const, colorSpace: "bt709" as const, x264Preset: "veryfast" as const }),
+        onProgress: ({ progress }) => { if (progress - shown >= 0.25 && progress < 1) ctx.log(`${Math.round((shown = Math.floor(progress * 4) / 4) * 100)} %`); },
+      });
+    } finally { await browser.close({ silent: true }); }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}

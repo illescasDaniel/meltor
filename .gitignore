@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.tsbuildinfo
+*.tgz
+.meltor/
+work/
+docs/brief.md
+examples/*/media/
+examples/*/out/
+examples/*/*.mp4
+examples/*/*.mkv
+packages/meltor/README.md

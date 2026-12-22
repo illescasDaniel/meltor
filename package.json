@@ -1,0 +1,19 @@
+{
+  "name": "meltor-repo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "author": "Daniel Illescas Romero",
+  "engines": { "node": ">=22.18" },
+  "workspaces": ["packages/*", "examples/*"],
+  "scripts": {
+    "build": "tsc -b packages/meltor packages/meltor-plugin-remotion packages/meltor-plugin-threejs packages/meltor-plugin-vhs",
+    "typecheck": "npm run build && tsc -p tsconfig.check.json",
+    "test": "node --test \"packages/*/test/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "7.1.2"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "meltor-plugin-remotion",
+  "version": "0.1.0",
+  "description": "Meltor plugin: Remotion scenes as video clips, including Three.js through @remotion/three",
+  "keywords": ["meltor", "meltor-plugin", "remotion", "react", "threejs", "react-three-fiber", "video", "animation"],
+  "license": "MIT",
+  "author": "Daniel Illescas Romero",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "os": ["linux"],
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }, "./package.json": "./package.json" },
+  "files": ["dist", "!dist/.tsbuildinfo"],
+  "peerDependencies": {
+    "@react-three/fiber": ">=8", "@remotion/bundler": "^4.0.500", "@remotion/renderer": "^4.0.500", "@remotion/three": "^4.0.500",
+    "meltor": "^0.1.0", "react": ">=18", "react-dom": ">=18", "remotion": "^4.0.500", "three": ">=0.160.0"
+  },
+  "peerDependenciesMeta": {
+    "@react-three/fiber": { "optional": true }, "@remotion/three": { "optional": true }, "three": { "optional": true }
+  }
+}

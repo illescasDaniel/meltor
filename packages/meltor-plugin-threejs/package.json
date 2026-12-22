@@ -1,0 +1,14 @@
+{
+  "name": "meltor-plugin-threejs",
+  "version": "0.1.0",
+  "description": "Meltor plugin: plain Three.js scenes as video clips, without React or Remotion",
+  "keywords": ["meltor", "meltor-plugin", "threejs", "three", "webgl", "video", "animation"],
+  "license": "MIT",
+  "author": "Daniel Illescas Romero",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "os": ["linux"],
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }, "./package.json": "./package.json" },
+  "files": ["dist", "!dist/.tsbuildinfo"],
+  "peerDependencies": { "meltor": "^0.1.0", "three": ">=0.160.0" }
+}

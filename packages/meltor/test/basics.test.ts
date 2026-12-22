@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as f from "../src/filters.ts";
+import { hasBlock } from "../src/media.ts";
+import { rate, roundEven, short, toFrames, toSeconds } from "../src/time.ts";
+import { elements, formatXml, parseXml, properties, setProperty, textOf, walk } from "../src/xml.ts";
+import { isSoftware } from "../src/browser/browser.ts";
+
+test("frame rates are exact fractions", () => {
+  assert.deepEqual(rate(59.94), [60000, 1001]);
+  assert.deepEqual(rate(25), [25, 1]);
+  assert.throws(() => rate(59.9), /59\.94/);
+  assert.equal(toFrames(10, [60000, 1001]), 599);
+  assert.equal(toFrames(toSeconds(12345, [60000, 1001]), [60000, 1001]), 12345);
+});
+
+test("halves round to the even number", () => {
+  assert.deepEqual([0.5, 1.5, 2.5, 2.4, 2.6].map(roundEven), [0, 2, 2, 2, 3]);
+  assert.equal(short(0.1 + 0.2), "0.3");
+});
+
+test("XML survives a round trip", () => {
+  const e = parseXml(`<?xml version="1.0"?><!DOCTYPE mlt [<!ENTITY x "y">]><a t="1 &amp; &quot;2&quot;"><!-- no --><b>x &lt; y</b><c/><![CDATA[<raw>]]></a>`);
+  assert.equal(e.attrs["t"], '1 & "2"');
+  assert.deepEqual([...walk(e)].map((x) => x.tag), ["a", "b", "c"]);
+  assert.equal(textOf(e.children[0] as typeof e), "x < y");
+  const plain = parseXml("<a><b q='1'>é &amp; ñ</b></a>");
+  assert.deepEqual(elements(parseXml(formatXml(plain))), elements(plain));
+  assert.throws(() => parseXml("<a>\n<b></a>", "x.mlt"), /x\.mlt, line 2: <\/a> closes <b>/);
+  assert.throws(() => parseXml("<a>"), /never closed/);
+});
+
+test("MLT properties can be read and replaced", () => {
+  const e = parseXml('<filter><property name="a">1</property></filter>');
+  setProperty(e, "a", "2");
+  setProperty(e, "b", "3");
+  assert.deepEqual(properties(e), { b: "3", a: "2" });
+});
+
+test("filters turn seconds into frames", () => {
+  const clip = { frames: 120, toFrames: (s: number) => s * 60 };
+  const props = (x: f.Filter) => (typeof x.props === "function" ? x.props(clip) : x.props);
+  assert.equal(props(f.rect([[0, [0, 0, 10, 20]], [1, [5, 0, 10, 20]]]))["rect"], "0=0 0 10 20 1;60=5 0 10 20 1");
+  assert.equal(props(f.rect([1, 2, 3, 4]))["rect"], "1 2 3 4 1");
+  assert.equal(props(f.fade(0.5, 0.25))["opacity"], "0=0;30=1;104=1;119=0");
+  assert.equal(props(f.fade(0, 0.5))["opacity"], "0=1;89=1;119=0");
+  assert.equal(props(f.volume(-6))["level"], "-6");
+  assert.equal(props(f.liftGammaGain({ gain: [1, 2, 3] }))["gain_g"], "2.0000");
+});
+
+test("a black block is found, thin black lines are not", () => {
+  const picture = () => new Uint8Array(480 * 270).fill(90);
+  const fill = (p: Uint8Array, x: number, y: number, w: number, h: number) => { for (let j = y; j < y + h; j++) p.fill(0, j * 480 + x, j * 480 + x + w); return p; };
+  assert.equal(hasBlock(picture()), false);
+  assert.equal(hasBlock(fill(picture(), 100, 50, 12, 12)), true);
+  assert.equal(hasBlock(fill(picture(), 468, 258, 12, 12)), true);
+  assert.equal(hasBlock(fill(picture(), 0, 100, 480, 11)), false);
+});
+
+test("software drawing is recognised", () => {
+  assert.ok(isSoftware("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device), SwiftShader driver)"));
+  assert.ok(isSoftware("none"));
+  assert.ok(!isSoftware("ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 4070/PCIe/SSE2, OpenGL ES 3.2)"));
+});

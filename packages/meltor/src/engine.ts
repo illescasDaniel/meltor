@@ -1,0 +1,52 @@
+/** Where the programs Meltor runs live: melty (melt + ffmpeg) and the browser. `meltor setup` puts them there. */
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { MeltorError } from "./errors.ts";
+
+/** The melty release this version of Meltor was tested with (GPL, a separate program: https://github.com/illescasDaniel/melty). */
+export const MELTY = {
+  version: "v0.2.0",
+  sha256: "edb7f7711da449bd1d8ca0a3d15fb8554bf37da0c5b31b342e366fc03928a29b",
+} as const;
+
+/** The browser every scene is drawn with, so a scene looks the same on every machine. */
+export const BROWSER = {
+  version: "158.0.8127.2",
+  sha256: "240e3389b065d5b2f7fe3487d7940f5e2f0c52a257d7338cf89f80a6664d407d",
+} as const;
+
+export const dataDir = (): string =>
+  process.env["MELTOR_HOME"] ? resolve(process.env["MELTOR_HOME"]) : join(process.env["XDG_DATA_HOME"] || join(homedir(), ".local/share"), "meltor");
+
+export const engineDir = (): string => join(dataDir(), "engine", `melty-${MELTY.version}-linux-x86_64`);
+export const browserDir = (): string => join(dataDir(), "browser", BROWSER.version);
+
+export class Engine {
+  readonly dir: string;
+  constructor(dir: string) { this.dir = dir; }
+  get melt(): string { return join(this.dir, "bin/melt"); }
+  get ffmpeg(): string { return join(this.dir, "bin/ffmpeg"); }
+  get ffprobe(): string { return join(this.dir, "bin/ffprobe"); }
+  /** MLT's own files: service metadata and the DTD. */
+  get share(): string { return join(this.dir, "share/mlt-7"); }
+}
+
+/** The engine in `override` (`--engine`), in $MELTOR_ENGINE, or the one `meltor setup` installed. */
+export function findEngine(override?: string): Engine {
+  const chosen = override ?? process.env["MELTOR_ENGINE"], dir = chosen ? resolve(chosen) : engineDir();
+  const engine = new Engine(dir);
+  const missing = [engine.melt, engine.ffmpeg, engine.ffprobe].filter((f) => !existsSync(f));
+  if (missing.length) {
+    throw new MeltorError(chosen ? `no melty engine in ${dir}: ${missing.join(", ")} missing` : "the video engine is not installed. Run: npx meltor setup");
+  }
+  return engine;
+}
+
+/** The browser in `override` (`--browser`), in $MELTOR_BROWSER, or the one `meltor setup` installed. */
+export function findBrowser(override?: string): string {
+  const chosen = override ?? process.env["MELTOR_BROWSER"];
+  const f = chosen ? resolve(chosen) : join(browserDir(), "chrome-headless-shell-linux64/chrome-headless-shell");
+  if (!existsSync(f)) throw new MeltorError(chosen ? `no browser at ${f}` : "the browser is not installed. Run: npx meltor setup");
+  return f;
+}
