@@ -5,7 +5,7 @@ Version 0.1.0, on npm since 2026-12-22.
 - [x] Phase 1: library, `.mlt` writer, three plugins, change detection, command, setup.
 - [x] Phase 2: validate, verify, render and HDR10 in TypeScript, without Python.
 - [x] Publish to npm.
-- [ ] Use it in a real video.
+- [ ] Use it in a real video. A 16-second piece of a finished one, made with the published packages, matches its export (PSNR 53.7 dB on average).
 
 What was tested, with numbers: [evaluation.md](evaluation.md).
 
