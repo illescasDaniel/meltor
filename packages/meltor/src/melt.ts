@@ -51,6 +51,7 @@ export async function memorySlice(memoryMax: string): Promise<string | undefined
 export function endSlice(unit: string): number | undefined {
   const systemctl = (...args: string[]) => (spawnSync("systemctl", ["--user", ...args]).stdout ?? "").toString().trim();
   const v = systemctl("show", unit, "-p", "MemoryPeak", "--value");
+  systemctl("stop", unit); // it would stay, empty
   systemctl("revert", unit);
   return /^\d+$/.test(v) ? Number(v) / 2 ** 30 : undefined;
 }

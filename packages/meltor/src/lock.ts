@@ -14,7 +14,7 @@ export async function gpuLock(log: (line: string) => void): Promise<Lock> {
   const file = lockFile();
   if (file === "none") return { release: async () => {} };
   await mkdir(dirname(file), { recursive: true });
-  const p = spawn("flock", [file, "sh", "-c", "echo locked; exec cat"], { stdio: ["pipe", "pipe", "inherit"], detached: true });
+  const p = spawn("flock", [file, "sh", "-c", "echo locked; read _"], { stdio: ["pipe", "pipe", "inherit"], detached: true });
   const closed = new Promise<void>((done) => p.on("close", () => done()));
   const slow = setTimeout(() => log(`waiting for the GPU: another program holds ${file} (MELTOR_GPU_LOCK=none if it is the one that started Meltor)`), 1000);
   try {

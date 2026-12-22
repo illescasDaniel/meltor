@@ -25,7 +25,8 @@ meltor video.ts --preset youtube     # HDR10 with an SDR look for normal screens
 - **Clips from code.** Plugins turn [Remotion](https://www.npmjs.com/package/meltor-plugin-remotion) scenes, plain [Three.js](https://www.npmjs.com/package/meltor-plugin-threejs) scenes and [VHS](https://www.npmjs.com/package/meltor-plugin-vhs) terminal recordings into clips. A plugin is one function, so [writing your own](#write-a-plugin) is easy.
 - **Only what changed is rendered.** A clip renders again when its code, an imported file, an asset, its options or a package it uses changes. An outdated or half-written clip is never used.
 - **HDR done right.** 10-bit HLG or SDR in, AV1 out. SDR scenes, images and footage are converted for an HLG video, transparency included.
-- **It checks its work.** Frame count, colour tags, loudness, and black blocks that a browser sometimes leaves in a scene. Errors name the clip, the file and the second.
+- **It checks its work.** Frame count, colour tags, HDR metadata, loudness, and black blocks that a browser sometimes leaves in a scene. Errors name the clip, the file and the second.
+- **It finishes.** Several renderers share the work and the memory. One that crashes, hangs or loses the encoder is stopped and runs again, only for its part of the video.
 - **Not a dead end.** The project is an ordinary `.mlt` file that opens in [Shotcut](https://shotcut.org).
 
 ## Requirements
@@ -33,6 +34,9 @@ meltor video.ts --preset youtube     # HDR10 with an SDR look for normal screens
 - Linux x86-64 and an NVIDIA card that encodes AV1 (RTX 40 or newer), with its driver.
 - Node 22.18 or newer (it runs `.ts` files by itself). `tar` and `flock` (util-linux), which every distribution has.
 - An X server, or XWayland under Wayland: the engine needs it for the graphics card.
+- With systemd, all renderers together get a memory limit, so a big video can't take the desktop down.
+
+No Python and no FFmpeg of your own: the engine brings what it needs.
 
 ## Install
 
@@ -83,9 +87,24 @@ v.track("small").add("cam.mov", { start: 10, duration: 5, filters: [
 
 ## Render
 
+The picture is rendered by several `melt` processes at once, each encoding its part with NVENC, and joined without encoding again. The sound is brought to -14 LUFS (`--lufs`). The result is checked before it gets its name.
+
+`--preset youtube` makes the HDR10 file that YouTube shows best on both kinds of screens: PQ, measured light levels, and a table for its SDR version, which YouTube otherwise makes too dark. The video must have `color: "hlg"`.
+
 `meltor --help` lists every option. Clips, logs and the project go to `.meltor` next to the video file; you can delete it at any time. `--force` renders clips again, `--force price,demo` only these.
 
 GPU work runs one job at a time. Meltor takes a lock file for it (`$XDG_RUNTIME_DIR/meltor-gpu.lock`); set `MELTOR_GPU_LOCK` to share a lock with other programs, or to `none`.
+
+### Projects and finished files
+
+```bash
+meltor project.mlt                              # render an MLT or Shotcut project
+meltor verify video.mkv --project project.mlt   # tags, HDR metadata, frames, sound
+meltor sync cam.mov video.mkv 65 --expect 67    # is the sound where it should be?
+meltor compare 65 look.png old.mkv video.mkv    # two files side by side, tone-mapped
+```
+
+The same as functions: `render`, `validate`, `verify`, `soundSource` and `compare` from `"meltor"`.
 
 ## Write a plugin
 
