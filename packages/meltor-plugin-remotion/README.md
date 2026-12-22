@@ -1,6 +1,6 @@
 # meltor-plugin-remotion
 
-[Remotion](https://remotion.dev) scenes as clips in a [Meltor](https://www.npmjs.com/package/meltor) video, Three.js through `@remotion/three` included.
+[Remotion](https://remotion.dev) scenes as clips in a [Meltor](https://www.npmjs.com/package/@danielxir96/meltor) video, Three.js through `@remotion/three` included.
 
 ```bash
 npm install meltor-plugin-remotion remotion @remotion/bundler @remotion/renderer react react-dom

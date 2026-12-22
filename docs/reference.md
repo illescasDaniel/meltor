@@ -1,0 +1,56 @@
+# Reference
+
+How to [install Meltor](../README.md#quick-start) is in the README.
+
+## Describe a video
+
+`video(settings, build)` takes the format: `size` ("4k", "1440p", "1080p", "720p" or `[width, height]`), `fps` (60, 59.94, 30...), `color` ("sdr" or "hlg") and a `title`. All times are seconds.
+
+| In `build(v)` | |
+|---|---|
+| `v.track(name).add(source, options)` | A media file, an image or a plugin's clip on a video track. The first track is at the bottom |
+| `v.audio(name).add(file, options)` | Only the sound of a file |
+| `v.voice(name, cuts, options)` | A voice cut from one or more files: noise reduction, and a short crossfade at every cut |
+| `v.gain(dB)` | Gain of the whole mix. The render sets the loudness by itself (-14 LUFS) |
+
+| Option of `add` | Default | |
+|---|---|---|
+| `start` | after the clip before | second on the timeline |
+| `duration` | the whole source | an image needs one |
+| `from` | 0 | first second taken from the source |
+| `rect` | fit the frame | `[x, y, width, height]` in pixels |
+| `fade` | none | seconds, or `{ in, out }` |
+| `volume` | 0 | dB |
+| `audio` | on | off by itself for a file that a voice or audio track uses |
+| `filters` | none | see below |
+| `hold` | false | stay on the last frame when the source is too short; without it that is an error |
+| `color` | "auto" | `"as-is"`: no colour conversion |
+
+Filters come from `import { filters } from "@danielxir96/meltor"`: `rect` and `opacity` (both with keyframes), `fade`, `crop`, `roundedCorners`, `dropShadow`, `liftGammaGain`, `saturation`, `volume`, `denoise`, and `custom(service, props)` for any other MLT filter. Keyframes are `[second, value]` pairs, counted from the start of the clip:
+
+```ts
+v.track("small").add("cam.mov", { start: 10, duration: 5, filters: [
+  filters.rect([[0, [0, 0, 3840, 2160]], [0.6, [2600, 1400, 1120, 630]]]),
+] });
+```
+
+## Render
+
+The picture is rendered by several `melt` processes at once, each encoding its part with NVENC, and joined without encoding again. The sound is brought to -14 LUFS (`--lufs`). The result is checked before it gets its name.
+
+`--preset youtube` makes the HDR10 file that YouTube shows best on both kinds of screens: PQ, measured light levels, and a table for its SDR version, which YouTube otherwise makes too dark. The video must have `color: "hlg"`.
+
+`meltor --help` lists every option. Clips, logs and the project go to `.meltor` next to the video file; you can delete it at any time. `--force` renders clips again, `--force price,demo` only these.
+
+GPU work runs one job at a time. Meltor takes a lock file for it (`$XDG_RUNTIME_DIR/meltor-gpu.lock`); set `MELTOR_GPU_LOCK` to share a lock with other programs, or to `none`.
+
+### Projects and finished files
+
+```bash
+meltor project.mlt                              # render an MLT or Shotcut project
+meltor verify video.mkv --project project.mlt   # tags, HDR metadata, frames, sound
+meltor sync cam.mov video.mkv 65 --expect 67    # is the sound where it should be?
+meltor compare 65 look.png old.mkv video.mkv    # two files side by side, tone-mapped
+```
+
+The same as functions: `render`, `validate`, `verify`, `soundSource` and `compare` from `"@danielxir96/meltor"`.

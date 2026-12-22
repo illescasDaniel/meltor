@@ -145,7 +145,8 @@ export class Clips {
     // Clips that don't use the graphics card go first, one by one: a terminal recording runs in real time.
     for (const job of todo.toSorted((a, b) => Number(a.clip.gpu) - Number(b.clip.gpu))) {
       try { await this.#render(job, lock); } catch (e) {
-        throw new MeltorError(`clip "${job.clip.name}" (${job.clip.file}) was not rendered: ${message(e)}`, { cause: e });
+        const about = `clip "${job.clip.name}" (${job.clip.file})`, said = message(e);
+        throw new MeltorError(said.startsWith(about) ? said : `${about} was not rendered: ${said}`, { cause: e });
       }
     }
     for (const j of jobs) if (!j.done) { const same = todo.find((t) => t.key === j.key && t.clip.name === j.clip.name && t.frames === j.frames)!; [j.done, j.file] = [same.done!, same.file]; }

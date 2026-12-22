@@ -1,6 +1,6 @@
 # meltor-plugin-vhs
 
-Terminal recordings as clips in a [Meltor](https://www.npmjs.com/package/meltor) video, made by [VHS](https://github.com/charmbracelet/vhs) from `.tape` files.
+Terminal recordings as clips in a [Meltor](https://www.npmjs.com/package/@danielxir96/meltor) video, made by [VHS](https://github.com/charmbracelet/vhs) from `.tape` files.
 
 ```bash
 npm install meltor-plugin-vhs

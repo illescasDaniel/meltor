@@ -1,6 +1,6 @@
 # meltor-plugin-threejs
 
-Plain [Three.js](https://threejs.org) scenes as clips in a [Meltor](https://www.npmjs.com/package/meltor) video, without React or Remotion.
+Plain [Three.js](https://threejs.org) scenes as clips in a [Meltor](https://www.npmjs.com/package/@danielxir96/meltor) video, without React or Remotion.
 
 ```bash
 npm install meltor-plugin-threejs three

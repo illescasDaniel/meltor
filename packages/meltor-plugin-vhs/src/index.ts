@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { type Clip, exec, MeltorError, type PlanContext, which } from "meltor";
+import { type Clip, exec, MeltorError, type PlanContext, which } from "@danielxir96/meltor";
 
 export interface VhsOptions {
   /**

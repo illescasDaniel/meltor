@@ -15,7 +15,7 @@
   "files": ["dist", "!dist/.tsbuildinfo"],
   "peerDependencies": {
     "@react-three/fiber": ">=8", "@remotion/bundler": "^4.0.500", "@remotion/renderer": "^4.0.500", "@remotion/three": "^4.0.500",
-    "meltor": "^0.1.0", "react": ">=18", "react-dom": ">=18", "remotion": "^4.0.500", "three": ">=0.160.0"
+    "@danielxir96/meltor": "^0.1.0", "react": ">=18", "react-dom": ">=18", "remotion": "^4.0.500", "three": ">=0.160.0"
   },
   "peerDependenciesMeta": {
     "@react-three/fiber": { "optional": true }, "@remotion/three": { "optional": true }, "three": { "optional": true }

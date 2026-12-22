@@ -6,8 +6,8 @@ import type { AddressInfo } from "node:net";
 import { SourceMap } from "node:module";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MeltorError, rate, type RenderContext } from "meltor";
-import { Browser, bundleScene, isSoftware, requireGpu, sceneCache, type SceneFile } from "meltor/browser";
+import { MeltorError, rate, type RenderContext } from "@danielxir96/meltor";
+import { Browser, bundleScene, isSoftware, requireGpu, sceneCache, type SceneFile } from "@danielxir96/meltor/browser";
 import { RUNTIME } from "./runtime.ts";
 
 const TYPES: Record<string, string> = { ".js": "text/javascript", ".html": "text/html", ".json": "application/json", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".mp4": "video/mp4" };

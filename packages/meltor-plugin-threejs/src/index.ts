@@ -1,7 +1,7 @@
 /// <reference lib="dom" preserve="true" />
 /** Plain Three.js scenes as clips: the scene draws on a canvas, one frame at a time, on a clock that Meltor moves. */
-import { type SceneMeta, SceneFile, type SceneOptions } from "meltor/browser";
-import type { Clip } from "meltor";
+import { type SceneMeta, SceneFile, type SceneOptions } from "@danielxir96/meltor/browser";
+import type { Clip } from "@danielxir96/meltor";
 import { capture } from "./capture.ts";
 
 export type { SceneMeta };

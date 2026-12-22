@@ -4,8 +4,8 @@ import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { type Clip, MeltorError, type PlanContext, rate, type RenderContext } from "meltor";
-import { isSoftware, requireGpu, sceneCache, SceneFile, type SceneMeta, type SceneOptions } from "meltor/browser";
+import { type Clip, MeltorError, type PlanContext, rate, type RenderContext } from "@danielxir96/meltor";
+import { isSoftware, requireGpu, sceneCache, SceneFile, type SceneMeta, type SceneOptions } from "@danielxir96/meltor/browser";
 
 export type { SceneMeta };
 

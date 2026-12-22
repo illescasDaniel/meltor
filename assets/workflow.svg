@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 250" width="940" height="250" role="img" aria-labelledby="t d" font-family="Inter,Segoe UI,Arial,sans-serif">
+  <title id="t">How Meltor makes a video</title>
+  <desc id="d">video.ts names media files and clips. Plugins render the clips that changed. Meltor writes an MLT project and checks it, renders picture and sound at the same time, joins them, and checks the finished file.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8FA3B0"/></marker>
+  </defs>
+  <rect width="940" height="250" rx="18" fill="#14202A"/>
+  <g fill="#1F303D" stroke="#36505F">
+    <rect x="22" y="85" width="136" height="80" rx="12"/>
+    <rect x="392" y="85" width="140" height="80" rx="12"/>
+    <rect x="566" y="145" width="150" height="76" rx="12"/>
+    <rect x="750" y="85" width="168" height="80" rx="12"/>
+  </g>
+  <rect x="192" y="85" width="166" height="80" rx="12" fill="#19C3B1"/>
+  <rect x="566" y="29" width="150" height="76" rx="12" fill="#FF8A1F"/>
+  <g font-size="16" font-weight="700" text-anchor="middle" fill="#F4F8FA">
+    <text x="90" y="117">video.ts</text>
+    <text x="275" y="117" fill="#14202A">clips that changed</text>
+    <text x="462" y="117">project .mlt</text>
+    <text x="641" y="60" fill="#14202A">picture, GPU</text>
+    <text x="641" y="176">sound</text>
+    <text x="834" y="117">join and check</text>
+  </g>
+  <g font-size="12.5" text-anchor="middle" fill="#B9C8D1">
+    <text x="90" y="138">media, scenes,</text><text x="90" y="153">times in seconds</text>
+    <text x="275" y="138" fill="#14202A">Remotion, Three.js,</text><text x="275" y="153" fill="#14202A">VHS, your plugin</text>
+    <text x="462" y="138">checked, opens</text><text x="462" y="153">in Shotcut</text>
+    <text x="641" y="81" fill="#14202A">in pieces, with NVENC</text>
+    <text x="641" y="197">loudness to -14 LUFS</text>
+    <text x="834" y="138">frames, HDR tags,</text><text x="834" y="153">loudness</text>
+  </g>
+  <g fill="none" stroke="#8FA3B0" stroke-width="2" marker-end="url(#a)">
+    <path d="M158 125 H189"/><path d="M358 125 H389"/>
+    <path d="M532 115 L563 77"/><path d="M532 135 L563 173"/>
+    <path d="M716 77 L747 113"/><path d="M716 173 L747 137"/>
+  </g>
+</svg>

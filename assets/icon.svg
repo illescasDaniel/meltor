@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="t d">
+  <title id="t">Meltor icon</title>
+  <desc id="d">Two code brackets around a play button that melts and drips.</desc>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFC46B"/>
+      <stop offset="0.6" stop-color="#FF8A1F"/>
+      <stop offset="1" stop-color="#E5484D"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#14202A"/>
+  <g fill="none" stroke="#19C3B1" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M33 40 L16 62 L33 84"/>
+    <path d="M95 40 L112 62 L95 84"/>
+  </g>
+  <path d="M47 35 Q47 27 54 31 L84 51 Q91 56 84 61 L79 64 V78 a5 5 0 0 1 -10 0 V73 a4 4 0 0 0 -8 0 V94 a5 5 0 0 1 -10 0 V84 Q47 84 47 78 Z" fill="url(#g)"/>
+  <circle cx="74" cy="95" r="5" fill="#E5484D"/>
+</svg>

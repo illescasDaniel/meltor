@@ -1,6 +1,6 @@
 // Generated media for the demo: an HLG "camera" clip with a moving pattern and a beep every second, and a voice stand-in.
 import { mkdirSync } from "node:fs";
-import { findEngine, must } from "meltor";
+import { findEngine, must } from "@danielxir96/meltor";
 
 const { ffmpeg } = findEngine();
 mkdirSync("media", { recursive: true });

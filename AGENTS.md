@@ -1,6 +1,6 @@
 # Meltor: notes for whoever works on it
 
-A code-only video editor: a TypeScript library plus the `meltor` command. Read [README.md](README.md) for what it does and [docs/status.md](docs/status.md) for where it stands.
+A code-only video editor: a TypeScript library plus the `meltor` command. Read [README.md](README.md) for what it does, [docs/reference.md](docs/reference.md) for all options and [docs/status.md](docs/status.md) for where it stands.
 
 ## Map
 
@@ -9,8 +9,9 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
   - `clip.ts` the plugin interface; `clips.ts` change detection, rendering and checking clips; `media.ts` ffprobe/ffmpeg work and colour conversion.
   - `render.ts` the final render: copies for melt, pieces, the watchdog, loudness, mux; `melt.ts` starting melt and its memory; `shadows.ts` shadows on the GPU; `hdr10.ts` PQ, metadata, the SDR table; `validate.ts` checks a project; `verify.ts` checks a file.
   - `run.ts` what the command does with a video file; `cli.ts` its options; `setup.ts`/`engine.ts` the fixed engine and browser; `lock.ts` the GPU lock.
-  - `browser/` shared by the plugins that draw scenes (`meltor/browser`): bundling, Chrome over its debugging pipe, the graphics-card check, `SceneFile`.
+  - `browser/` shared by the plugins that draw scenes (`@danielxir96/meltor/browser`): bundling, Chrome over its debugging pipe, the graphics-card check, `SceneFile`.
 - `packages/meltor-plugin-{remotion,threejs,vhs}/` one function each.
+- `docs/` options, plugins, tests; `assets/` pictures of the README; `scripts/npm-readme.mjs` the README for npm.
 - `examples/demo/` all plugins in one video, with generated media (`node make-media.ts`).
 
 ## Work on it
@@ -27,6 +28,7 @@ npx meltor examples/demo/video.ts --check
 - `work/` and `docs/brief.md` are git-ignored: private footage and paths stay there. Never commit camera takes, voices or absolute paths. Tests and examples use generated media.
 - The render code is a port of Daniel's `pymlt-gpu` 0.8.0 (MIT) and gives bit-identical files. Compare with it when you change the render.
 - MLT, movit and melty are GPL: run them as programs, never copy their code or files here.
+- On npm the core is `@danielxir96/meltor` (npm refuses `meltor`: too close to `multer`). The project, repository, command and plugins keep the short name.
 
 ## The render, what cost time to find
 

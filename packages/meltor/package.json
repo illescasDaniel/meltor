@@ -1,5 +1,5 @@
 {
-  "name": "meltor",
+  "name": "@danielxir96/meltor",
   "version": "0.1.0",
   "description": "Videos as code: describe a video in TypeScript and render it on the GPU, with Remotion, Three.js and terminal recordings as plugins",
   "keywords": ["video", "video-editor", "typescript", "cli", "hdr", "hlg", "hdr10", "av1", "nvenc", "mlt", "shotcut", "remotion", "threejs"],
@@ -12,12 +12,13 @@
   "engines": { "node": ">=22.18" },
   "os": ["linux"],
   "bin": { "meltor": "dist/cli.js" },
+  "publishConfig": { "access": "public" },
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./browser": { "types": "./dist/browser/index.d.ts", "default": "./dist/browser/index.js" },
     "./package.json": "./package.json"
   },
   "files": ["dist", "!dist/.tsbuildinfo"],
-  "scripts": { "prepack": "cp ../../README.md README.md" },
+  "scripts": { "prepack": "node ../../scripts/npm-readme.mjs" },
   "dependencies": { "esbuild": "^0.28.2", "yaml": "^2.9.1" }
 }

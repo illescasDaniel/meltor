@@ -1,4 +1,4 @@
-import { filters as f, video } from "meltor";
+import { filters as f, video } from "@danielxir96/meltor";
 import { remotion } from "meltor-plugin-remotion";
 import { threejs } from "meltor-plugin-threejs";
 import { vhs } from "meltor-plugin-vhs";
