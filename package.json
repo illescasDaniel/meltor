@@ -11,6 +11,7 @@
     "clean": "node -e \"const fs = require('node:fs'); for (const d of fs.globSync('packages/*/dist')) fs.rmSync(d, { recursive: true })\"",
     "build": "tsc -b packages/meltor packages/meltor-plugin-remotion packages/meltor-plugin-threejs packages/meltor-plugin-vhs",
     "typecheck": "npm run build && tsc -p tsconfig.check.json",
+    "meltor": "node packages/meltor/dist/cli.js",
     "test": "node --test \"packages/*/test/*.test.ts\""
   },
   "devDependencies": {

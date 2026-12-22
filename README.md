@@ -84,8 +84,8 @@ Tested on one machine: an RTX 4070 laptop with CachyOS. Other limits are in [doc
 
 ```bash
 npm install && npm run typecheck
-npx meltor setup    # half of the tests use the engine's FFmpeg
-npm test            # no graphics card needed
+npm run meltor -- setup   # half of the tests use the engine's FFmpeg
+npm test                  # no graphics card needed
 ```
 
 CI runs them on Node 22.18 and 24. It has no graphics card, so full renders are only tested by hand.

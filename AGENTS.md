@@ -19,8 +19,8 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
 ```bash
 npm install
 npm run typecheck   # builds, then checks tests and examples too
-npm test            # needs `meltor setup` for half of them; no graphics card
-npx meltor examples/demo/video.ts --check
+npm test            # needs `npm run meltor -- setup` for half of them; no graphics card
+npm run meltor -- examples/demo/video.ts --check
 ```
 
 - Tests import `src/*.ts` directly; the plugins and examples use `dist`, so build first.
