@@ -56,7 +56,8 @@ async function main(argv: string[]): Promise<number> {
   const { MeltorError, message } = await import("./errors.ts");
   try {
     // --force takes an optional value, which parseArgs doesn't know.
-    const args = argv.map((a, i) => (a === "--force" && (argv[i + 1] === undefined || argv[i + 1]!.startsWith("-") || /\.[cm]?[jt]s$/.test(argv[i + 1]!)) ? "--force=" : a));
+    const args = argv.map((a, i) => (a === "--force" && (argv[i + 1] === undefined || argv[i + 1]!.startsWith("-") || /\.[cm]?[jt]s$/.test(argv[i + 1]!)) ? "--force="
+      : a === "--sdr-lut" && argv[0] === "verify" ? "--sdr-lut=default" : a)); // for `verify` it has no value
     const { values: o, positionals } = parseArgs({
       args, allowPositionals: true, options: {
         help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" }, out: { type: "string", short: "o" }, overwrite: { type: "boolean" },

@@ -8,6 +8,6 @@ Type "echo 'Meltor records terminals too' | tr a-z A-Z"
 Sleep 300ms
 Enter
 Sleep 800ms
-Type "seq 1 5 | paste -sd+ | bc"
+Type "seq 1 5 | paste -sd+"
 Enter
 Sleep 2500ms

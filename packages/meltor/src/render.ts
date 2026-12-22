@@ -10,7 +10,7 @@
  */
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { type FileHandle, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { type FileHandle, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
@@ -200,7 +200,7 @@ export interface Piece { label: string; span?: readonly [number, number]; frames
 export interface WatchOptions { stallSeconds: number; retries: number; retryDelay?: number; poll?: number; grace?: number }
 
 const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
-const ended = (p: ChildProcess): boolean => p.exitCode !== null || p.signalCode !== null;
+const ended = (p: ChildProcess): boolean => p.pid === undefined || p.exitCode !== null || p.signalCode !== null;
 
 /** SIGTERM, then SIGKILL. A program stuck in the graphics driver may survive both; it is then left behind. */
 async function stop(p: ChildProcess, log: Log, grace: number): Promise<void> {
@@ -290,7 +290,8 @@ async function picture(engine: Engine, mlt: string, out: string, frames: number,
     await runPieces([{ label: "the picture", ...(plan.frames ? { span: plan.frames } : {}), frames, out, log: join(work, "melt-picture.log") }], 1, run({ memoryMax: plan.memoryMax }), count, plan, log);
     return;
   }
-  const dir = await mkdtemp(join(work, "pieces-")), slice = await memorySlice(plan.memoryMax); // a new folder: the logs of earlier runs stay
+  for (const old of await readdir(work)) if (old.startsWith("pieces-")) await rm(join(work, old), { recursive: true, force: true }); // what a stopped render left
+  const dir = await mkdtemp(join(work, "pieces-")), slice = await memorySlice(plan.memoryMax);
   log(`picture: ${spans.length} pieces of up to ${spans[0]![1] - spans[0]![0] + 1} frames, ${jobs} at a time`);
   const pieces = spans.map((span, i): Piece => {
     const name = join(dir, String(i).padStart(4, "0"));
@@ -362,5 +363,6 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   await must("putting picture and sound together", engine.ffmpeg, ["-v", "error", "-nostdin", "-i", video, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-frames:v", String(frames), ...vopts,
     ...(gain ? ["-af", `volume=${gain}dB`] : []), "-c:a", "libopus", "-b:a", plan.abitrate, ...attach, ...(extname(out).toLowerCase() === ".mkv" ? [] : ["-movflags", "+faststart"]), out]);
   if (plan.pq) log(`HDR10 (${plan.vcodec}): ${((Date.now() - t1) / 1000).toFixed(0)} s (${(frames / ((Date.now() - t1) / 1000)).toFixed(1)} fps)`);
+  for (const f of [video, wav]) await rm(f); // as big as the video; the logs stay
   return { ...plan, total: frames, info };
 }
