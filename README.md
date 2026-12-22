@@ -62,6 +62,13 @@ npm install meltor-plugin-threejs three
 npm install meltor-plugin-vhs
 ```
 
+| Package | Clips from | Code |
+|---|---|---|
+| [`@danielxir96/meltor`](https://www.npmjs.com/package/@danielxir96/meltor) | the library and the `meltor` command | [packages/meltor](packages/meltor) |
+| [`meltor-plugin-remotion`](https://www.npmjs.com/package/meltor-plugin-remotion) | Remotion scenes, also with Three.js | [packages/meltor-plugin-remotion](packages/meltor-plugin-remotion) |
+| [`meltor-plugin-threejs`](https://www.npmjs.com/package/meltor-plugin-threejs) | plain Three.js scenes | [packages/meltor-plugin-threejs](packages/meltor-plugin-threejs) |
+| [`meltor-plugin-vhs`](https://www.npmjs.com/package/meltor-plugin-vhs) | VHS terminal recordings | [packages/meltor-plugin-vhs](packages/meltor-plugin-vhs) |
+
 ## Requirements
 
 - Linux x86-64 and an NVIDIA card that encodes AV1 (RTX 40 or newer), with its driver.

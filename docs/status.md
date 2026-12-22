@@ -1,10 +1,10 @@
 # Status (2026-12-22)
 
-Version 0.1.0, not published yet.
+Version 0.1.0, on npm since 2026-12-22.
 
 - [x] Phase 1: library, `.mlt` writer, three plugins, change detection, command, setup.
 - [x] Phase 2: validate, verify, render and HDR10 in TypeScript, without Python.
-- [ ] Publish to npm.
+- [x] Publish to npm.
 - [ ] Use it in a real video.
 
 What was tested, with numbers: [evaluation.md](evaluation.md).
