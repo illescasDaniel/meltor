@@ -7,18 +7,39 @@ const NODE = [22, 18] as const, HELP = `meltor: videos as code
   meltor <video.ts> --preset youtube    HDR10 with an SDR look for normal screens (.mkv, needs color: "hlg")
   meltor <video.ts> --stills 2,8.5      PNGs of these seconds, no full render
   meltor <video.ts> --check             find errors and list what would run
+  meltor <project.mlt>                  render an MLT/Shotcut project
   meltor setup                          install the video engine and the browser (fixed versions)
+
+  meltor verify <file>                  check a finished file: HDR tags and metadata, frames, sound
+      [--project <file.mlt>] [--transfer hlg|pq|sdr] [--sdr-lut] [--hdr-metadata none]
+  meltor sync <source> <file> <seconds> where in <source> the file's sound at that moment comes from
+      [--expect <seconds>]
+  meltor compare <seconds> <out.png> <file...>   the same moment of several files side by side
 
 Output
   -o, --out <file>         default: the video file's name with .mp4, or .mkv with --preset youtube
   --overwrite              replace the output file
   --cq <n>                 quality, lower is better (default 18)
   --lufs <n>               loudness (default -14), "off" to leave it alone
+  --range <from>,<to>      render only this part, in seconds
   --mlt <file>             render the clips and write only the Shotcut/MLT project
 
 Clips
   --force [name,...]       render these clips again, or all of them
   --work <folder>          clips, logs and the project (default: .meltor next to the video file)
+
+Final render
+  --transfer hlg|pq        pq: HDR10 (--preset youtube is --transfer pq --sdr-lut default)
+  --sdr-lut <what>         HDR10 in .mkv: "default", a .cube file (PQ BT.2020 to Rec.709) or "none"
+  --hdr-metadata <what>    HDR10: "auto" (measured), "none" or PEAK,MAXCLL,MAXFALL in nits
+  --vcodec <name>          av1_nvenc (default) or hevc_nvenc; HDR10: libsvtav1 (default) or hevc_nvenc
+  --hlg-vcodec, --hlg-cq   HDR10: encoder and quality (14) of the HLG file in between
+  --abitrate <rate>        Opus (default 320k)
+  --jobs <n>               renderers at the same time (default: as many as fit in the memory, at most 3)
+  --memory-max <size>      for all of them together (default 20G, or 70 % of the RAM)
+  --decoder-threads <n>    per source file (default 2; 0: one per core, faster, more memory)
+  --stall-seconds <n>      run a renderer again that makes no progress for this long (default 180, 0: never)
+  --retries <n>            how often (default 2)
 
 Programs
   --engine <folder>        a melty folder instead of the installed one
@@ -40,29 +61,74 @@ async function main(argv: string[]): Promise<number> {
       args, allowPositionals: true, options: {
         help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" }, out: { type: "string", short: "o" }, overwrite: { type: "boolean" },
         preset: { type: "string" }, stills: { type: "string" }, check: { type: "boolean" }, cq: { type: "string" }, lufs: { type: "string" }, mlt: { type: "string" },
+        range: { type: "string" }, transfer: { type: "string" }, "sdr-lut": { type: "string" }, "hdr-metadata": { type: "string" }, vcodec: { type: "string" },
+        "hlg-vcodec": { type: "string" }, "hlg-cq": { type: "string" }, abitrate: { type: "string" }, jobs: { type: "string" }, "memory-max": { type: "string" },
+        "decoder-threads": { type: "string" }, "stall-seconds": { type: "string" }, retries: { type: "string" }, project: { type: "string" }, expect: { type: "string" },
         force: { type: "string" }, work: { type: "string" }, engine: { type: "string" }, browser: { type: "string" },
       },
     });
     if (o.help || (!positionals.length && !o.version)) { console.log(HELP); return o.help ? 0 : 2; }
     if (o.version) { console.log((await import("./version.ts")).VERSION); return 0; }
-    if (positionals.length > 1) throw new MeltorError(`one video file at a time (got ${positionals.join(", ")})`);
-    if (positionals[0] === "setup") {
-      const { setupBrowser, setupEngine } = await import("./setup.ts"), { setupPymlt } = await import("./pymlt.ts");
+    const [first, ...rest] = positionals as [string, ...string[]], log = (l: string) => console.log(l);
+    const number = (name: string, v: string): number => { if (!v.trim() || !Number.isFinite(Number(v))) throw new MeltorError(`--${name} ${v}: expected a number`); return Number(v); };
+    const optional = (name: "cq" | "hlg-cq" | "jobs" | "decoder-threads" | "stall-seconds" | "retries" | "expect"): number | undefined => (o[name] === undefined ? undefined : number(name, o[name]));
+    if (first === "verify" || first === "sync" || first === "compare") {
+      const { findEngine } = await import("./engine.ts"), { compare, soundSource, verify } = await import("./verify.ts"), engine = findEngine(o.engine);
+      if (first === "verify") {
+        if (rest.length !== 1) throw new MeltorError("meltor verify <file>");
+        const transfer = o.transfer as "hlg" | "pq" | "sdr" | undefined, info = o.project ? (await (await import("./render.ts")).readProject(o.project)).info : undefined;
+        if (transfer !== undefined && !["hlg", "pq", "sdr"].includes(transfer)) throw new MeltorError(`--transfer ${transfer}: expected hlg, pq or sdr`);
+        const { found, problems } = await verify(engine, rest[0]!, { transfer: transfer ?? (info && !info.hlg ? "sdr" : undefined), frames: info?.frames, lut: o["sdr-lut"] !== undefined, metadata: o["hdr-metadata"] !== "none" });
+        for (const f of found) log(f);
+        for (const p of problems) log(`PROBLEM: ${p}`);
+        log(problems.length ? `${problems.length} problem${problems.length > 1 ? "s" : ""}` : "OK");
+        return problems.length ? 1 : 0;
+      }
+      if (first === "sync") {
+        if (rest.length !== 3) throw new MeltorError("meltor sync <source> <file> <seconds> [--expect <seconds>]");
+        const at = number("seconds", rest[2]!), { time, likeness } = await soundSource(engine, rest[0]!, rest[1]!, at), expect = optional("expect"), off = expect === undefined ? 0 : (time - expect) * 1000;
+        log(`${at} s in the file is ${time.toFixed(4)} s in the source (likeness ${likeness.toFixed(3)})${expect === undefined ? "" : `, ${off >= 0 ? "+" : ""}${off.toFixed(1)} ms: ${Math.abs(off) < 5 ? "OK" : "OUT OF SYNC"}`}`);
+        return Math.abs(off) < 5 ? 0 : 1;
+      }
+      if (rest.length < 3) throw new MeltorError("meltor compare <seconds> <out.png> <file...>");
+      await compare(engine, rest.slice(2), number("seconds", rest[0]!), rest[1]!);
+      log(rest[1]!);
+      return 0;
+    }
+    if (rest.length) throw new MeltorError(`one video file at a time (got ${positionals.join(", ")})`);
+    if (first === "setup") {
+      const { setupBrowser, setupEngine } = await import("./setup.ts");
       await setupEngine(console.log);
       await setupBrowser(console.log);
-      await setupPymlt(console.log);
       return 0;
     }
     if (o.preset !== undefined && o.preset !== "youtube") throw new MeltorError(`--preset ${o.preset}: the only preset is youtube`);
-    const number = (name: string, v: string): string => { if (!v.trim() || !Number.isFinite(Number(v))) throw new MeltorError(`--${name} ${v}: expected a number`); return v; };
-    const { Run } = await import("./run.ts");
-    const run = new Run(positionals[0]!, {
+    const { checkProject, outputFile, renderProject, Run } = await import("./run.ts"), { YOUTUBE } = await import("./render.ts");
+    const range = o.range?.split(",").map((s) => number("range", s));
+    if (range && !(range.length === 2 && range[0]! >= 0 && range[1]! > range[0]!)) throw new MeltorError(`--range ${o.range}: expected two moments in seconds, such as 10,20`);
+    const options = {
       ...(o.out ? { out: o.out } : {}), ...(o.work ? { work: o.work } : {}), ...(o.engine ? { engine: o.engine } : {}), ...(o.browser ? { browser: o.browser } : {}),
-      ...(o.force === undefined ? {} : { force: o.force ? o.force.split(",") : true as const }), overwrite: !!o.overwrite,
-      render: { youtube: o.preset === "youtube", args: [...(o.cq ? ["--cq", number("cq", o.cq)] : []), ...(o.lufs ? ["--lufs", o.lufs === "off" ? "nan" : number("lufs", o.lufs)] : [])] },
-    });
+      ...(o.force === undefined ? {} : { force: o.force ? o.force.split(",") : true as const }), overwrite: !!o.overwrite, ...(range ? { range: [range[0]!, range[1]!] as const } : {}),
+      render: {
+        ...(o.preset ? YOUTUBE : {}), ...(o.transfer ? { transfer: o.transfer as "hlg" | "pq" } : {}), ...(o["sdr-lut"] ? { sdrLut: o["sdr-lut"] } : {}), hdrMetadata: o["hdr-metadata"], vcodec: o.vcodec, cq: optional("cq"),
+        hlgVcodec: o["hlg-vcodec"], hlgCq: optional("hlg-cq"), abitrate: o.abitrate, lufs: o.lufs === undefined ? undefined : o.lufs === "off" ? null : number("lufs", o.lufs), jobs: optional("jobs"),
+        memoryMax: o["memory-max"], decoderThreads: optional("decoder-threads"), stallSeconds: optional("stall-seconds"), retries: optional("retries"),
+      },
+    };
+    if (/\.mlt$/i.test(first)) {
+      const [{ findEngine }, { gpuLock }, path] = [await import("./engine.ts"), await import("./lock.ts"), await import("node:path")], engine = findEngine(o.engine);
+      if (o.stills !== undefined || o.mlt || o.force !== undefined) throw new MeltorError("--stills, --mlt and --force are for video files, not for an .mlt project");
+      const file = path.resolve(first);
+      await checkProject(engine, file, log);
+      if (o.check) { log("no errors"); return 0; }
+      const out = outputFile(file, options), lock = await gpuLock(log);
+      try { await renderProject(engine, file, out, path.join(o.work ? path.resolve(o.work) : path.join(path.dirname(file), ".meltor"), "render", path.basename(file, ".mlt")), options.render, options.range, log); } finally { await lock.release(); }
+      log(`done: ${out}`);
+      return 0;
+    }
+    const run = new Run(first, options);
     if (o.check) await run.check();
-    else if (o.stills !== undefined) await run.stills(o.stills.split(/[\s,]+/).filter(Boolean).map((s) => Number(number("stills", s))));
+    else if (o.stills !== undefined) await run.stills(o.stills.split(/[\s,]+/).filter(Boolean).map((s) => number("stills", s)));
     else if (o.mlt) await run.project(o.mlt);
     else await run.render();
     return 0;
@@ -73,4 +139,13 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
+// Stopping Meltor stops what it started; it then ends by itself, with the GPU lock freed last.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {
+  void import("./process.ts").then(({ isStopping, stopAll }) => {
+    if (isStopping()) process.exit(130);
+    console.error("stopping (once more to stop at once)");
+    stopAll();
+    setTimeout(() => process.exit(130), 15_000).unref();
+  });
+});
 process.exit(await main(process.argv.slice(2)));

@@ -1,11 +1,11 @@
 /** Drives chrome-headless-shell over its debugging pipe. Small on purpose: open a page, run code in it, hear its errors. */
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { MeltorError } from "../errors.ts";
-import { lastLines } from "../process.ts";
+import { lastLines, start } from "../process.ts";
 
 /** ANGLE on EGL: Chrome's fastest way to the NVIDIA driver without a window. */
 export const GPU_ARGS = ["--use-gl=angle", "--use-angle=gl-egl", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-webgpu"];
@@ -56,7 +56,7 @@ export class Browser {
   static async launch(executable: string, { gpu = true }: { gpu?: boolean } = {}): Promise<Browser> {
     const profile = await mkdtemp(join(tmpdir(), "meltor-browser-"));
     const args = [...ARGS, ...(gpu ? GPU_ARGS : []), `--user-data-dir=${profile}`, ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), "about:blank"];
-    const b = new Browser(spawn(executable, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] }), profile);
+    const b = new Browser(start(executable, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] }), profile);
     try { await b.#send("Browser.getVersion"); } catch (e) { await b.close(); throw e; }
     return b;
   }

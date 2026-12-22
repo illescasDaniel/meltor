@@ -11,10 +11,13 @@ import { gpuLock, type Lock } from "./lock.ts";
 import { stillClip } from "./media.ts";
 import { must } from "./process.ts";
 import type { Project } from "./project.ts";
-import { pymlt } from "./pymlt.ts";
-import { short, toFrames } from "./time.ts";
+import { planRender, readProject, render, type RenderSettings } from "./render.ts";
+import { roundEven, short, toFrames } from "./time.ts";
 import { type Still, Timeline, UnknownLength } from "./timeline.ts";
+import { validate } from "./validate.ts";
+import { toneMap, verify } from "./verify.ts";
 import { isVideoFile, type Video } from "./video.ts";
+import { readLut } from "./hdr10.ts";
 
 export interface RunOptions {
   out?: string;
@@ -26,7 +29,9 @@ export interface RunOptions {
   force?: readonly string[] | true;
   overwrite?: boolean;
   /** Options for the final render. */
-  render?: { youtube?: boolean; args?: readonly string[] };
+  render?: RenderSettings;
+  /** Render only this part of the video, in seconds. */
+  range?: readonly [from: number, to: number];
   log?(line: string): void;
 }
 
@@ -41,6 +46,37 @@ export async function loadVideo(file: string): Promise<Video> {
   }
   if (!isVideoFile(module.default)) throw new MeltorError(`${path} must export a video by default: export default video({ size: "4k" }, (v) => { ... })`);
   return module.default.load();
+}
+
+type Log = (line: string) => void;
+
+/** Stops on errors in a project; shows its warnings. */
+export async function checkProject(engine: Engine, mlt: string, log: Log): Promise<void> {
+  const { errors, warnings } = await validate(mlt, engine);
+  for (const w of warnings) log(`warning: ${w}`);
+  if (errors.length) throw new MeltorError(`${basename(mlt)} has errors:\n${errors.map((e) => `  ${e}`).join("\n")}`);
+}
+
+/** Render a checked project and check the result. The file gets its name only when it is finished and right. */
+export async function renderProject(engine: Engine, mlt: string, out: string, work: string, settings: RenderSettings, range: RunOptions["range"], log: Log): Promise<void> {
+  const ext = extname(out), part = join(dirname(out), `.${basename(out, ext)}.part${ext}`);
+  if (range) {
+    const { frames, fps } = (await readProject(mlt)).info;
+    settings = { ...settings, frames: [roundEven(range[0] * fps), Math.min(frames, roundEven(range[1] * fps)) - 1] };
+  }
+  await rm(part, { force: true });
+  const done = await render(engine, mlt, part, settings, work, log);
+  const { found, problems } = await verify(engine, part, { transfer: done.pq ? "pq" : done.info.hlg ? "hlg" : "sdr", frames: done.total, lut: !!done.lut, metadata: !!done.metadata });
+  log(`checked: ${found.join("; ")}`);
+  if (problems.length) throw new MeltorError(`the finished file is not right, so it was left as ${part}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+  await rename(part, out);
+}
+
+/** The output file; an error if it is there already. */
+export function outputFile(input: string, o: Pick<RunOptions, "out" | "overwrite" | "render">): string {
+  const lut = o.render?.sdrLut, out = resolve(o.out ?? join(dirname(input), `${basename(input).replace(/\.\w+$/, "")}${lut && lut !== "none" ? ".mkv" : ".mp4"}`));
+  if (existsSync(out) && !o.overwrite) throw new MeltorError(`${out} exists. Use --overwrite to replace it, or --out for another name`);
+  return out;
 }
 
 export class Run {
@@ -88,9 +124,7 @@ export class Run {
   }
 
   async #validate(mlt: string): Promise<void> {
-    const lines: string[] = [];
-    if (await pymlt(this.engine, ["validate", mlt], (l) => lines.push(l))) throw new MeltorError(`the project has errors:\n${lines.filter((l) => l.startsWith("ERROR")).map((l) => `  ${l}`).join("\n")}`);
-    for (const l of lines) if (l.startsWith("WARN")) this.log(l);
+    await checkProject(this.engine, mlt, this.log);
   }
 
   /** List what would run and check everything that can be checked without a render. */
@@ -117,9 +151,10 @@ export class Run {
   }
 
   /** Render the clips that need it and write the project. Returns its path. */
-  async project(to = join(this.work, `${this.name}.mlt`)): Promise<{ mlt: string; project: Project }> {
+  async project(to = join(this.work, `${this.name}.mlt`), before?: (video: Video) => void): Promise<{ mlt: string; project: Project }> {
     try {
       const { timeline, clips, jobs } = await this.#open();
+      before?.(timeline.video);
       const current = jobs.filter((j) => j.done && !this.#forced(j.clip.name));
       if (jobs.length) this.log(`${current.length} of ${jobs.length} clips are current`);
       await clips.render(jobs, this.#gpu, (c) => this.#forced(c.name));
@@ -134,15 +169,13 @@ export class Run {
 
   /** The whole thing: clips, project, final render, checks. */
   async render(): Promise<string> {
-    const youtube = this.#o.render?.youtube, out = resolve(this.#o.out ?? join(dirname(this.file), `${this.name}${youtube ? ".mkv" : ".mp4"}`));
-    if (existsSync(out) && !this.#o.overwrite) throw new MeltorError(`${out} exists. Use --overwrite to replace it, or --out for another name`);
-    const { mlt } = await this.project(), ext = extname(out), part = join(dirname(out), `.${basename(out, ext)}.part${ext}`);
+    const settings = this.#o.render ?? {}, out = outputFile(this.file, this.#o);
+    // Mistakes in the settings show before the clips are rendered, not after.
+    if (settings.sdrLut && settings.sdrLut !== "none") await readLut(settings.sdrLut);
+    const { mlt } = await this.project(undefined, (v) => { planRender(settings, out, v.format.color === "hlg"); });
     try {
       await this.#gpu();
-      await rm(part, { force: true });
-      const args = ["render", mlt, part, "--work", join(this.work, "render", this.name), ...(youtube ? ["--youtube"] : []), ...(this.#o.render?.args ?? [])];
-      if (await pymlt(this.engine, args, this.log)) throw new MeltorError("the final render failed (see the lines above)");
-      await rename(part, out);
+      await renderProject(this.engine, mlt, out, join(this.work, "render", this.name), settings, this.#o.range, this.log);
     } finally { await this.#free(); }
     this.log(`done: ${out}`);
     return out;
@@ -172,8 +205,9 @@ export class Run {
         await this.#gpu();
         await rm(video, { force: true });
         const lines: string[] = [];
-        if (await pymlt(this.engine, ["render", mlt, video, "--work", join(dir, `.${id}.work`), "--frames", `${frame}:${frame}`, "--jobs", "1", "--lufs", "nan"], (l) => lines.push(l)) && !existsSync(video))
-          throw new MeltorError(`the still at ${s} s failed:\n${lines.join("\n")}`);
+        await checkProject(this.engine, mlt, (l) => lines.push(l));
+        await render(this.engine, mlt, video, { frames: [frame, frame], jobs: 1, lufs: null }, join(dir, `.${id}.work`), (l) => lines.push(l))
+          .catch((e: unknown) => { throw new MeltorError(`the still at ${s} s failed: ${message(e)}\n${lines.join("\n")}`); });
         const tone = color === "hlg" ? `${toneMap("arib-std-b67")},` : "";
         await must(`the still at ${s} s`, this.engine.ffmpeg, ["-v", "error", "-y", "-i", video, "-frames:v", "1", "-vf", `${tone}scale='min(1920,iw)':-2`, png]);
         for (const f of [...made, mlt, video, join(dir, `.${id}.work`)]) await rm(f, { recursive: true, force: true });
@@ -184,7 +218,3 @@ export class Run {
     return files;
   }
 }
-
-/** HDR to an SDR picture for looking at it on a normal screen. */
-export const toneMap = (transfer: string): string => `setparams=color_primaries=bt2020:color_trc=${transfer}:colorspace=bt2020nc:range=tv,` +
-  "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";

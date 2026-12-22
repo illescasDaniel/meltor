@@ -1,0 +1,366 @@
+/**
+ * Renders an MLT project on the graphics card, straight to the file to deliver:
+ *
+ * 1. sound only, to a WAV, and its loudness (on the CPU, while the picture renders);
+ * 2. picture only: melt with movit, encoded by NVENC. Several melts render pieces of the timeline at the same time, each
+ *    one is watched and run again if it fails or hangs, and the pieces are joined without encoding them again;
+ * 3. both together, with the gain that brings the sound to the loudness asked for.
+ *
+ * For HDR10, step 2 makes an HLG file and step 3 converts it to PQ (hdr10.ts).
+ */
+import type { ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { type FileHandle, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve } from "node:path";
+import type { Engine } from "./engine.ts";
+import { MeltorError } from "./errors.ts";
+import { addMetadata, checkEncoder, encodeArgs, type HdrMetadata, LUT_MIME, LUT_NAME, LUT_SIZE, measure, parseMetadata, PQ_CODECS, readLut } from "./hdr10.ts";
+import { countFrames, probe } from "./media.ts";
+import { autoJobs, bytes, defaultMemoryMax, endSlice, memorySlice, startMelt } from "./melt.ts";
+import { isStopping, lastLines, must } from "./process.ts";
+import { hasGpuShadows, shadowsToGpu } from "./shadows.ts";
+import { roundEven, short } from "./time.ts";
+import { type Element, element, elements, formatXml, parseXml, properties, property, setProperty, walk } from "./xml.ts";
+import { loudness } from "./verify.ts";
+
+type Log = (line: string) => void;
+/** Key frame distance. Pieces are a multiple of it, so that the joined file has its key frames where a single render puts them. */
+const GOP = 120, PRESET = "p6", CHUNK_SECONDS = 30;
+
+export interface RenderSettings {
+  /** An HLG project's output: "hlg", or "pq" for HDR10. SDR projects stay SDR. */
+  transfer?: "hlg" | "pq" | undefined;
+  /** Default: av1_nvenc, or libsvtav1 for PQ. Or hevc_nvenc. */
+  vcodec?: string | undefined;
+  /** Quality, lower is better. Default 18, or 16 for PQ with hevc_nvenc. */
+  cq?: number | undefined;
+  /** Default "320k". */
+  abitrate?: string | undefined;
+  /** Loudness of the sound; null: leave it alone. Default -14. */
+  lufs?: number | null | undefined;
+  /** Memory all renderers may use together. Default "20G", or 70 % of the RAM where that is less. */
+  memoryMax?: string | undefined;
+  /** Renderers at the same time. Default: as many as fit in the memory, at most 3. */
+  jobs?: number | undefined;
+  /** A renderer that makes no progress for this long is run again. Default 180; 0: wait forever. */
+  stallSeconds?: number | undefined;
+  /** How often a failed or stuck piece is run again. Default 2. */
+  retries?: number | undefined;
+  /** Decoder threads per source file. Default 2; 0: one per core (a little faster, much more memory). */
+  decoderThreads?: number | undefined;
+  /** PQ in .mkv: "default", a .cube file, or "none" (default). */
+  sdrLut?: string | undefined;
+  /** PQ: "auto" (measured, default), "none" or "PEAK,MAXCLL,MAXFALL" in nits. */
+  hdrMetadata?: string | undefined;
+  /** PQ: encoder and quality of the HLG file in between. Default: the NVENC encoder of the same format, 14. */
+  hlgVcodec?: string | undefined;
+  hlgCq?: number | undefined;
+  /** Render only these frames, first and last. */
+  frames?: readonly [first: number, last: number] | undefined;
+}
+
+/** What `--preset youtube` means: the HDR10 file tested on YouTube. */
+export const YOUTUBE: RenderSettings = { transfer: "pq", sdrLut: "default" };
+
+interface Encode { vcodec: string; cq: number }
+export interface Plan extends Encode {
+  pq: boolean;
+  hlg: Encode;
+  metadata: "auto" | HdrMetadata | undefined;
+  lut: string | undefined;
+  abitrate: string;
+  lufs: number | null;
+  memoryMax: string;
+  jobs: number;
+  stallSeconds: number;
+  retries: number;
+  decoderThreads: number;
+  frames: readonly [number, number] | undefined;
+}
+
+/** Fill in the defaults and stop on settings that can't work, before anything is rendered. */
+export function planRender(s: RenderSettings, output: string, hlg: boolean): Plan {
+  const pq = s.transfer === "pq", ext = extname(output).toLowerCase(), vcodec = s.vcodec ?? (pq ? "libsvtav1" : "av1_nvenc"), lut = s.sdrLut === "none" ? undefined : s.sdrLut;
+  if (s.transfer !== undefined && s.transfer !== "hlg" && !pq) throw new MeltorError(`transfer "${String(s.transfer)}": expected hlg or pq`);
+  if (ext !== ".mkv" && ext !== ".mp4") throw new MeltorError(`${basename(output)}: the output is a .mp4 or .mkv file`);
+  if (pq) {
+    if (!hlg) throw new MeltorError('HDR10 is made from an HLG video, and this one is SDR. Set color: "hlg" in video(), or render it without --preset youtube and --transfer pq');
+    if (!PQ_CODECS[vcodec]) throw new MeltorError(`HDR10 is encoded with ${Object.keys(PQ_CODECS).join(" or ")}, not ${vcodec}${vcodec === "av1_nvenc" ? " (it leaves the HDR metadata out of the video stream)" : ""}`);
+    if (lut && ext !== ".mkv") throw new MeltorError(`${basename(output)}: the SDR table travels as an attachment, which only .mkv has. Use a .mkv name, or --sdr-lut none`);
+  } else {
+    if (lut) throw new MeltorError("--sdr-lut needs --transfer pq (YouTube ignores a table attached to an HLG file)");
+    if (s.hdrMetadata !== undefined && s.hdrMetadata !== "auto") throw new MeltorError("--hdr-metadata needs --transfer pq (HLG doesn't use it)");
+  }
+  const hlgVcodec = s.hlgVcodec ?? (vcodec === "hevc_nvenc" ? "hevc_nvenc" : "av1_nvenc");
+  for (const c of [pq ? hlgVcodec : vcodec]) if (c !== "av1_nvenc" && c !== "hevc_nvenc") throw new MeltorError(`${c}: the picture is encoded with av1_nvenc or hevc_nvenc`);
+  const memoryMax = s.memoryMax ?? defaultMemoryMax();
+  if (bytes(memoryMax) === undefined && memoryMax !== "infinity") throw new MeltorError(`memory cap "${memoryMax}": expected a size such as 20G`);
+  for (const [name, v] of Object.entries({ cq: s.cq, jobs: s.jobs, "stall-seconds": s.stallSeconds, retries: s.retries })) if (v !== undefined && !(v >= 0)) throw new MeltorError(`${name} ${v}: expected 0 or more`);
+  return {
+    pq, vcodec, cq: s.cq ?? (pq ? PQ_CODECS[vcodec]!.cq : 18), hlg: { vcodec: hlgVcodec, cq: s.hlgCq ?? 14 }, lut,
+    metadata: !pq || s.hdrMetadata === "none" ? undefined : s.hdrMetadata === undefined || s.hdrMetadata === "auto" ? "auto" : parseMetadata(s.hdrMetadata),
+    abitrate: s.abitrate ?? "320k", lufs: s.lufs === undefined ? -14 : s.lufs, memoryMax, jobs: Math.floor(s.jobs ?? 0), stallSeconds: s.stallSeconds ?? 180,
+    retries: s.retries ?? 2, decoderThreads: s.decoderThreads ?? 2, frames: s.frames,
+  };
+}
+
+export interface ProjectInfo { frames: number; hlg: boolean; fps: number }
+
+export async function readProject(mlt: string): Promise<{ root: Element; info: ProjectInfo }> {
+  if (!existsSync(mlt)) throw new MeltorError(`${mlt} does not exist`);
+  const root = parseXml(await readFile(mlt, "utf8"), mlt), tractor = [...walk(root)].filter((e) => e.tag === "tractor").at(-1), profile = elements(root, "profile")[0];
+  if (!tractor) throw new MeltorError(`${mlt}: no timeline (<tractor>) in it`);
+  return { root, info: {
+    frames: Number(tractor.attrs["out"]) + 1, hlg: properties(tractor)["shotcut:colorTransfer"] === "arib-std-b67",
+    fps: profile ? Number(profile.attrs["frame_rate_num"] ?? 60) / Number(profile.attrs["frame_rate_den"] ?? 1) : 60,
+  } };
+}
+
+/**
+ * The copy of the project that melt renders. Every playlist gets `autoclose`: without it melt keeps the decoder of every
+ * clip it has passed, and a long 4K video runs out of memory. (Shotcut must not get it: it breaks going back.)
+ *
+ * `picture`: for the picture pass, whose sound is thrown away but which MLT would still compute on its only render thread.
+ * Sound tracks become one blank of the same length, so that the track numbers stay, and sources lose their sound.
+ */
+export function renderCopy(root: Element, folder: string, picture: boolean): Element {
+  const copy = structuredClone(root);
+  copy.attrs["root"] ||= folder; // relative paths still start at the project's folder
+  const all = [...walk(copy)];
+  if (picture) {
+    const playlists = new Map(all.filter((e) => e.tag === "playlist").map((e) => [e.attrs["id"], e]));
+    for (const track of all.filter((e) => e.tag === "tractor").flatMap((e) => elements(e, "track"))) {
+      const list = playlists.get(track.attrs["producer"]);
+      if (!list || !["video", "both"].includes(track.attrs["hide"] ?? "")) continue;
+      const length = elements(list).reduce((n, e) => n + (e.tag === "blank" ? Number(e.attrs["length"]) : e.tag === "entry" ? Number(e.attrs["out"]) - Number(e.attrs["in"]) + 1 : 0), 0);
+      list.children = list.children.filter((e) => typeof e === "string" || (e.tag !== "blank" && e.tag !== "entry"));
+      if (length) list.children.push(element("blank", { length: String(length) }));
+    }
+    for (const p of all) if ((p.tag === "producer" || p.tag === "chain") && properties(p)["mlt_service"]?.startsWith("avformat")) {
+      const old = elements(p, "property").find((x) => x.attrs["name"] === "audio_index");
+      if (old) old.children = ["-1"];
+      else { const at = p.children.findLastIndex((c) => typeof c !== "string" && c.tag === "property"); p.children.splice(at + 1, 0, property("audio_index", "-1")); }
+    }
+  }
+  for (const e of all) if (e.tag === "playlist") setProperty(e, "autoclose", "1");
+  return copy;
+}
+
+/**
+ * Split frames 0..n-1 into pieces [first, last] for `jobs` renderers, taken in order. The last ones are a quarter as long:
+ * parts of a video render at very different speeds, and small pieces at the end keep every renderer busy.
+ */
+export function planPieces(n: number, jobs: number, frames: number, gop = GOP): [number, number][] {
+  if (jobs <= 1 || n <= gop) return [[0, n - 1]];
+  const up = (f: number) => Math.max(gop, Math.ceil(f / gop) * gop), size = up(Math.min(frames, Math.ceil(n / (2 * jobs)))), small = up(Math.floor(size / 4));
+  const tail = Math.min(n, 2 * jobs * small), out: [number, number][] = [];
+  for (let a = 0; a < n;) { const step = a + size <= n - tail ? size : small; out.push([a, Math.min(a + step, n) - 1]); a += step; }
+  return out;
+}
+
+function pictureArgs(mlt: string, out: string, { vcodec, cq }: Encode, hlg: boolean, span?: readonly [number, number]): string[] {
+  return [mlt, ...(span ? [`in=${span[0]}`, `out=${span[1]}`] : []), "-consumer", "qglsl", `0=avformat:${out}`, "terminate_on_pause=1", "real_time=-1",
+    // Without this format movit converts BT.2020 to Rec.709 primaries while the file still says BT.2020: reds turn pink.
+    "0.mlt_image_format=yuv420p10", "0.f=mp4", "0.an=1", `0.vcodec=${vcodec}`, "0.pix_fmt=p010le", `0.preset=${PRESET}`, "0.tune=hq", "0.rc=vbr", `0.cq=${cq}`, `0.g=${GOP}`,
+    // Never add colorspace=2020 here: it resets the format to PAL and leaks memory.
+    ...(hlg ? ["0.color_primaries=bt2020", "0.color_trc=arib-std-b67"] : [])];
+}
+
+// ---- the watchdog
+
+/** melt goes on printing frames after NVENC fails, and then hangs without an end. */
+const ENCODER_ERROR = /[^\r\n]*(EncodePicture failed|error with video encode|OpenEncodeSessionEx failed|Failed locking bitstream buffer)[^\r\n]*/i;
+
+/** Reads a melt's log as it grows: the last frame it printed, and the first encoder error. */
+export class LogWatch {
+  frame = -1;
+  error: string | undefined;
+  readonly #path: string;
+  #at = 0;
+  #rest = "";
+  constructor(path: string) { this.#path = path; }
+
+  async poll(): Promise<void> {
+    let f: FileHandle | undefined;
+    try {
+      f = await open(this.#path, "r");
+      const { size } = await f.stat();
+      if (size <= this.#at) return;
+      const b = Buffer.alloc(size - this.#at), { bytesRead } = await f.read(b, 0, b.length, this.#at);
+      this.#at += bytesRead;
+      const text = this.#rest + b.toString("latin1", 0, bytesRead);
+      for (const m of text.matchAll(/Current Frame:\s*(\d+)/g)) this.frame = Math.max(this.frame, Number(m[1]));
+      this.error ??= ENCODER_ERROR.exec(text)?.[0].trim();
+      this.#rest = text.slice(-256); // a line split between two reads is still found
+    } catch { /* not there yet */ } finally { await f?.close(); }
+  }
+}
+
+export interface Piece { label: string; span?: readonly [number, number]; frames: number; out: string; log: string }
+export interface WatchOptions { stallSeconds: number; retries: number; retryDelay?: number; poll?: number; grace?: number }
+
+const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+const ended = (p: ChildProcess): boolean => p.exitCode !== null || p.signalCode !== null;
+
+/** SIGTERM, then SIGKILL. A program stuck in the graphics driver may survive both; it is then left behind. */
+async function stop(p: ChildProcess, log: Log, grace: number): Promise<void> {
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    if (ended(p)) return;
+    p.kill(signal);
+    for (const end = Date.now() + grace; !ended(p) && Date.now() < end;) await wait(50);
+  }
+  if (!ended(p)) log(`warning: melt (process ${p.pid}) did not stop, maybe stuck in the graphics driver; going on without it`);
+}
+
+/**
+ * Run a melt for every piece, `jobs` at a time and in order. One is stopped and run again, `retries` times at most, when
+ * its log has an encoder error, when neither its frame counter nor its file has grown for `stallSeconds`, or when it ends
+ * with an error or the wrong number of frames. The log of every failed try is kept.
+ */
+export async function runPieces(pieces: readonly Piece[], jobs: number, run: (piece: Piece, log: number) => ChildProcess, count: (file: string) => Promise<number>, o: WatchOptions, log: Log): Promise<void> {
+  const { retryDelay = 10, poll = 500, grace = 10_000 } = o, queue = pieces.map((piece) => ({ piece, attempt: 1, after: 0 }));
+  let failed = false;
+  const tryLog = (p: Piece, n: number) => p.log.replace(/(\.\w+)$/, `.attempt${n}$1`);
+
+  const once = async (piece: Piece, attempt: number): Promise<{ why: string; hint: string } | undefined> => {
+    const file = await open(piece.log, "w"), t0 = Date.now(), watch = new LogWatch(piece.log);
+    let p: ChildProcess | undefined, moved = t0, frame = -1, size = -1;
+    try {
+      p = run(piece, file.fd);
+      let broken: Error | undefined;
+      p.on("error", (e) => { broken = e; });
+      for (;;) {
+        for (const end = Date.now() + poll; Date.now() < end && !ended(p) && !broken;) await wait(Math.min(100, poll));
+        const over = ended(p) || !!broken;
+        await watch.poll();
+        const now = Date.now(), bytes_ = await stat(piece.out).then((s) => s.size, () => -1);
+        if (watch.frame > frame || bytes_ > size) [frame, size, moved] = [Math.max(frame, watch.frame), Math.max(size, bytes_), now];
+        if (isStopping()) { failed = true; throw new MeltorError("stopped"); }
+        if (failed) return { why: "another piece failed", hint: "" };
+        if (watch.error) return { why: `encoder error: ${watch.error}`, hint: " (does another program use the encoder?)" };
+        if (broken) return { why: broken.message, hint: "" };
+        if (!over) {
+          if (o.stallSeconds && now - moved > o.stallSeconds * 1000) return { why: `no progress for ${Math.round((now - moved) / 1000)} s (last frame ${frame}; --stall-seconds ${o.stallSeconds})`, hint: "" };
+          continue;
+        }
+        const code = p.exitCode ?? p.signalCode, got = await count(piece.out);
+        if (code !== 0 || (piece.span ? got !== piece.frames : got < piece.frames))
+          return { why: `melt ended with ${code}, ${Math.max(0, got)} of ${piece.frames} frames`, hint: code === 137 || code === "SIGKILL" ? " (out of memory? fewer --jobs, a higher --memory-max, or close other programs)" : "" };
+        const s = Math.max((now - t0) / 1000, 0.001);
+        if (piece.span) log(`  ${piece.label}: ${s.toFixed(0)} s (${(piece.frames / s).toFixed(1)} fps)${attempt > 1 ? `, attempt ${attempt}` : ""}`);
+        return undefined;
+      }
+    } finally {
+      if (p) await stop(p, log, grace);
+      await file.close();
+    }
+  };
+
+  const worker = async (): Promise<void> => {
+    while (queue.length && !failed) {
+      const i = queue.findIndex((q) => q.after <= Date.now());
+      if (i < 0) { await wait(Math.min(100, poll)); continue; }
+      const { piece, attempt } = queue.splice(i, 1)[0]!, bad = await once(piece, attempt);
+      if (!bad || failed) continue;
+      if (attempt > o.retries) {
+        failed = true;
+        const earlier = Array.from({ length: attempt - 1 }, (_, k) => tryLog(piece, k + 1));
+        throw new MeltorError(`${piece.label} failed ${attempt} time${attempt > 1 ? "s" : ""}, last: ${bad.why}${bad.hint}. Log: ${piece.log}${earlier.length ? ` (earlier: ${earlier.join(", ")})` : ""}`);
+      }
+      const kept = tryLog(piece, attempt), delay = retryDelay * attempt;
+      await rename(piece.log, kept);
+      await rm(piece.out, { force: true });
+      log(`  ${piece.label}: ${bad.why}; stopped, try ${attempt + 1} of ${o.retries + 1} in ${delay} s (log ${kept})${bad.hint}`);
+      queue.unshift({ piece, attempt: attempt + 1, after: Date.now() + delay * 1000 });
+    }
+  };
+  const results = await Promise.allSettled(Array.from({ length: Math.max(1, jobs) }, worker));
+  for (const r of results) if (r.status === "rejected") throw r.reason;
+}
+
+// ---- the render
+
+async function picture(engine: Engine, mlt: string, out: string, frames: number, info: ProjectInfo, encode: Encode, plan: Plan, work: string, log: Log): Promise<void> {
+  const jobs = plan.jobs || await autoJobs(plan.memoryMax, log), first = plan.frames?.[0] ?? 0;
+  const spans = planPieces(frames, jobs, roundEven(CHUNK_SECONDS * info.fps)).map(([a, b]) => [a + first, b + first] as const);
+  const run = (memory: { slice?: string | undefined; memoryMax?: string }) => (p: Piece, fd: number) => startMelt(engine, pictureArgs(mlt, p.out, encode, info.hlg, p.span), { log: fd, decoderThreads: plan.decoderThreads, ...memory });
+  const count = (f: string) => (existsSync(f) ? countFrames(engine, f) : Promise.resolve(-1));
+  if (spans.length === 1) {
+    await rm(out, { force: true });
+    await runPieces([{ label: "the picture", ...(plan.frames ? { span: plan.frames } : {}), frames, out, log: join(work, "melt-picture.log") }], 1, run({ memoryMax: plan.memoryMax }), count, plan, log);
+    return;
+  }
+  const dir = await mkdtemp(join(work, "pieces-")), slice = await memorySlice(plan.memoryMax); // a new folder: the logs of earlier runs stay
+  log(`picture: ${spans.length} pieces of up to ${spans[0]![1] - spans[0]![0] + 1} frames, ${jobs} at a time`);
+  const pieces = spans.map((span, i): Piece => {
+    const name = join(dir, String(i).padStart(4, "0"));
+    return { label: `piece ${i + 1} (${short(span[0] / info.fps)}-${short((span[1] + 1) / info.fps)} s)`, span, frames: span[1] - span[0] + 1, out: `${name}.mp4`, log: `${name}.log` };
+  });
+  const share = bytes(plan.memoryMax);
+  let peak: number | undefined;
+  try { await runPieces(pieces, jobs, run(slice ? { slice } : { memoryMax: share === undefined ? plan.memoryMax : String(Math.floor(share / jobs)) }), count, plan, log); } finally { if (slice) peak = endSlice(slice); }
+  if (peak) log(`picture: at most ${peak.toFixed(1)} GB of memory`);
+  const list = join(dir, "list.txt");
+  await writeFile(list, pieces.map((p) => `file '${p.out.replaceAll("'", "'\\''")}'\n`).join(""));
+  await must("joining the pieces", engine.ffmpeg, ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-map", "0:v:0", "-c", "copy", out]);
+  const got = await countFrames(engine, out);
+  if (got !== frames) throw new MeltorError(`the joined picture has ${got} frames instead of ${frames}`);
+  for (const p of pieces) await rm(p.out);
+}
+
+/** Tags the HLG file and returns ffmpeg's options for the PQ picture and for the attached table. */
+async function pqOptions(engine: Engine, video: string, plan: Plan, work: string, log: Log): Promise<{ picture: string[]; attach: string[] }> {
+  let md = plan.metadata;
+  if (md === "auto") { const { width, height } = (await probe(engine, video)).video!; md = await measure(engine, video, width, height, log); }
+  if (md) await addMetadata(video, md);
+  const attach: string[] = [];
+  if (plan.lut) {
+    const cube = join(work, LUT_NAME), { text, size } = await readLut(plan.lut);
+    await writeFile(cube, text);
+    attach.push("-attach", cube, "-metadata:s:t", `mimetype=${LUT_MIME}`);
+    log(`SDR table: ${plan.lut} (${size} points)${size === LUT_SIZE ? "" : `; only ${LUT_SIZE} points have worked on YouTube`}`);
+    if (!md) log("warning: YouTube has only been seen using the table when the HDR metadata is there too");
+  }
+  return { picture: encodeArgs(plan.vcodec, plan.cq, GOP, PRESET, md), attach };
+}
+
+/** Render `mlt` to `out`, which must not exist. `work` holds the logs and the files in between. */
+export async function render(engine: Engine, mlt: string, out: string, settings: RenderSettings, work: string, log: Log): Promise<Plan & { total: number; info: ProjectInfo }> {
+  if (existsSync(out)) throw new MeltorError(`${out} exists already`);
+  const { root, info } = await readProject(mlt), plan = planRender(settings, out, info.hlg), window = plan.frames;
+  if (window && !(window[0] >= 0 && window[0] <= window[1] && window[1] < info.frames)) throw new MeltorError(`frames ${window[0]}-${window[1]} are not all in the video, which has 0-${info.frames - 1}`);
+  if (plan.lut) await readLut(plan.lut);
+  if (plan.pq) await checkEncoder(engine, plan.vcodec, !!plan.metadata);
+  const frames = window ? window[1] - window[0] + 1 : info.frames, folder = dirname(resolve(mlt)), name = basename(mlt, ".mlt");
+  await mkdir(work, { recursive: true });
+  log(`rendering ${frames} frames (${short(frames / info.fps)} s), ${info.hlg ? (plan.pq ? "HLG to HDR10" : "HLG") : "SDR"}`);
+  const soundMlt = join(work, `${name}.sound.mlt`), pictureMlt = join(work, `${name}.picture.mlt`), wav = join(work, "sound.wav"), video = join(work, "picture.mp4"), soundLog = join(work, "melt-sound.log");
+  await writeFile(soundMlt, formatXml(renderCopy(root, folder, false)));
+  const copy = renderCopy(root, folder, true);
+  if (hasGpuShadows(engine)) await shadowsToGpu(copy, engine, log);
+  await writeFile(pictureMlt, formatXml(copy));
+  await rm(wav, { force: true });
+
+  const t0 = Date.now(), seconds = () => (Date.now() - t0) / 1000, fd = await open(soundLog, "w");
+  const sound = startMelt(engine, [soundMlt, ...(window ? [`in=${window[0]}`, `out=${window[1]}`] : []), "-consumer", `avformat:${wav}`, "video_off=1", "vn=1", "acodec=pcm_s24le", "ar=48000", "channels=2"],
+    { log: fd.fd, memoryMax: plan.memoryMax, decoderThreads: plan.decoderThreads });
+  const soundDone = new Promise<number>((done) => { sound.on("close", (c) => done(c ?? 1)); sound.on("error", () => done(1)); });
+  try {
+    await picture(engine, pictureMlt, video, frames, info, plan.pq ? plan.hlg : plan, plan, work, log);
+    log(`picture: ${seconds().toFixed(0)} s (${(frames / seconds()).toFixed(1)} fps)`);
+    if (await soundDone || !existsSync(wav)) throw new MeltorError(`the sound could not be rendered. Log: ${soundLog}\n${lastLines((await readFile(soundLog, "latin1")).replace(/\r/g, "\n"), 5)}`);
+  } finally { sound.kill(); await soundDone; await fd.close(); }
+
+  let gain = 0;
+  if (plan.lufs !== null) {
+    const { lufs } = await loudness(engine, wav);
+    gain = lufs <= -70 ? 0 : Math.round((plan.lufs - lufs) * 100) / 100; // -70 is what silence measures
+    log(lufs <= -70 ? "sound: silent" : `sound: ${lufs} LUFS, gain ${gain > 0 ? "+" : ""}${gain.toFixed(2)} dB`);
+  }
+  const { picture: vopts, attach } = plan.pq ? await pqOptions(engine, video, plan, work, log) : { picture: ["-c:v", "copy"], attach: [] }, t1 = Date.now();
+  // The number of frames, not -shortest: that drops the last frame when the sound is a fraction of one shorter.
+  await must("putting picture and sound together", engine.ffmpeg, ["-v", "error", "-nostdin", "-i", video, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-frames:v", String(frames), ...vopts,
+    ...(gain ? ["-af", `volume=${gain}dB`] : []), "-c:a", "libopus", "-b:a", plan.abitrate, ...attach, ...(extname(out).toLowerCase() === ".mkv" ? [] : ["-movflags", "+faststart"]), out]);
+  if (plan.pq) log(`HDR10 (${plan.vcodec}): ${((Date.now() - t1) / 1000).toFixed(0)} s (${(frames / ((Date.now() - t1) / 1000)).toFixed(1)} fps)`);
+  return { ...plan, total: frames, info };
+}

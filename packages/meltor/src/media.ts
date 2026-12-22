@@ -1,9 +1,8 @@
 /** Reading and converting media files with the engine's ffmpeg. */
-import { spawn } from "node:child_process";
 import type { ClipOutput, VideoFormat } from "./clip.ts";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
-import { exec, lastLines, must } from "./process.ts";
+import { exec, lastLines, must, start } from "./process.ts";
 import { rate, type Rate } from "./time.ts";
 
 export interface MediaInfo {
@@ -106,10 +105,10 @@ const W = 480, H = 270, BLOCK = 12;
  * screenshot before every tile is painted. The frame count is right then, and a few stills miss it, so this reads every frame.
  */
 export async function blackBlocks(engine: Engine, file: string, fps: Rate): Promise<[number, number][]> {
-  const p = spawn(engine.ffmpeg, ["-nostdin", "-v", "error", "-i", file, "-an", "-vf", `scale=${W}:${H}:flags=neighbor,format=gray`, "-f", "rawvideo", "-"], { stdio: ["ignore", "pipe", "pipe"] });
+  const p = start(engine.ffmpeg, ["-nostdin", "-v", "error", "-i", file, "-an", "-vf", `scale=${W}:${H}:flags=neighbor,format=gray`, "-f", "rawvideo", "-"], { stdio: ["ignore", "pipe", "pipe"] });
   const closed = new Promise<number>((done) => p.on("close", (c) => done(c ?? 1)));
   let err = "", rest: Buffer = Buffer.alloc(0), n = 0;
-  p.stderr.on("data", (x) => { err += x; });
+  p.stderr!.on("data", (x) => { err += x; });
   const runs: [number, number][] = [];
   for await (const chunk of p.stdout as AsyncIterable<Buffer>) {
     rest = rest.length ? Buffer.concat([rest, chunk]) : chunk;

@@ -1,14 +1,31 @@
-import { type SpawnOptions, spawn } from "node:child_process";
+import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
 import { MeltorError } from "./errors.ts";
 
 export interface Result { code: number; stdout: Buffer; stderr: string }
 
+const running = new Set<ChildProcess>();
+let stopping = false;
+
+/** Like spawn, for programs that must not outlive Meltor: stopAll() ends them. */
+export function start(program: string, args: readonly string[], options: SpawnOptions = {}): ChildProcess {
+  if (stopping) throw new MeltorError("stopped");
+  const p = spawn(program, args, options);
+  running.add(p);
+  p.on("close", () => running.delete(p));
+  p.on("error", () => running.delete(p));
+  return p;
+}
+
+/** For when Meltor itself is stopped: a render that goes on alone would keep the graphics card busy. No program starts after this. */
+export function stopAll(): void { stopping = true; for (const p of running) p.kill(); }
+export const isStopping = (): boolean => stopping;
+
 /** Run a program to its end and collect what it prints. Never throws for a non-zero exit code. */
 export function exec(program: string, args: readonly string[], options: SpawnOptions = {}): Promise<Result> {
   return new Promise((done, fail) => {
-    const p = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], ...options });
+    const p = start(program, args, { stdio: ["ignore", "pipe", "pipe"], ...options });
     const out: Buffer[] = [], err: Buffer[] = [];
     p.stdout?.on("data", (d: Buffer) => out.push(d));
     p.stderr?.on("data", (d: Buffer) => err.push(d));

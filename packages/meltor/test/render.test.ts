@@ -1,0 +1,123 @@
+/** The final render without a graphics card: settings, the copies melt gets, the split into pieces and the watchdog. */
+import assert from "node:assert/strict";
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
+import { appendFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { bytes, defaultMemoryMax, jobsThatFit } from "../src/melt.ts";
+import { Project } from "../src/project.ts";
+import { LogWatch, type Piece, planPieces, planRender, renderCopy, runPieces, YOUTUBE } from "../src/render.ts";
+import { type Element, elements, parseXml, properties, walk } from "../src/xml.ts";
+
+test("settings: defaults, the YouTube preset and what can't work", () => {
+  const hlg = planRender({}, "a.mp4", true), pq = planRender(YOUTUBE, "a.mkv", true);
+  assert.deepEqual([hlg.pq, hlg.vcodec, hlg.cq, hlg.lut, hlg.lufs, hlg.retries, hlg.stallSeconds], [false, "av1_nvenc", 18, undefined, -14, 2, 180]);
+  assert.deepEqual([pq.pq, pq.vcodec, pq.cq, pq.lut, pq.metadata, pq.hlg], [true, "libsvtav1", 18, "default", "auto", { vcodec: "av1_nvenc", cq: 14 }]);
+  const hevc = planRender({ transfer: "pq", vcodec: "hevc_nvenc", hdrMetadata: "1000,400,120" }, "a.mp4", true);
+  assert.deepEqual([hevc.cq, hevc.hlg.vcodec, hevc.metadata], [16, "hevc_nvenc", { peak: 1000, maxCll: 400, maxFall: 120 }]);
+  for (const [settings, out, isHlg, why] of [
+    [YOUTUBE, "a.mp4", true, /only \.mkv has/], [YOUTUBE, "a.mkv", false, /this one is SDR/], [{ transfer: "pq", vcodec: "av1_nvenc" }, "a.mkv", true, /leaves the HDR metadata out/],
+    [{ sdrLut: "default" }, "a.mkv", true, /needs --transfer pq/], [{ hdrMetadata: "none" }, "a.mkv", true, /needs --transfer pq/], [{ vcodec: "libsvtav1" }, "a.mkv", true, /av1_nvenc or hevc_nvenc/],
+    [{}, "a.webm", true, /\.mp4 or \.mkv/], [{ memoryMax: "lots" }, "a.mp4", true, /memory cap/], [{ transfer: "pq", hdrMetadata: "1000,400,900" }, "a.mkv", true, /MaxCLL/], [{ retries: -1 }, "a.mp4", true, /retries/],
+  ] as const) assert.throws(() => planRender(settings, out, isHlg), why);
+});
+
+test("memory: caps and how many renderers fit", () => {
+  assert.deepEqual(["20G", "512M", "1000", "infinity", "x"].map(bytes), [20 * 2 ** 30, 512 * 2 ** 20, 1000, undefined, undefined]);
+  assert.deepEqual([16, 32, 64].map((g) => defaultMemoryMax(g * 2 ** 30)), ["11G", "20G", "20G"]);
+  assert.deepEqual([6473, 20000, 4500, 3000, 1500].map((free) => jobsThatFit(free, "20G")), [3, 3, 2, 1, 1]);
+  assert.deepEqual(["14G", "8G", "infinity"].map((m) => jobsThatFit(20000, m)), [2, 1, 3]);
+});
+
+test("pieces follow each other, are multiples of the key frame distance, and the last ones are short", () => {
+  assert.deepEqual(planPieces(53917, 1, 1800), [[0, 53916]]);
+  assert.deepEqual(planPieces(100, 3, 1800), [[0, 99]]);
+  for (const n of [1500, 53917, 240, 121]) {
+    const p = planPieces(n, 3, 1800);
+    assert.equal(p[0]![0], 0);
+    assert.equal(p.at(-1)![1], n - 1);
+    for (let i = 1; i < p.length; i++) assert.equal(p[i]![0], p[i - 1]![1] + 1);
+    for (const [a, b] of p.slice(0, -1)) assert.equal((b - a + 1) % 120, 0);
+  }
+  assert.deepEqual(planPieces(53917, 3, 1800)[0], [0, 1799]);
+  assert.ok(planPieces(1500, 3, 1800).length >= 3);
+});
+
+test("the copies melt renders: clips are closed, and the picture's has no sound", () => {
+  const p = new Project({ width: 1920, height: 1080, fps: [60, 1], hlg: true });
+  p.add(p.track("v", "video"), { path: "/a.mp4", start: 0, frames: 100 });
+  p.add(p.track("m", "audio"), { path: "/c.wav", start: 10, frames: 50 });
+  const root = parseXml(p.toXml()), before = JSON.stringify(root), lists = (e: Element) => elements(e, "playlist");
+  const sound = renderCopy(root, "/folder", false), picture = renderCopy(root, "/folder", true);
+  assert.equal(JSON.stringify(root), before);
+  for (const c of [sound, picture]) for (const l of lists(c)) assert.equal(properties(l)["autoclose"], "1");
+  assert.equal(elements(lists(sound).find((l) => l.attrs["id"] === "pl-m")!, "entry").length, 1);
+  assert.deepEqual(elements(lists(picture).find((l) => l.attrs["id"] === "pl-m")!).filter((e) => e.tag !== "property").map((e) => [e.tag, e.attrs]), [["blank", { length: "60" }]]);
+  for (const e of walk(picture)) if (e.tag === "producer" && properties(e)["mlt_service"]?.startsWith("avformat")) assert.equal(properties(e)["audio_index"], "-1");
+  assert.equal(elements(elements(picture, "tractor")[0]!, "track").length, elements(elements(root, "tractor")[0]!, "track").length);
+  assert.equal(picture.attrs["root"], "/folder");
+});
+
+// ---- the watchdog, with fake-melt.ts in place of melt
+
+async function watch(t: TestContext, modes: Record<number, string[]>, { jobs = 2, stallSeconds = 1, retries = 2 } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "meltor-watch-")), started: ChildProcess[] = [], starts = [0, 0, 0], lines: string[] = [];
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const pieces = [0, 1, 2].map((i): Piece => ({ label: `piece ${i}`, span: [i * 10, i * 10 + 9], frames: 10, out: join(dir, `${i}.mp4`), log: join(dir, `${i}.log`) }));
+  const run = (p: Piece, log: number) => {
+    const i = pieces.indexOf(p), c = spawn(process.execPath, [join(import.meta.dirname, "fake-melt.ts"), modes[i]?.[starts[i]!++] ?? "ok", p.out, String(p.frames)], { stdio: ["ignore", log, log] });
+    started.push(c);
+    return c;
+  };
+  const count = async (f: string) => (existsSync(f) ? Number(await readFile(f, "utf8")) : -1);
+  const error = await runPieces(pieces, jobs, run, count, { stallSeconds, retries, retryDelay: 0, poll: 50, grace: 1000 }, (l) => lines.push(l)).then(() => undefined, (e: Error) => e);
+  for (const p of started) assert.ok(p.exitCode !== null || p.signalCode !== null, "a melt was left running");
+  return { dir, error: error?.message, text: lines.join("\n"), starts: [0, 1, 2].map((i) => started.filter((p) => p.spawnargs.includes(pieces[i]!.out)).length), files: await readdir(dir), done: await Promise.all(pieces.map((p) => count(p.out))) };
+}
+
+test("watchdog: good pieces run once", async (t) => {
+  const r = await watch(t, {});
+  assert.deepEqual([r.error, r.starts, r.done], [undefined, [1, 1, 1], [10, 10, 10]]);
+  assert.ok(!r.files.some((f) => f.includes("attempt")));
+});
+
+test("watchdog: an encoder error is seen in the log, although melt goes on", async (t) => {
+  const r = await watch(t, { 1: ["encoder"] }, { stallSeconds: 0 });
+  assert.deepEqual([r.error, r.starts, r.done], [undefined, [1, 2, 1], [10, 10, 10]]);
+  assert.match(r.text, /piece 1: encoder error: .*EncodePicture failed!: unsupported device \(2\).*try 2 of 3/);
+  assert.match(await readFile(join(r.dir, "1.attempt1.log"), "utf8"), /EncodePicture failed/);
+});
+
+test("watchdog: a melt that hangs is run again, also one that ignores SIGTERM", async (t) => {
+  const r = await watch(t, { 0: ["hang"], 1: ["deaf"], 2: ["hang", "hang"] }, { jobs: 3 });
+  assert.deepEqual([r.error, r.starts, r.done], [undefined, [2, 2, 3], [10, 10, 10]]);
+  assert.match(r.text, /no progress for \d+ s \(last frame 3/);
+});
+
+test("watchdog: a crash and a file cut short are run again", async (t) => {
+  const r = await watch(t, { 0: ["crash"], 1: ["short"] });
+  assert.deepEqual([r.error, r.starts, r.done], [undefined, [2, 2, 1], [10, 10, 10]]);
+  assert.match(r.text, /melt ended with 1, 0 of 10 frames/);
+  assert.match(r.text, /melt ended with 0, 9 of 10 frames/);
+});
+
+test("watchdog: after the last try it fails and names the logs", async (t) => {
+  const r = await watch(t, { 1: ["encoder", "encoder", "encoder"], 2: ["hang"] }, { jobs: 3, stallSeconds: 30 });
+  assert.match(r.error!, /piece 1 failed 3 times, last: encoder error.*1\.log \(earlier: .*1\.attempt1\.log, .*1\.attempt2\.log\)/);
+  assert.match((await watch(t, { 0: ["hang"] }, { retries: 0 })).error!, /piece 0 failed 1 time,/);
+});
+
+test("the log is read as it grows, also lines split between two reads", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "meltor-log-")), file = join(dir, "x.log"), w = new LogWatch(file);
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await w.poll();
+  assert.deepEqual([w.frame, w.error], [-1, undefined]);
+  writeFileSync(file, "Current Frame:          1, percentage: 0\rCurrent Frame:         12, percentage: 1\r[av1_nvenc @ 0x1] Encode");
+  await w.poll();
+  assert.deepEqual([w.frame, w.error], [12, undefined]);
+  await appendFile(file, "Picture failed!: x\nCurrent Frame:  13, percentage: 1\r");
+  await w.poll();
+  assert.deepEqual([w.frame, w.error], [13, "[av1_nvenc @ 0x1] EncodePicture failed!: x"]);
+});

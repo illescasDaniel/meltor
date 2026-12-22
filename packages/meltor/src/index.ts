@@ -11,3 +11,6 @@ export { exec, must, which } from "./process.ts";
 export { rate, type Rate } from "./time.ts";
 export { Project } from "./project.ts";
 export { loadVideo, Run, type RunOptions } from "./run.ts";
+export { render, type RenderSettings, YOUTUBE } from "./render.ts";
+export { type Report, validate } from "./validate.ts";
+export { compare, type Expected, soundSource, verify } from "./verify.ts";
