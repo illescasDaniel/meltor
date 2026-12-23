@@ -46,7 +46,7 @@ Version 0.2.0 with melty v0.2.2: the demo as HDR10, all 1200 frames and verified
 
 Two looks at each frame (`-multipass qres`, version 0.2.1): with one look, the keyframe every 2 seconds was visibly worse than the frames around it. Four seconds of a Blender scene in 4K HDR10 at `--cq 24`, against the same render at `--cq 1`: the keyframes went from 60.1 and 59.6 dB (PSNR) to 65.6 and 65.0, the average from 63.1 to 64.5, and the file grew by 3 %.
 
-## Drawing scenes (after 0.2.1, 2026-12-23)
+## Drawing scenes (0.2.2, 2026-12-23)
 
 Six 4K60 scenes in an HLG video, 1380 frames, on an otherwise idle machine, one run each:
 

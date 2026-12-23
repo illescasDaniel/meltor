@@ -1,13 +1,14 @@
 # Status (2026-12-23)
 
-Version 0.2.1 (2026-12-23): keyframes look as good as the frames around them, and the default memory cap counts the RAM that is available. New: `meltor-plugin-blender` 0.1.0. The other plugins stay at 0.1.1.
+Version 0.2.2 (2026-12-23): scenes are drawn faster, two at a time, while finished ones are converted and checked. A plugin's update doesn't render clips again unless its pictures change. `--clean` lists and deletes clips that a video no longer uses. Plugins: Remotion, Three.js and VHS 0.1.2, Blender 0.1.1.
 
 - [x] Phase 1: library, `.mlt` writer, three plugins, change detection, command, setup.
 - [x] Phase 2: validate, verify, render and HDR10.
 - [x] Publish to npm.
 - [x] HDR10 in one encode, on the graphics card. YouTube makes the right SDR version from it.
-- [x] Blender plugin (`meltor-plugin-blender` 0.1.0).
-- [ ] Use it in a real video. A 16-second piece of a finished one, made with the published packages, matches its export (PSNR 53.7 dB on average).
+- [x] Blender plugin (`meltor-plugin-blender`).
+- [x] Use it in real videos: a long 4K60 HDR10 one and three vertical Shorts.
+- [x] Draw scenes faster.
 
 What was tested, with numbers: [evaluation.md](evaluation.md).
 

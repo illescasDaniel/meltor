@@ -4,7 +4,7 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { RenderContext } from "./clip.ts";
-import { Clips, type Job } from "./clips.ts";
+import { Clips, type Job, type Unused } from "./clips.ts";
 import { type Engine, findEngine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { gpuLock, type Lock } from "./lock.ts";
@@ -153,6 +153,28 @@ export class Run {
     }
     this.log(render.length ? `to render: ${render.join(", ")}` : "every clip is current");
     return { render };
+  }
+
+  /** List the clips in the work folder that this video doesn't use, such as older versions of its scenes, and delete them if asked. */
+  async clean(remove = false): Promise<Unused[]> {
+    try {
+      if (remove) await this.#gpu(); // so that no other run is writing clips
+      const { timeline, clips, jobs } = await this.#open();
+      try { await timeline.build({ lock: this.#gpu, dry: true }); } catch (e) {
+        throw e instanceof UnknownLength ? new MeltorError(`${message(e)}. Render it first: until then Meltor can't tell what the video uses`) : e;
+      }
+      const unused = await clips.unused(jobs), size = (n: number) => (n < 1e8 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(1)} GB`);
+      for (const u of unused) {
+        if (remove) for (const f of u.files) await rm(f, { force: true });
+        this.log(`  ${size(u.bytes).padStart(9)}  ${u.name}, last used ${new Date(u.used).toLocaleString("sv").slice(0, 16)}`);
+      }
+      const what = `${unused.length} unused clip${unused.length === 1 ? "" : "s"}, ${size(unused.reduce((n, u) => n + u.bytes, 0))}`, waiting = jobs.filter((j) => !j.done).map((j) => j.clip.name);
+      if (!unused.length) this.log("no unused clips");
+      else if (remove) this.log(`deleted ${what}`);
+      else this.log(`${what}, in ${join(this.work, "clips")}. Delete them with --clean --delete, unless another video file or a saved .mlt uses them`);
+      if (waiting.length) this.log(`not rendered as they are now, so the newest older version stays: ${waiting.join(", ")}`);
+      return unused;
+    } finally { await this.#free(); }
   }
 
   /** Render the clips that need it and write the project. Returns its path. */

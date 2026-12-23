@@ -66,11 +66,21 @@ export interface ClipsOptions {
   log(line: string): void;
 }
 
+export interface Unused {
+  name: string;
+  files: string[];
+  bytes: number;
+  /** When it was last used or written, in ms. */
+  used: number;
+}
+
 export class Clips {
   readonly #o: ClipsOptions;
   readonly #dir: string;
   #hashes: Record<string, [stamp: string, hash: string]> | undefined;
   #saves = 0;
+  /** Converted media files that were asked for, without their extension. */
+  readonly #media = new Set<string>();
   /** One conversion at a time: each holds gigabytes of frames. */
   readonly #converting = new Turns(1);
 
@@ -114,15 +124,18 @@ export class Clips {
     return join(this.#dir, `${clip.name.replace(/[^\w.-]+/g, "-")}-${key}${byLength ? `-${frames}` : ""}`);
   }
 
+  async #newest(clip: Clip): Promise<{ record: Record_; file: string } | undefined> {
+    let newest: { record: Record_; file: string } | undefined, at = 0;
+    for (const n of (await readdir(this.#dir).catch(() => [] as string[])).filter((f) => f.endsWith(".json"))) {
+      const file = join(this.#dir, n), record = await readRecord(file), t = record?.name === clip.name ? (await stat(file)).mtimeMs : 0;
+      if (record && t > at) [newest, at] = [{ record, file }, t];
+    }
+    return newest;
+  }
+
   /** Why there is no finished file: compare with the newest one of the same name. */
   async #reason(clip: Clip, inputs: Inputs): Promise<string> {
-    const names = (await readdir(this.#dir).catch(() => [] as string[])).filter((f) => f.endsWith(".json"));
-    let newest: Record_ | undefined, at = 0;
-    for (const n of names) {
-      const r = await readRecord(join(this.#dir, n));
-      const t = r?.name === clip.name ? (await stat(join(this.#dir, n))).mtimeMs : 0;
-      if (t > at) [newest, at] = [r, t];
-    }
+    const newest = (await this.#newest(clip))?.record;
     if (!newest) return "not rendered yet";
     const old = newest.inputs, changed = [...new Set([...Object.keys(old), ...Object.keys(inputs)])].filter((f) => old[f] !== inputs[f]);
     if (!changed.length) return "its options or length, or the video's format changed";
@@ -252,6 +265,7 @@ export class Clips {
     const { engine, video, log } = this.#o;
     const key = sha(JSON.stringify([RECIPE, await this.#hash(path), source, video, from, frames])).slice(0, 16);
     const base = join(this.#dir, `${basename(path).replace(/[^\w.-]+/g, "-")}-${key}`), out = `${base}.mov`, record = `${base}.json`;
+    this.#media.add(base);
     const old = await readRecord(record);
     if (old && (await stat(out).then((s) => s.size, () => -1)) === old.size) { await touch(record); return out; }
     if (dry) return undefined;
@@ -266,6 +280,25 @@ export class Clips {
     const done: Record_ = { state: "ok", name: basename(path), inputs: {}, output: { ...video, color: video.color }, frames: got, size: (await stat(out)).size };
     await writeFile(record, JSON.stringify(done, null, 1));
     return out;
+  }
+
+  /**
+   * Finished clips that neither these jobs nor the timeline that was built use, and what stopped renders left. Largest first.
+   * Of a clip that isn't rendered as it is now, the newest version is not in the list: it may be the one in a finished video.
+   */
+  async unused(jobs: readonly Job[]): Promise<Unused[]> {
+    const used = new Set([...jobs.map((j) => this.#base(j)), ...this.#media]), found = new Map<string, Unused>(), hour = Date.now() - 36e5;
+    for (const j of jobs) if (!j.done) { const last = await this.#newest(j.clip); if (last) used.add(last.file.replace(/\.json$/, "")); }
+    for (const f of await readdir(this.#dir).catch(() => [] as string[])) {
+      const path = join(this.#dir, f), base = path.replace(/(\.(raw|part|json))?\.\w+$/, ""), rest = /\.((raw|part)\.\w+|tmp)$/.test(f);
+      if (!/-[0-9a-f]{16}(-\d+)?$/.test(base) || (used.has(base) && !rest)) continue;
+      const s = await stat(path).catch(() => undefined);
+      if (!s?.isFile() || (rest && s.mtimeMs > hour)) continue; // another run may be writing it
+      const u = found.get(base) ?? { name: basename(base).replace(/-[0-9a-f]{16}(-\d+)?$/, ""), files: [], bytes: 0, used: 0 };
+      u.files.push(path); u.bytes += s.size; u.used = Math.max(u.used, s.mtimeMs);
+      found.set(base, u);
+    }
+    return [...found.values()].sort((a, b) => b.bytes - a.bytes);
   }
 
   /** Mark the clips as used now, and drop the ones no run has used for two weeks. */

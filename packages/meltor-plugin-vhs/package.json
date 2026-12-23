@@ -1,6 +1,6 @@
 {
   "name": "meltor-plugin-vhs",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Meltor plugin: terminal recordings from VHS .tape files as video clips",
   "keywords": ["meltor", "meltor-plugin", "vhs", "terminal", "recording", "video"],
   "license": "MIT",

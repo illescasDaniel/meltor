@@ -7,6 +7,7 @@ const NODE = [22, 18] as const, HELP = `meltor: videos as code
   meltor <video.ts> --preset youtube    HDR10 with an SDR look for normal screens (.mkv, needs color: "hlg")
   meltor <video.ts> --stills 2,8.5      PNGs of these seconds, no full render
   meltor <video.ts> --check             find errors and list what would run
+  meltor <video.ts> --clean             list finished clips it no longer uses; with --delete, delete them
   meltor <project.mlt>                  render an MLT/Shotcut project
   meltor setup                          install the video engine and the browser (fixed versions)
 
@@ -62,7 +63,7 @@ async function main(argv: string[]): Promise<number> {
     const { values: o, positionals } = parseArgs({
       args, allowPositionals: true, options: {
         help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" }, out: { type: "string", short: "o" }, overwrite: { type: "boolean" },
-        preset: { type: "string" }, stills: { type: "string" }, check: { type: "boolean" }, cq: { type: "string" }, lufs: { type: "string" }, mlt: { type: "string" },
+        preset: { type: "string" }, stills: { type: "string" }, check: { type: "boolean" }, clean: { type: "boolean" }, delete: { type: "boolean" }, cq: { type: "string" }, lufs: { type: "string" }, mlt: { type: "string" },
         range: { type: "string" }, transfer: { type: "string" }, "sdr-lut": { type: "string" }, "hdr-metadata": { type: "string" }, vcodec: { type: "string" },
         "hlg-vcodec": { type: "string" }, "hlg-cq": { type: "string" }, abitrate: { type: "string" }, jobs: { type: "string" }, scenes: { type: "string" }, "memory-max": { type: "string" },
         "decoder-threads": { type: "string" }, "stall-seconds": { type: "string" }, retries: { type: "string" }, project: { type: "string" }, expect: { type: "string" },
@@ -119,7 +120,10 @@ async function main(argv: string[]): Promise<number> {
         memoryMax: o["memory-max"], decoderThreads: optional("decoder-threads"), stallSeconds: optional("stall-seconds"), retries: optional("retries"),
       },
     };
+    if (o.delete && !o.clean) throw new MeltorError("--delete goes with --clean");
+    if (o.clean && (o.check || o.stills !== undefined || o.mlt || o.force !== undefined)) throw new MeltorError("--clean goes with --delete and --work only");
     if (/\.mlt$/i.test(first)) {
+      if (o.clean) throw new MeltorError("--clean is for video files, not for an .mlt project");
       const [{ findEngine }, { gpuLock }, path] = [await import("./engine.ts"), await import("./lock.ts"), await import("node:path")], engine = findEngine(o.engine);
       if (o.stills !== undefined || o.mlt || o.force !== undefined) throw new MeltorError("--stills, --mlt and --force are for video files, not for an .mlt project");
       const file = path.resolve(first);
@@ -131,7 +135,8 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     const run = new Run(first, options);
-    if (o.check) await run.check();
+    if (o.clean) await run.clean(!!o.delete);
+    else if (o.check) await run.check();
     else if (o.stills !== undefined) await run.stills(o.stills.split(/[\s,]+/).filter(Boolean).map((s) => number("stills", s)));
     else if (o.mlt) await run.project(o.mlt);
     else await run.render();

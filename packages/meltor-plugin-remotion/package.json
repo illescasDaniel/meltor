@@ -1,6 +1,6 @@
 {
   "name": "meltor-plugin-remotion",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Meltor plugin: Remotion scenes as video clips, including Three.js through @remotion/three",
   "keywords": ["meltor", "meltor-plugin", "remotion", "react", "threejs", "react-three-fiber", "video", "animation"],
   "license": "MIT",

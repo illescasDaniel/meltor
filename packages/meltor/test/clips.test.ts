@@ -1,11 +1,11 @@
 /** Timeline and change detection with a small plugin that draws test patterns with the engine's ffmpeg (no graphics card). */
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import type { Clip } from "../src/clip.ts";
-import { Clips } from "../src/clips.ts";
+import { Clips, type Job } from "../src/clips.ts";
 import { type Engine, findEngine } from "../src/engine.ts";
 import { must } from "../src/process.ts";
 import type { Project } from "../src/project.ts";
@@ -42,15 +42,15 @@ function pattern(o: Partial<Clip> & { source?: string; frames?: number; options?
 }
 
 /** Like `meltor video.ts --mlt`, without the checks of the finished project. */
-async function run(build: Build, { force = false, dry = false, scenes = undefined as number | undefined } = {}): Promise<{ project: Project; rendered: string[]; why: string[]; log: string[]; clips: Clips }> {
-  const v = await video({ size: [320, 180], fps: 30 }, build).load(), log: string[] = [];
+async function run(build: Build, { force = false, dry = false, color = "sdr" as "sdr" | "hlg", scenes = undefined as number | undefined } = {}): Promise<{ jobs: Job[];  project: Project; rendered: string[]; why: string[]; log: string[]; clips: Clips }> {
+  const v = await video({ size: [320, 180], fps: 30, color }, build).load(), log: string[] = [];
   renders = [];
   const clips = new Clips({ engine: engine!, dir, work: join(dir, ".meltor"), video: v.format, scenes, log: (l) => log.push(l) });
   const timeline = new Timeline(v, dir, engine!, clips);
   await timeline.open();
   const jobs = [...timeline.jobs.values()], why = jobs.map((j) => (j.done ? "current" : j.why));
   if (!dry) await clips.render(jobs, lock, () => force);
-  return { project: await timeline.build({ lock, dry }), rendered: renders, why, log, clips };
+  return { project: await timeline.build({ lock, dry }), jobs, rendered: renders, why, log, clips };
 }
 const fresh = async (t: TestContext) => { await rm(join(dir, ".meltor"), { recursive: true, force: true }); t.after(() => writeFile(join(dir, "scene.txt"), "one")); };
 const one = (c = pattern()): Build => (v) => { v.track("a").add(c); };
@@ -75,6 +75,30 @@ test("options and the plugin's version decide too", { skip }, async (t) => {
   // With a recipe, a new version of the plugin keeps the clips until the recipe changes. "test 1" was rendered without one.
   assert.deepEqual((await run(one(pattern({ plugin: "test 3", recipe: "test 1" })))).rendered, []);
   assert.deepEqual((await run(one(pattern({ plugin: "test 3", recipe: "test 3" })))).rendered, ["pattern"]);
+});
+
+test("unused clips: older versions and leftovers, not what the video uses", { skip }, async (t) => {
+  await fresh(t);
+  const build: Build = (v) => { v.track("a").add(pattern()); v.track("b").add("picture.png", { duration: 1 }); }, hlg = { color: "hlg" as const };
+  await run(build, hlg);
+  await writeFile(join(dir, "scene.txt"), "two");
+  await run(build, hlg);
+  const folder = join(dir, ".meltor/clips"), all = await readdir(folder);
+  assert.equal(all.filter((f) => f.startsWith("pattern-") && f.endsWith(".mp4")).length, 2);
+  assert.equal(all.filter((f) => f.startsWith("picture.png-") && f.endsWith(".mov")).length, 1);
+  await writeFile(join(folder, "mine.mov"), "not Meltor's");
+  await writeFile(join(folder, "new-0123456789abcdef.part.mov"), "being written");
+  await writeFile(join(folder, "old-0123456789abcdef.raw.mp4"), "left over");
+  await utimes(join(folder, "old-0123456789abcdef.raw.mp4"), new Date(0), new Date(0));
+  const { clips, jobs } = await run(build, { ...hlg, dry: true }), unused = await clips.unused(jobs);
+  assert.deepEqual(unused.map((u) => [u.name, u.files.length]), [["pattern", 2], ["old", 1]]);
+  const current = jobs[0]!.file.replace(/\.\w+$/, "");
+  assert.ok(!unused.some((u) => u.files.some((f) => f.startsWith(current))));
+  // Not rendered as it is now: the newest version may be in a finished video, so only the oldest is unused.
+  await writeFile(join(dir, "scene.txt"), "three");
+  const later = await run(build, { ...hlg, dry: true }), old = (await later.clips.unused(later.jobs)).filter((u) => u.name === "pattern");
+  assert.deepEqual(old.map((u) => u.files.length), [2]);
+  assert.ok(!old[0]!.files.some((f) => f.startsWith(current)));
 });
 
 test("scenes are drawn two at a time, but not two of the same file, and a failure keeps the others", { skip }, async (t) => {

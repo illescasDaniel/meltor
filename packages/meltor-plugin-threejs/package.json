@@ -1,6 +1,6 @@
 {
   "name": "meltor-plugin-threejs",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Meltor plugin: plain Three.js scenes as video clips, without React or Remotion",
   "keywords": ["meltor", "meltor-plugin", "threejs", "three", "webgl", "video", "animation"],
   "license": "MIT",
