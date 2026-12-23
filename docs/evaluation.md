@@ -47,3 +47,5 @@ Version 0.2.0 with melty v0.2.2: the demo as HDR10, all 1200 frames and verified
 ## Not tested
 
 The files were checked by numbers, and 12 frames of the long video by eye. Nobody has opened a project of this version in Shotcut's window, and no SVG image was tried in an HLG video. See also the [known limits](status.md#known-limits).
+
+Two looks at each frame (`-multipass qres`, after 0.2.0): with one look, the keyframe every 2 seconds was visibly worse than the frames around it. Four seconds of a Blender scene in 4K HDR10 at `--cq 24`, against the same render at `--cq 1`: the keyframes went from 60.1 and 59.6 dB (PSNR) to 65.6 and 65.0, the average from 63.1 to 64.5, and the file grew by 3 %.

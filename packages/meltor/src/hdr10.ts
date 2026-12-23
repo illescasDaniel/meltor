@@ -329,10 +329,13 @@ export async function streamMetadata(engine: Engine, path: string, codec: "av1" 
   return new Set([...(types.has(light!) ? ["light" as const] : []), ...(types.has(mastering!) ? ["mastering" as const] : [])]);
 }
 
+/** NVENC looks at each frame twice. With one look, every keyframe is visibly worse than the frames around it. */
+export const MULTIPASS = "qres";
+
 /** The video filter and the encoder's options for a picture that melt couldn't write as PQ: HLG in, PQ out. The filter runs on the CPU. */
 export function encodeArgs(codec: string, cq: number, gop: number, preset: string): string[] {
   return ["-vf", `zscale=${HLG_TO_PQ}:m=bt2020nc:r=tv:dither=error_diffusion,format=yuv420p10le,format=p010le`,
-    "-c:v", codec, "-preset", preset, "-tune", "hq", "-rc", "vbr", "-cq", String(cq), "-b:v", "0", ...(codec === "hevc_nvenc" ? ["-profile:v", "main10"] : []),
+    "-c:v", codec, "-preset", preset, "-tune", "hq", "-rc", "vbr", "-multipass", MULTIPASS, "-cq", String(cq), "-b:v", "0", ...(codec === "hevc_nvenc" ? ["-profile:v", "main10"] : []),
     "-g", String(gop), "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-color_range", "tv"];
 }
 

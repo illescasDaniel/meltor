@@ -15,7 +15,7 @@ import { type FileHandle, mkdir, mkdtemp, open, readdir, readFile, rename, rm, s
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
-import { addMetadata, CHECK_FRAMES, checkHdr10, encodeArgs, finishAv1, type HdrMetadata, LUT_MIME, LUT_NAME, LUT_SIZE, measure, parseMetadata, PQ_CODECS, readLut } from "./hdr10.ts";
+import { addMetadata, CHECK_FRAMES, checkHdr10, encodeArgs, finishAv1, type HdrMetadata, LUT_MIME, LUT_NAME, LUT_SIZE, measure, MULTIPASS, parseMetadata, PQ_CODECS, readLut } from "./hdr10.ts";
 import { countFrames, probe } from "./media.ts";
 import { autoJobs, bytes, defaultMemoryMax, endSlice, lowMemory, memorySlice, startMelt } from "./melt.ts";
 import { pqEngine, pqInOnePass } from "./pq.ts";
@@ -190,7 +190,7 @@ export function planPieces(n: number, jobs: number, frames: number, gop = GOP): 
 function pictureArgs(mlt: string, out: string, { vcodec, cq }: Encode, hlg: boolean, span?: readonly [number, number]): string[] {
   return [mlt, ...(span ? [`in=${span[0]}`, `out=${span[1]}`] : []), "-consumer", "qglsl", `0=avformat:${out}`, "terminate_on_pause=1", "real_time=-1",
     // Without this format movit converts BT.2020 to Rec.709 primaries while the file still says BT.2020: reds turn pink.
-    "0.mlt_image_format=yuv420p10", "0.f=mp4", "0.an=1", `0.vcodec=${vcodec}`, "0.pix_fmt=p010le", `0.preset=${PRESET}`, "0.tune=hq", "0.rc=vbr", `0.cq=${cq}`, `0.g=${GOP}`,
+    "0.mlt_image_format=yuv420p10", "0.f=mp4", "0.an=1", `0.vcodec=${vcodec}`, "0.pix_fmt=p010le", `0.preset=${PRESET}`, "0.tune=hq", "0.rc=vbr", `0.multipass=${MULTIPASS}`, `0.cq=${cq}`, `0.g=${GOP}`,
     // Never add colorspace=2020 here: it resets the format to PAL and leaks memory.
     ...(hlg ? ["0.color_primaries=bt2020", "0.color_trc=arib-std-b67"] : [])];
 }
