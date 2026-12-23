@@ -1,0 +1,78 @@
+# Your videos and the law, in plain words
+
+**Your videos are yours.** Meltor asks for nothing: no fee, no credit, no watermark. You can sell them, put ads on them and make them for clients.
+
+**One tool can cost money: Remotion.** If a business with 4 or more people uses `meltor-plugin-remotion`, it needs a paid Remotion licence. Without that plugin you need no Remotion licence.
+
+*This page explains the licences as we read them on 2026-12-23. It is not legal advice. The licences themselves decide, and they can change.*
+
+## What each part asks of you
+
+| You use | To make videos, also to earn money | The video |
+|---|---|---|
+| Meltor and its plugins | free ([MIT](../LICENSE), a small part GPL) | yours |
+| melty, the video engine | free (GPL) | yours |
+| Three.js, React, VHS | free (MIT) | yours |
+| Blender | free (GPL) | yours |
+| **Remotion** | **free for some, paid for others**: [see below](#remotion) | yours |
+
+"Yours" is about the tools. Music, fonts, footage, 3D models, logos and people's faces have their own rules, and no tool gives you rights to those.
+
+## Remotion
+
+This is only for videos with `meltor-plugin-remotion`. Remotion is not open source in the usual sense: you can read its code, but it has [its own licence](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md).
+
+| Who you are | Remotion |
+|---|---|
+| One person, also if you earn money with the videos | free |
+| A business with up to 3 people | free |
+| A non-profit organisation | free (public bodies and schools: [ask Remotion](https://www.remotion.dev/docs/license/faq)) |
+| Anyone who is only trying it, not yet for business | free |
+| **A business with 4 people or more** | **[paid licence](https://www.remotion.dev/docs/license/pricing)** |
+
+- **Count everybody in the business**, not only those who use Remotion. Count contractors too: Remotion says it always meant to, and version 5 says it in writing.
+- **You make videos for a client.** If the client gets only the finished video, only your business counts. If the client also gets or runs the project, add their people to yours.
+- **The video itself.** The licence lets you make videos for business. The [terms for version 5](https://www.remotion.dev/docs/terms) add that what you make belongs to you and that Remotion sets no limits on it.
+- **Your business grows to 4 people.** You need the paid licence to go on using Remotion. Its pages don't say what happens with videos you made before: ask Remotion if that matters to you.
+- **Which paid plan?** Remotion has one for people who make videos and one for programs that make them. Meltor starts Remotion from a program, so ask Remotion which one fits you.
+- **You may not** sell or license your own version of Remotion.
+
+Meltor contains no Remotion code. You install it yourself, and its licence is between you and Remotion. For 3D without it, use `meltor-plugin-threejs` or `meltor-plugin-blender`. The [demo](../examples/demo) has Remotion scenes, so these rules count for it too.
+
+## Blender
+
+- **Pictures and videos you make with Blender are your property**, and so are your `.blend` files. Blender's licence does not cover them.
+- **Your scenes, while you keep them to yourself:** nothing to do. Nobody can ask you for them.
+- **Your scenes, when you give them to others:** Blender says that scripts which use its Python API must then be available under the GPL, its own licence. We read that as true for `.py` scenes and also for `.ts` scenes, which use the same API. "Others" can be a public repository, a shop, or a client who gets the project and not just the video. You may charge for them, but whoever gets them may use, change and pass them on, with the source code.
+- **A `.blend` file without scripts** is yours to share under any licence. If it has Python scripts inside, the rule above can apply to those.
+
+Read it from Blender: [licence](https://www.blender.org/about/license/), [questions and answers](https://www.blender.org/support/faq/).
+
+## If you share more than the video
+
+| You share | What to do |
+|---|---|
+| the finished video | nothing |
+| your `video.ts`, or your Three.js or VHS scenes | nothing: your code, your choice |
+| Remotion scenes | the people who run them need to follow Remotion's licence themselves |
+| Blender scenes in TypeScript or Python | put them under the GPL |
+| a `.blend` file without scripts | nothing: your file, your choice |
+| Meltor, or a changed version | keep the text of its [MIT licence](../LICENSE) with it |
+| `meltor-plugin-blender`, or a changed version | the same, and its Python script stays under the [GPL](../packages/meltor-plugin-blender/python/LICENSE), with its source |
+| melty or Blender themselves, for example inside your own product | follow the GPL: include its text and offer the source code |
+
+## Video formats
+
+Meltor writes AV1 video and Opus sound, formats that were made to be used without fees. HEVC, which you get with `--vcodec hevc_nvenc`, is covered by patents. Meltor's licence gives you no rights to other people's patents. That matters mostly to companies that sell players or distribute video on a large scale.
+
+## For people who work on Meltor
+
+- **Meltor and its plugins are MIT**, except the files that use Blender's API. There is no warranty.
+- **melty** (MLT, movit, Qt, FFmpeg) is GPL. Meltor downloads it and runs it as a separate program. None of its code is here.
+- **The browser** that draws the scenes, `chrome-headless-shell`, is downloaded from Google and comes with its own licence file.
+- **Remotion** is installed by the user. None of its code is here.
+- **Blender** is installed by the user. None of its code is here, and the types in `bpy.ts` hold names and signatures but not Blender's descriptions. Three files use Blender's API, and Blender asks for the GPL for those, so they are GPL-2.0-or-later: the plugin's script that runs inside Blender (`python/meltor_blender.py`), the one that writes the types (`scripts/bpy-types.py`) and the demo scene `wave.ts`. The plugin's TypeScript code runs outside Blender, as a separate program, and is MIT. That is our reading: Blender's pages don't describe this case.
+
+The rule behind the separate programs: the licence of a program does [not cover what it produces](https://www.gnu.org/licenses/gpl-faq.html#WhatCaseIsOutputGPL), and programs that talk through pipes and command lines are [normally separate works](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation).
+
+Something here is wrong or out of date? Please [open an issue](https://github.com/illescasDaniel/meltor/issues).

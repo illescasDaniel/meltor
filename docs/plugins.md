@@ -28,4 +28,4 @@ export function countdown(from: number): Clip {
 
 Add `still(second, out, ctx)`, which writes one PNG, to make `--stills` quick. `@danielxir96/meltor/browser` has the parts for plugins that draw in a browser: bundling, the page, the check that the graphics card is used.
 
-The three plugins in [packages](../packages) are complete examples; [the VHS one](../packages/meltor-plugin-vhs/src/index.ts) is the shortest.
+The four plugins in [packages](../packages) are complete examples; [the VHS one](../packages/meltor-plugin-vhs/src/index.ts) is the shortest.

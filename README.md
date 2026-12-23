@@ -12,6 +12,8 @@ A video editor without a window: you describe the video in TypeScript, the `melt
 
 **[See what it can do](https://illescasdaniel.github.io/meltor/)**: a film made with Meltor, next to the code that made it.
 
+> **Your videos are yours**, also to sell. Meltor is free. One optional plugin uses Remotion, which businesses with 4 or more people have to pay for. [All of it in plain words](docs/legal.md).
+
 ```ts
 // video.ts
 import { video } from "@danielxir96/meltor";
@@ -42,7 +44,7 @@ meltor video.ts --preset youtube     # HDR10 with an SDR look for normal screens
 
 `video.ts` names media files, scenes and times → plugins render the clips that changed → Meltor writes an MLT project and checks it → picture (on the graphics card, in pieces) and sound (to -14 LUFS) are rendered at the same time → they are joined, and the file is checked.
 
-- **Clips from code.** Plugins turn [Remotion](https://www.npmjs.com/package/meltor-plugin-remotion) scenes, plain [Three.js](https://www.npmjs.com/package/meltor-plugin-threejs) scenes and [VHS](https://www.npmjs.com/package/meltor-plugin-vhs) terminal recordings into clips. A plugin is one function, so [writing your own](docs/plugins.md) is easy.
+- **Clips from code.** Plugins turn [Remotion](https://www.npmjs.com/package/meltor-plugin-remotion) scenes, plain [Three.js](https://www.npmjs.com/package/meltor-plugin-threejs) scenes, [Blender](packages/meltor-plugin-blender) scenes in TypeScript and [VHS](https://www.npmjs.com/package/meltor-plugin-vhs) terminal recordings into clips. A plugin is one function, so [writing your own](docs/plugins.md) is easy.
 - **Only what changed is rendered.** A clip renders again when its code, an imported file, an asset, its options or a package it uses changes. An outdated or half-written clip is never used.
 - **HDR done right.** 10-bit HLG or SDR in, AV1 out. SDR scenes, images and footage are converted for an HLG video, transparency included.
 - **It checks its work.** Frame count, colour tags, HDR metadata, loudness, and black blocks that a browser sometimes leaves in a scene. Errors name the clip, the file and the second.
@@ -63,6 +65,7 @@ npx meltor setup
 npm install meltor-plugin-remotion remotion @remotion/bundler @remotion/renderer react react-dom
 npm install meltor-plugin-threejs three
 npm install meltor-plugin-vhs
+npm install meltor-plugin-blender
 ```
 
 | Package | Clips from | Code |
@@ -71,6 +74,7 @@ npm install meltor-plugin-vhs
 | [`meltor-plugin-remotion`](https://www.npmjs.com/package/meltor-plugin-remotion) | Remotion scenes, also with Three.js | [packages/meltor-plugin-remotion](packages/meltor-plugin-remotion) |
 | [`meltor-plugin-threejs`](https://www.npmjs.com/package/meltor-plugin-threejs) | plain Three.js scenes | [packages/meltor-plugin-threejs](packages/meltor-plugin-threejs) |
 | [`meltor-plugin-vhs`](https://www.npmjs.com/package/meltor-plugin-vhs) | VHS terminal recordings | [packages/meltor-plugin-vhs](packages/meltor-plugin-vhs) |
+| [`meltor-plugin-blender`](https://www.npmjs.com/package/meltor-plugin-blender) | Blender scenes in TypeScript or Python, `.blend` files | [packages/meltor-plugin-blender](packages/meltor-plugin-blender) |
 
 ## Requirements
 
@@ -79,7 +83,7 @@ npm install meltor-plugin-vhs
 - An X server, or XWayland under Wayland: the engine needs it for the graphics card.
 - With systemd, all renderers together get a memory limit, so a big video can't take the desktop down.
 
-No Python and no FFmpeg of your own: the engine brings what it needs. Only VHS recordings need more: VHS itself, and an FFmpeg with x264 on `PATH`.
+No Python and no FFmpeg of your own: the engine brings what it needs. Two plugins need more: VHS recordings need VHS itself and an FFmpeg with x264 on `PATH`, Blender scenes need Blender.
 
 Tested on one machine: an RTX 4070 laptop with CachyOS. Other limits are in [docs/status.md](docs/status.md#known-limits).
 
@@ -87,6 +91,7 @@ Tested on one machine: an RTX 4070 laptop with CachyOS. Other limits are in [doc
 
 - [Describe a video](docs/reference.md): tracks, options, filters, keyframes, and the render's options.
 - [Write a plugin](docs/plugins.md).
+- [Your videos and the law](docs/legal.md).
 - [What was tested](docs/evaluation.md), with numbers and limits. In short: a 4-minute 4K60 HDR10 video with all its 14,400 frames, and the voice in sync at the 20 places that were measured.
 - [Status](docs/status.md), and [AGENTS.md](AGENTS.md) for working on Meltor itself.
 
@@ -102,4 +107,6 @@ CI runs them on Node 22.18 and 24. It has no graphics card, so full renders are 
 
 ## Licences
 
-Meltor is MIT. The engine, melty, is GPL (it is MLT, movit, Qt and FFmpeg); Meltor downloads it as a separate program and runs it as one. Remotion has [its own licence](https://remotion.dev/license): free for individuals and small teams, larger companies may have to pay. You install it yourself; nothing of it is in Meltor. `meltor-plugin-threejs` does not need it.
+**[Your videos and the law, in plain words](docs/legal.md)**: what you may do with your videos, who has to pay for Remotion, and what to know before you share Blender scenes.
+
+Meltor and its plugins are [MIT](LICENSE), except the files that use Blender's API, which are [GPL-2.0-or-later](packages/meltor-plugin-blender/python/LICENSE). The tools they use have their own licences: melty and Blender are GPL and run as separate programs, and [Remotion's licence](https://www.remotion.dev/docs/license) is free for individuals, non-profits and businesses with up to 3 people. You install Blender and Remotion yourself; nothing of them is in Meltor.

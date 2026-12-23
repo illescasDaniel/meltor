@@ -1,0 +1,17 @@
+{
+  "name": "meltor-plugin-blender",
+  "version": "0.1.0",
+  "description": "Meltor plugin: Blender scenes written in TypeScript or Python, and .blend files, as video clips",
+  "keywords": ["meltor", "meltor-plugin", "blender", "bpy", "3d", "eevee", "cycles", "video", "animation"],
+  "license": "MIT AND GPL-2.0-or-later",
+  "author": "Daniel Illescas Romero",
+  "repository": { "type": "git", "url": "git+https://github.com/illescasDaniel/meltor.git", "directory": "packages/meltor-plugin-blender" },
+  "homepage": "https://github.com/illescasDaniel/meltor/tree/main/packages/meltor-plugin-blender#readme",
+  "bugs": "https://github.com/illescasDaniel/meltor/issues",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "os": ["linux"],
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }, "./package.json": "./package.json" },
+  "files": ["dist", "python", "!dist/.tsbuildinfo"],
+  "peerDependencies": { "@danielxir96/meltor": "^0.1.0 || ^0.2.0" }
+}

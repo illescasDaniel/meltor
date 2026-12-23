@@ -11,6 +11,7 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
   - `run.ts` what the command does with a video file; `cli.ts` its options; `setup.ts`/`engine.ts` the fixed engine and browser; `lock.ts` the GPU lock.
   - `browser/` shared by the plugins that draw scenes (`@danielxir96/meltor/browser`): bundling, Chrome over its debugging pipe, the graphics-card check, `SceneFile`.
 - `packages/meltor-plugin-{remotion,threejs,vhs}/` one function each.
+- `packages/meltor-plugin-blender/` `render.ts` starts Blender with `python/meltor_blender.py` and, for a TypeScript scene, a Node process (`runner.ts`) whose `bpy` (`bridge.ts`) is a proxy that waits for Blender over two FIFOs. `src/bpy.ts` is generated: `scripts/bpy-types.py` says how. Its tests need Blender. Files that use Blender's API (`bpy`), scenes too, are GPL-2.0-or-later and say so in their first line; the rest is MIT ([why](docs/legal.md#blender)).
 - `docs/` options, plugins, tests; `assets/` pictures of the README; `scripts/npm-readme.mjs` the README for npm.
 - `examples/demo/` all plugins in one video, with generated media (`node make-media.ts`).
 - `site/` the website, https://illescasdaniel.github.io/meltor/: `index.html` and `public/` by hand, `plugins.mjs` the plugins it shows, `film/` the film on it (made with Meltor), `build.mjs` puts it together in `_site/`.

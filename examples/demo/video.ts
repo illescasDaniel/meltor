@@ -1,4 +1,5 @@
 import { filters as f, video } from "@danielxir96/meltor";
+import { blender } from "meltor-plugin-blender";
 import { remotion } from "meltor-plugin-remotion";
 import { threejs } from "meltor-plugin-threejs";
 import { vhs } from "meltor-plugin-vhs";
@@ -9,7 +10,8 @@ export default video({ size: "4k", fps: 60, color: "hlg", title: "Meltor demo" }
     .add(remotion("./scenes/bars.tsx", { props: { title: "Clips from code" } }), { start: 4 })
     .add(remotion("./scenes/knot.tsx"), { duration: 4 })
     .add(threejs("./scenes/ring.ts"))
-    .add(vhs("./scenes/hello.tape"), { duration: 4 });
+    .add(vhs("./scenes/hello.tape"), { duration: 4 })
+    .add(blender("./scenes/wave.ts"));
 
   // On top: a transparent title over the camera, and the camera again in a corner of the terminal.
   v.track("front").add(remotion("./scenes/title.tsx", { props: { text: "Meltor" } }), { start: 0.5, duration: 3 })

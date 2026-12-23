@@ -36,4 +36,4 @@ For Three.js, also `npm install three @react-three/fiber @remotion/three` and us
 
 ## Licence
 
-This plugin is MIT. **Remotion is not**: it is free for individuals and small teams, larger companies may have to pay. See [its licence](https://remotion.dev/license). You install it yourself; nothing of it is in this package. For 3D without Remotion there is [meltor-plugin-threejs](https://www.npmjs.com/package/meltor-plugin-threejs).
+This plugin is MIT. **Remotion is not**: it is free for individuals, non-profits and businesses with up to 3 people; bigger businesses need a [paid licence](https://www.remotion.dev/docs/license/pricing). The videos are yours. [More, in plain words](https://github.com/illescasDaniel/meltor/blob/main/docs/legal.md#remotion). You install it yourself; nothing of it is in this package. For 3D without Remotion there is [meltor-plugin-threejs](https://www.npmjs.com/package/meltor-plugin-threejs).
