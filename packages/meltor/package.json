@@ -1,6 +1,6 @@
 {
   "name": "@danielxir96/meltor",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Videos as code: describe a video in TypeScript and render it on the GPU, with Remotion, Three.js and terminal recordings as plugins",
   "keywords": ["video", "video-editor", "typescript", "cli", "hdr", "hlg", "hdr10", "av1", "nvenc", "mlt", "shotcut", "remotion", "threejs"],
   "license": "MIT",

@@ -9,7 +9,7 @@
     "@remotion/three": "4.0.551",
     "@types/react": "19.3.4",
     "@types/three": "0.187.0",
-    "@danielxir96/meltor": "0.2.0",
+    "@danielxir96/meltor": "0.2.1",
     "meltor-plugin-blender": "0.1.0",
     "meltor-plugin-remotion": "0.1.1",
     "meltor-plugin-threejs": "0.1.1",

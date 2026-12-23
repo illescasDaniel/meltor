@@ -44,7 +44,7 @@ Four 2-second pieces, each against its own lossless render (the first and last w
 
 Version 0.2.0 with melty v0.2.2: the demo as HDR10, all 1200 frames and verified. 30 clips of 2 to 3 frames with gaps, `--retries 0`: 6 of 6 renders, against 1 of 3 with v0.2.1.
 
-Two looks at each frame (`-multipass qres`, after 0.2.0): with one look, the keyframe every 2 seconds was visibly worse than the frames around it. Four seconds of a Blender scene in 4K HDR10 at `--cq 24`, against the same render at `--cq 1`: the keyframes went from 60.1 and 59.6 dB (PSNR) to 65.6 and 65.0, the average from 63.1 to 64.5, and the file grew by 3 %.
+Two looks at each frame (`-multipass qres`, version 0.2.1): with one look, the keyframe every 2 seconds was visibly worse than the frames around it. Four seconds of a Blender scene in 4K HDR10 at `--cq 24`, against the same render at `--cq 1`: the keyframes went from 60.1 and 59.6 dB (PSNR) to 65.6 and 65.0, the average from 63.1 to 64.5, and the file grew by 3 %.
 
 ## Not tested
 
