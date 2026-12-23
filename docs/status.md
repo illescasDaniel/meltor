@@ -1,6 +1,6 @@
-# Status (2026-12-22)
+# Status (2026-12-23)
 
-Version 0.1.0, on npm since 2026-12-22.
+Version 0.1.1 (2026-12-23), on npm: engine melty v0.2.1, which shows clips held past their end correctly. The plugins stay at 0.1.0.
 
 - [x] Phase 1: library, `.mlt` writer, three plugins, change detection, command, setup.
 - [x] Phase 2: validate, verify, render and HDR10 in TypeScript, without Python.
