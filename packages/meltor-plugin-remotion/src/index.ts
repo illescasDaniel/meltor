@@ -14,11 +14,19 @@ export interface RemotionOptions extends SceneOptions {
   tabs?: number;
 }
 
-const HERE = fileURLToPath(import.meta.url);
+const HERE = fileURLToPath(import.meta.url), START = process.cwd();
+
+/** Remotion's bundler changes the folder of the process while it runs, so one bundle at a time. */
+let bundling: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const mine = bundling.then(work);
+  bundling = mine.catch(() => {});
+  return mine;
+}
 
 /** The user's copy of a package: near the scene first, then near the video, then near this plugin. */
 function locate(name: string, scene: SceneFile, ctx: PlanContext): string {
-  for (const from of [scene.file(ctx), join(ctx.dir, "x"), join(process.cwd(), "x"), HERE]) {
+  for (const from of [scene.file(ctx), join(ctx.dir, "x"), join(START, "x"), HERE]) {
     try { return createRequire(from).resolve(name); } catch { /* next */ }
   }
   throw new MeltorError(`${name.replace(/\/package\.json$/, "")} is not installed. Remotion is not part of Meltor (it has its own licence, https://remotion.dev/license): npm install remotion @remotion/bundler @remotion/renderer react react-dom`);
@@ -38,6 +46,8 @@ export function remotion(path: string, options: RemotionOptions = {}): Clip {
   });
   return {
     ...base,
+    // Two scenes with Three.js can fill the graphics memory. Then they lose their 3D picture, and are slower too.
+    get parallel() { return !three; },
     inputs: async (ctx) => {
       const files = await base.inputs(ctx);
       three = files.some((f) => f.includes(`${sep}node_modules${sep}three${sep}`));
@@ -48,12 +58,19 @@ export function remotion(path: string, options: RemotionOptions = {}): Clip {
   };
 }
 
+/** Transparent 4K: with one thread per core of a big processor FFmpeg holds 7 GB of frames, with 16 it is as fast and holds 5. */
+const fewerThreads = ({ type, args }: { type: string; args: string[] }): string[] => {
+  if (type !== "pre-stitcher") return args;
+  const i = args.indexOf("-i"), t = ["-threads", String(Math.min(16, availableParallelism()))];
+  return [...args.slice(0, i), ...t, ...args.slice(i, -1), ...t, ...args.slice(-1)];
+};
+
 async function draw(scene: SceneFile, ctx: RenderContext, out: string, { second, tabs = 1 }: { second?: number; tabs?: number }): Promise<void> {
   const { output } = ctx, [n, d] = rate(output.fps), fps = n / d, frames = output.frames!, still = second !== undefined, browserExecutable = ctx.browser();
   if (!still) await requireGpu(browserExecutable);
   const load = async <T>(name: string): Promise<T> => { const m = await import(pathToFileURL(locate(name, scene, ctx)).href) as T & { default?: T }; return "default" in m && m.default && Object.keys(m).length <= 2 ? m.default : m; };
   const { bundle } = await load<typeof import("@remotion/bundler")>("@remotion/bundler");
-  const { openBrowser, renderMedia, renderStill, selectComposition } = await load<typeof import("@remotion/renderer")>("@remotion/renderer");
+  const { makeCancelSignal, openBrowser, renderMedia, renderStill, selectComposition } = await load<typeof import("@remotion/renderer")>("@remotion/renderer");
 
   const file = scene.file(ctx), dir = sceneCache(ctx, file, `remotion-${process.pid}`), entry = join(dir, "entry.jsx"), props = scene.options.props ?? {};
   await mkdir(dir, { recursive: true });
@@ -76,14 +93,17 @@ registerRoot(() => React.createElement(Composition, { id: "scene", component: sc
       resolve: { ...c.resolve, modules: ["node_modules", ...folders], alias: { ...(c.resolve as { alias?: object } | undefined)?.alias, ...alias } },
       resolveLoader: { ...c.resolveLoader, modules: ["node_modules", ...folders] },
     });
-    const serveUrl = await bundle({
+    const serveUrl = await inTurn(() => bundle({
       entryPoint: entry, outDir: join(dir, "bundle"), publicDir, symlinkPublicDir: true, rspack: true, rootDir: dirname(file), ignoreRegisterRootWarning: true,
       enableCaching: false, webpackOverride: override, rspackOverride: override,
-    }).catch((e: unknown) => { throw new MeltorError(`Remotion could not bundle ${file}: ${e instanceof Error ? e.message : String(e)}`); });
+    })).catch((e: unknown) => { throw new MeltorError(`Remotion could not bundle ${file}: ${e instanceof Error ? e.message : String(e)}`); });
 
-    let renderer = "";
+    let renderer = "", lost = false;
+    const { cancel, cancelSignal } = makeCancelSignal();
     const onBrowserLog = ({ text, type }: { text: string; type: string }) => {
       if (text.startsWith("[meltor gl] ")) renderer ||= text.slice(12);
+      // Only a loss that the scene didn't ask for is restored: React Three Fiber gives up its context when a <Canvas> leaves.
+      else if (text.includes("THREE.WebGLRenderer: Context Restored")) { if (!lost && !still) { lost = true; cancel(); } }
       else if (type === "error" || !/deprecated|THREE\.Clock|Download the React DevTools/.test(text)) ctx.log(`[scene] ${text.split("\n").slice(0, 4).join("\n")}`);
     };
     const chromiumOptions = { gl: "angle-egl" as const };
@@ -99,12 +119,14 @@ registerRoot(() => React.createElement(Composition, { id: "scene", component: sc
       }
       if (isSoftware(renderer || "none")) throw new MeltorError(`the scene would be drawn without the graphics card (${renderer || "no WebGL"})`);
       let shown = 0;
-      await renderMedia({
-        ...common, composition, outputLocation: out, overwrite: true, muted: true, concurrency: Math.min(tabs, frames), offthreadVideoCacheSizeInBytes: 2 * 1024 ** 3,
-        ...(output.alpha ? { codec: "prores" as const, proResProfile: "4444" as const, imageFormat: "png" as const, pixelFormat: "yuva444p10le" as const }
+      const rendered = renderMedia({
+        ...common, cancelSignal, composition, outputLocation: out, overwrite: true, muted: true, concurrency: Math.min(tabs, frames), offthreadVideoCacheSizeInBytes: 2 * 1024 ** 3,
+        ...(output.alpha ? { codec: "prores" as const, proResProfile: "4444" as const, imageFormat: "png" as const, pixelFormat: "yuva444p10le" as const, ffmpegOverride: fewerThreads }
           : { codec: "h264" as const, crf: 12, imageFormat: "jpeg" as const, jpegQuality: 100, pixelFormat: "yuv420p" as const, colorSpace: "bt709" as const, x264Preset: "veryfast" as const }),
         onProgress: ({ progress }) => { if (progress - shown >= 0.25 && progress < 1) ctx.log(`${Math.round((shown = Math.floor(progress * 4) / 4) * 100)} %`); },
       });
+      await rendered.catch((e: unknown) => { if (!lost) throw e; });
+      if (lost) throw new MeltorError("the graphics card ran out of memory and the 3D picture was lost. Close other programs that use it, or draw with fewer `tabs`");
     } finally { await browser.close({ silent: true }); }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }

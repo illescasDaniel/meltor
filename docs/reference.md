@@ -44,7 +44,7 @@ The picture is encoded once, by `av1_nvenc` (`--cq`, default 24): the graphics c
 
 `meltor --help` lists every option. Clips, logs and the project go to `.meltor` next to the video file; you can delete it at any time. `--force` renders clips again, `--force price,demo` only these.
 
-Two scenes are drawn at a time (`--scenes`), while finished ones are converted and checked. With less than about 19 GB of RAM or 4.5 GB of graphics memory free it is one. Together they stay under the memory cap (`--memory-max`).
+Two scenes are drawn at a time (`--scenes`), while finished ones are converted and checked. With less than about 17 GB of RAM or 4.5 GB of graphics memory free, or a memory cap below 12 GB, it is one. Remotion scenes with Three.js, `threejs` and `blender` scenes are always drawn alone. A scene that fails next to another one is drawn once more by itself. Together they stay under the memory cap (`--memory-max`).
 
 Only one Meltor at a time uses the graphics card. It takes a lock file for it (`$XDG_RUNTIME_DIR/meltor-gpu.lock`); set `MELTOR_GPU_LOCK` to share a lock with other programs, or to `none`.
 

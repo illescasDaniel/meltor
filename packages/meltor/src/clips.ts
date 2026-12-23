@@ -71,6 +71,8 @@ export class Clips {
   readonly #dir: string;
   #hashes: Record<string, [stamp: string, hash: string]> | undefined;
   #saves = 0;
+  /** One conversion at a time: each holds gigabytes of frames. */
+  readonly #converting = new Turns(1);
 
   constructor(options: ClipsOptions) {
     this.#o = options;
@@ -150,7 +152,7 @@ export class Clips {
       throw new MeltorError(`clip "${j.clip.name}" (${j.clip.file}): ${j.why}. Look at ${j.file}. If the black is real picture, set allowBlack: true on the clip; if parts are missing, render it again with --force ${j.clip.name}`);
     // Clips that don't use the graphics card go first, one by one: a terminal recording runs in real time.
     await this.#renderAll(todo.filter((j) => !j.clip.gpu), 1, 1, lock);
-    const scenes = todo.filter((j) => j.clip.gpu), most = scenes.length < 2 ? 1 : this.#o.scenes || await autoScenes(this.#o.memoryMax ?? defaultMemoryMax());
+    const scenes = todo.filter((j) => j.clip.gpu).toSorted((a, b) => Number(!!b.clip.parallel) - Number(!!a.clip.parallel)), most = scenes.filter((j) => j.clip.parallel).length < 2 ? 1 : this.#o.scenes || await autoScenes(this.#o.memoryMax ?? defaultMemoryMax());
     if (most > 1) this.#o.log(`drawing ${most} scenes at a time`);
     // One more than are drawn: while it waits for its turn, it converts and checks the scene it drew before, or reads the next one.
     await this.#renderAll(scenes, most, most + 1, lock);
@@ -170,7 +172,12 @@ export class Clips {
         drawing.add(name);
         running++;
         try {
-          await this.#render(job, lock, (work) => place(name).take(() => turns.take(work)).finally(() => { drawing.delete(name); }), (base, work) => place(base).take(work));
+          const render = (alone: boolean) => this.#render(job, lock, (work) => place(name).take(() => turns.take(work, alone)).finally(() => { drawing.delete(name); }), (base, work) => place(base).take(work));
+          await render(!job.clip.parallel).catch((e: unknown) => {
+            if (drawn < 2 || running < 2 || errors.length || isStopping()) throw e;
+            this.#o.log(`  ${job.clip.name} failed next to other scenes (${message(e).split("\n")[0]!.slice(0, 160)}); drawing it once more by itself`);
+            return render(true);
+          });
         } catch (e) {
           const about = `clip "${job.clip.name}" (${job.clip.file})`, said = message(e);
           errors.push(new MeltorError(said.startsWith(about) ? said : `${about} was not rendered: ${said}`, { cause: e }));
@@ -214,7 +221,7 @@ export class Clips {
       if (fits(c)) await rename(raw, part);
       else {
         await lock();
-        await convert(engine, raw, part, c);
+        await this.#converting.take(() => convert(engine, raw, part, c));
         await rm(raw);
       }
       const frames = await countFrames(engine, part);

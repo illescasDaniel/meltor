@@ -58,9 +58,10 @@ export async function capture(scene: SceneFile, ctx: RenderContext, { out, secon
   const server = createServer((req, res) => { answer(req, res).catch((e: unknown) => { ctx.log(String(e)); res.writeHead(500).end(); }); });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, errors: string[] = [];
+  let lost = false;
   const browser = await Browser.launch(executable);
   try {
-    const page = await browser.page({ width, height, log: (l, bad) => { if (bad) errors.push(l); else if (!/THREE.Clock|deprecated/.test(l)) ctx.log(`[scene] ${l}`); } });
+    const page = await browser.page({ width, height, log: (l, bad) => { if (l.includes("THREE.WebGLRenderer: Context Restored")) lost = true; if (bad) errors.push(l); else if (!/THREE.Clock|deprecated/.test(l)) ctx.log(`[scene] ${l}`); } });
     await page.goto(url);
     const stage = { width, height, fps: n / d, frames, duration: (frames * d) / n, props: scene.options.props ?? {}, alpha: !!alpha };
     await page.evaluate(RUNTIME);
@@ -69,6 +70,7 @@ export async function capture(scene: SceneFile, ctx: RenderContext, { out, secon
     const step = Math.max(1, Math.round(n / d));
     for (let f = first; f < first + count; f += step) {
       await page.evaluate(`meltor.draw(${f}, ${Math.min(step, first + count - f)})`);
+      if (lost) throw new MeltorError("the graphics card ran out of memory and the picture was lost. Close other programs that use it");
       if (!still && Math.floor(((f + step) / frames) * 4) > Math.floor((f / frames) * 4) && f + step < frames) ctx.log(`${Math.round(((f + step) / frames) * 100)} %`);
     }
     if (missing.length) throw new MeltorError(`files not found: ${[...new Set(missing)].join(", ")}${scene.options.assets ? " (listed in `assets`?)" : ""}`);

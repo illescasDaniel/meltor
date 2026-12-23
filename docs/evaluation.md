@@ -54,10 +54,24 @@ Six 4K60 scenes in an HLG video, 1380 frames, on an otherwise idle machine, one 
 |---|---|---|---|
 | 0.2.1: draw, convert and check, one scene after the other | 132 s | | |
 | the next scene is drawn while the last one is converted and checked | 106 s | 10.6 GB | 3.2 GB |
-| the same with two scenes at a time (default) | 74 s | 12.8 GB | 4.1 GB |
+| the same with two scenes at a time | 74 s | 12.8 GB | 4.1 GB |
 | three at a time | 65 s | 17.3 GB | 5.4 GB |
 
-The Three.js scenes are bit-identical in all of them. Scenes with text differ a little from run to run, also when each is drawn alone (54 dB or more, PSNR of the worst frame).
+Six scenes of a real video, 6458 frames, up to 4K60, one of them mostly Three.js and one transparent, with a memory cap of 12 GB:
+
+| | Time | RAM |
+|---|---|---|
+| 0.2.1 | 367 s | 9.4 GB |
+| one scene at a time, converting and checking meanwhile | 299 s | 11.9 GB |
+| two at a time, those with Three.js alone (default) | 230 s | 8.9 GB |
+
+They found what the first six don't show:
+
+- Two scenes with much Three.js fill 8 GB of graphics memory. The browser then loses the 3D picture without an error, and four such scenes took 245 s instead of 144 s. So they are drawn alone, and a lost picture is an error.
+- Remotion's bundler changes the folder of the whole process while it runs. So scenes are bundled one at a time.
+- FFmpeg held 7.2 GB for one transparent 4K scene, with a thread for each of 32 cores. With 16 it holds 4.9 GB, is as fast and writes the same frames.
+
+The first table is from before Three.js scenes were drawn alone. In it, the Three.js scenes are bit-identical in all runs. Scenes with text differ a little from run to run, also when each is drawn alone (54 dB or more, PSNR of the worst frame).
 
 ## Not tested
 

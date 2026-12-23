@@ -91,8 +91,8 @@ export function lowMemory(memoryMax: string): string | undefined {
     : `warning: memory cap ${memoryMax}, but one renderer of a 4K video can need ${RAM_PER_JOB / 2 ** 30} GB. If it is stopped, close other programs or set --memory-max`;
 }
 
-/** Measured with 4K60 scenes, two at a time in browsers with 4 to 8 tabs: 4100 MiB of graphics memory and 12.5 GB of RAM, conversions included. */
-const VRAM_PER_SCENE = 2200, RAM_PER_SCENE = 6.5 * 2 ** 30;
+/** Measured with the scenes of a real video, two at a time, with their conversions. Scenes with Three.js take more graphics memory and are drawn alone. */
+const VRAM_PER_SCENE = 2200, RAM_PER_SCENE = 6 * 2 ** 30;
 /** Three took 12 % less time than two, for 17 GB. */
 const MAX_SCENES = 2;
 

@@ -55,6 +55,8 @@ npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a c
 - `av1_nvenc` writes no HDR metadata into the stream, so `finishAv1` puts it into the finished one. The container needs its own copy, which comes from the boxes of an MP4: a raw AV1 stream doesn't hand it on.
 - HDR10 is one encode: melt starts from a copy of the engine's folder with another `ycbcr_conversion_effect.frag` (`pq.ts`). Every frame must leave movit exactly once, so filters and transitions that are not known there send the project the long way, over an HLG file.
 - `movit.flip` twice changes nothing on a clip, but on the tractor it shifts the colours of a plain clip.
+- Two Three.js scenes at once can fill the graphics memory: the 3D picture disappears and nothing fails. `parallel` in the Remotion plugin keeps them apart.
+- Remotion's `bundle()` calls `process.chdir` while it runs: never read `process.cwd()` late, and bundle one scene at a time.
 - swscale's YUV to RGB (`format=gbrpf32le` before `zscale`) makes the picture 0.4 % too dark. zscale reads the YUV itself.
 
 ## Colour, the part that is easy to break

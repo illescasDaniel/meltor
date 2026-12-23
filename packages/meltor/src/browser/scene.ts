@@ -37,6 +37,9 @@ export interface SceneOptions extends SceneMeta {
   allowBlack?: boolean;
 }
 
+/** Where the command was started. Not asked later: Remotion's bundler changes the folder of the process while it runs. */
+const START = process.cwd();
+
 export type SceneClip = Omit<Clip, "render" | "still">;
 
 export class SceneFile {
@@ -52,7 +55,7 @@ export class SceneFile {
     return Object.fromEntries(Object.entries(this.options.alias ?? {}).map(([k, v]) => [k, /^\.{0,2}\//.test(v) ? ctx.resolve(v) : v]));
   }
   /** Where packages are looked for when they are not above the importing file: near the scene, the video, the plugin. */
-  modules(ctx: PlanContext, plugin: string): string[] { return moduleFolders(dirname(this.file(ctx)), ctx.dir, process.cwd(), dirname(plugin)); }
+  modules(ctx: PlanContext, plugin: string): string[] { return moduleFolders(dirname(this.file(ctx)), ctx.dir, START, dirname(plugin)); }
 
   publicDir(ctx: PlanContext): string | undefined {
     const { publicDir } = this.options, dir = ctx.resolve(publicDir ?? "public");

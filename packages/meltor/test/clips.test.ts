@@ -82,7 +82,7 @@ test("scenes are drawn two at a time, but not two of the same file, and a failur
   let now = 0, most = 0;
   const drawing = new Set<string>();
   const scene = (name: string, file: string, fail = false): Clip => {
-    const c = pattern({ name, file, gpu: true, options: { name } });
+    const c = pattern({ name, file, gpu: true, parallel: true, options: { name } });
     return { ...c, render: async (out, ctx) => {
       most = Math.max(most, ++now); drawing.add(basename(file));
       assert.ok(now === drawing.size, "one clip of a file at a time");
@@ -99,10 +99,21 @@ test("scenes are drawn two at a time, but not two of the same file, and a failur
   most = 0;
   assert.equal((await run((w) => { v = w; all.forEach(files); }, { scenes: 1, force: true })).rendered.length, 4);
   assert.equal(most, 1);
+  // Clips that don't say `parallel` have the graphics card for themselves.
+  most = 0;
+  assert.equal((await run((w) => { v = w; all.forEach((c, i) => files(i === 1 ? c : { ...c, parallel: false })); }, { scenes: 2, force: true })).rendered.length, 4);
+  assert.equal(most, 1);
   await fresh(t);
   const broken = [scene("bad", "bad.ts", true), all[2]!];
   await assert.rejects(run((w) => { v = w; broken.forEach(files); }, { scenes: 2 }), /clip "bad" \(bad\.ts\) was not rendered: it broke/);
   assert.deepEqual((await run(one(all[2]!))).rendered, [], "the scene that was drawn next to it is kept");
+  // One that only fails next to another scene, for example without memory, is drawn again by itself.
+  await fresh(t);
+  let tries = 0;
+  const hungry: Clip = { ...all[0]!, name: "hungry", render: async (out, ctx) => { if (!tries++) throw new Error("out of memory"); assert.equal(now, 0); await all[0]!.render(out, ctx); } };
+  const again = await run((w) => { v = w; [hungry, all[2]!].forEach(files); }, { scenes: 2 });
+  assert.equal(tries, 2);
+  assert.ok(again.log.some((l) => /hungry failed next to other scenes \(out of memory\)/.test(l)));
 });
 
 test("the timeline's length matters only to clips that look at it", { skip }, async (t) => {

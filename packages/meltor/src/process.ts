@@ -57,17 +57,20 @@ export function which(program: string): string | undefined {
 export class Turns {
   readonly #limit: number;
   readonly #room: () => boolean;
-  readonly #waiting: (() => void)[] = [];
+  readonly #waiting: { go: () => void; alone: boolean }[] = [];
   #busy = 0;
+  #closed = false;
   /** `room` is asked before a turn that would run next to another one; if it says no, that turn waits for the others. */
   constructor(limit: number, room: () => boolean = () => true) { [this.#limit, this.#room] = [limit, room]; }
 
-  async take<T>(work: () => Promise<T>): Promise<T> {
-    if (this.#waiting.length || !this.#free()) await new Promise<void>((go) => { this.#waiting.push(go); }); else this.#busy++;
-    try { return await work(); } finally { this.#busy--; this.#next(); }
+  /** `alone`: nothing else has a turn meanwhile. */
+  async take<T>(work: () => Promise<T>, alone = false): Promise<T> {
+    if (this.#waiting.length || !this.#free(alone)) await new Promise<void>((go) => { this.#waiting.push({ go, alone }); }); else this.#start(alone);
+    try { return await work(); } finally { this.#busy--; if (alone) this.#closed = false; this.#next(); }
   }
-  #free(): boolean { return this.#busy === 0 || (this.#busy < this.#limit && this.#room()); }
-  #next(): void { while (this.#waiting.length && this.#free()) { this.#busy++; this.#waiting.shift()!(); } }
+  #free(alone: boolean): boolean { return this.#busy === 0 || (!alone && !this.#closed && this.#busy < this.#limit && this.#room()); }
+  #start(alone: boolean): void { this.#busy++; if (alone) this.#closed = true; }
+  #next(): void { while (this.#waiting.length && this.#free(this.#waiting[0]!.alone)) { const { go, alone } = this.#waiting.shift()!; this.#start(alone); go(); } }
 }
 
 /** Run `work` on every item, at most `limit` at a time. The first failure stops new work and is thrown. */

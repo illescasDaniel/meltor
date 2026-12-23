@@ -26,7 +26,7 @@ export function countdown(from: number): Clip {
 }
 ```
 
-Two clips with `gpu: true` may render at the same time, but never two whose `file` has the same name.
+Clips with `gpu: true` render one at a time. With `parallel: true` too, one may render next to another such clip, but never two whose `file` has the same name. So keep temporary files in a folder of the scene's name, and don't change anything of the whole process, such as its folder.
 
 A plugin that gets updates can set `recipe: "my-countdown 1"` too: the version that last changed how clips look. Finished clips are then kept until the recipe changes.
 

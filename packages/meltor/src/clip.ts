@@ -56,6 +56,8 @@ export interface Clip {
   output: ClipOutput | ((ctx: PlanContext) => Promise<ClipOutput> | ClipOutput);
   /** Uses the graphics card: Meltor runs these under a lock other programs can take too, and at most two at a time. */
   gpu: boolean;
+  /** `render` may run next to that of another clip with `parallel`, of another scene file. Only for clips with `gpu`. */
+  parallel?: boolean;
   /** false: the frames are not browser screenshots, so don't look for the black blocks a missing browser tile leaves. */
   tiles?: boolean;
   /** The black areas in this clip are real picture: skip that check. */

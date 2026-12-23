@@ -1,4 +1,5 @@
 /** Reading and converting media files with the engine's ffmpeg. */
+import { availableParallelism } from "node:os";
 import type { ClipOutput, VideoFormat } from "./clip.ts";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
@@ -79,6 +80,9 @@ export function fits({ source, video }: Conversion): boolean {
 }
 
 /** Rewrite a clip in the video's colour space and frame rate. Rates within 0.2 % (60 and 59.94) keep every frame. */
+/** For transparent 4K: with one thread per core of a big processor FFmpeg holds 7 GB of frames, with 16 it is as fast and holds 5. */
+const THREADS = ["-threads", String(Math.min(16, availableParallelism()))];
+
 export async function convert(engine: Engine, input: string, out: string, c: Conversion): Promise<void> {
   const { source, video } = c, [n, d] = video.fps;
   if (source.color === "hlg" && video.color === "sdr") throw new MeltorError(`${input} is HLG but the video is SDR. Set color: "hlg" in video(), or convert the file first`);
@@ -88,8 +92,8 @@ export async function convert(engine: Engine, input: string, out: string, c: Con
   const codec = source.alpha ? PRORES("bt709") : HEVC(video.color === "hlg");
   if (source.alpha && video.color === "sdr") codec.splice(codec.indexOf("arib-std-b67"), 1, "bt709"), codec.splice(codec.indexOf("bt2020nc"), 1, "bt709");
   const part = c.part && { in: ["-ss", String(c.part.from)], out: ["-map", "0:a:0?", "-c:a", "pcm_s24le", "-frames:v", String(c.part.frames), "-t", String((c.part.frames * d) / n)] };
-  await must(`converting ${input}`, engine.ffmpeg, ["-v", "error", "-y", ...(part?.in ?? []), "-i", input,
-    "-filter_complex", `[0:v:0]${source.matrix ? `setparams=colorspace=${source.matrix},` : ""}${time},${color}[v]`, "-map", "[v]", "-r", `${n}/${d}`, ...codec, ...(part?.out ?? ["-an"]), out]);
+  await must(`converting ${input}`, engine.ffmpeg, ["-v", "error", "-y", ...(part?.in ?? []), ...(source.alpha ? THREADS : []), "-i", input,
+    "-filter_complex", `[0:v:0]${source.matrix ? `setparams=colorspace=${source.matrix},` : ""}${time},${color}[v]`, "-map", "[v]", "-r", `${n}/${d}`, ...codec, ...(source.alpha ? THREADS : []), ...(part?.out ?? ["-an"]), out]);
 }
 
 /** One still picture (sRGB PNG) of a clip as a video of one frame, coloured like the rendered clip. MLT holds that frame. */
