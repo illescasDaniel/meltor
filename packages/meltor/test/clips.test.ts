@@ -79,13 +79,15 @@ test("options and the plugin's version decide too", { skip }, async (t) => {
 
 test("unused clips: older versions and leftovers, not what the video uses", { skip }, async (t) => {
   await fresh(t);
-  const build: Build = (v) => { v.track("a").add(pattern()); v.track("b").add("picture.png", { duration: 1 }); }, hlg = { color: "hlg" as const };
+  const build: Build = (v) => { v.track("a").add(pattern({ output: { width: 320, height: 180, frames: 30, color: "hlg" } })); v.track("b").add("glass.png", { duration: 1 }); }, hlg = { color: "hlg" as const };
+  // Transparent, so it is converted to ProRes: this test must work without a graphics card.
+  await must("picture", engine!.ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x64,format=rgba,colorchannelmixer=aa=0.5", "-frames:v", "1", join(dir, "glass.png")]);
   await run(build, hlg);
   await writeFile(join(dir, "scene.txt"), "two");
   await run(build, hlg);
   const folder = join(dir, ".meltor/clips"), all = await readdir(folder);
   assert.equal(all.filter((f) => f.startsWith("pattern-") && f.endsWith(".mp4")).length, 2);
-  assert.equal(all.filter((f) => f.startsWith("picture.png-") && f.endsWith(".mov")).length, 1);
+  assert.equal(all.filter((f) => f.startsWith("glass.png-") && f.endsWith(".mov")).length, 1);
   await writeFile(join(folder, "mine.mov"), "not Meltor's");
   await writeFile(join(folder, "new-0123456789abcdef.part.mov"), "being written");
   await writeFile(join(folder, "old-0123456789abcdef.raw.mp4"), "left over");

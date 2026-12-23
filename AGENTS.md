@@ -22,6 +22,7 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
 npm install
 npm run typecheck   # builds, then checks tests and examples too
 npm test            # needs `npm run meltor -- setup` for half of them; no graphics card
+CUDA_VISIBLE_DEVICES= npm test   # as in CI, which has no graphics card: do this before a push
 npm run meltor -- examples/demo/video.ts --check
 ```
 
