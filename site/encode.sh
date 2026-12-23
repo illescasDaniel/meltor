@@ -21,6 +21,7 @@ while read -r name length poster; do
 done <<'LOOPS'
 cubes 4 1.8
 words 4 0.6
+glass 4 2.2
 check 5 4.5
 LOOPS
 

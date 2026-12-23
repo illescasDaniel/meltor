@@ -27,6 +27,20 @@ export default function Title({ text }) {
 }`,
   },
   {
+    package: "meltor-plugin-blender", name: "Blender", clip: "glass", color: "ember",
+    text: "Glass, soft light and physics from the free 3D program, which you install yourself. Write the scene in TypeScript or Python, or use a .blend file you made by hand.",
+    file: "scenes/ball.ts",
+    code: `export const meta = { duration: 4, engine: "cycles" };
+export default ({ bpy }) => {
+  bpy.ops.mesh.primitive_uv_sphere_add();
+  const ball = bpy.context.object;
+  // a material, a light, a camera...
+  return (t) => {
+    ball.location.z = Math.abs(Math.sin(t * 3));
+  };
+};`,
+  },
+  {
     package: "meltor-plugin-vhs", name: "VHS", clip: "check", color: "amber",
     text: "Terminal recordings from a script. The commands really run, and the clip is recorded again when the script changes.",
     file: "scenes/check.tape", lang: "tape",
