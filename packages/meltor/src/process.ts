@@ -53,6 +53,23 @@ export function which(program: string): string | undefined {
   return undefined;
 }
 
+/** Gives turns to work that competes for something: `limit` at a time, first come, first served. */
+export class Turns {
+  readonly #limit: number;
+  readonly #room: () => boolean;
+  readonly #waiting: (() => void)[] = [];
+  #busy = 0;
+  /** `room` is asked before a turn that would run next to another one; if it says no, that turn waits for the others. */
+  constructor(limit: number, room: () => boolean = () => true) { [this.#limit, this.#room] = [limit, room]; }
+
+  async take<T>(work: () => Promise<T>): Promise<T> {
+    if (this.#waiting.length || !this.#free()) await new Promise<void>((go) => { this.#waiting.push(go); }); else this.#busy++;
+    try { return await work(); } finally { this.#busy--; this.#next(); }
+  }
+  #free(): boolean { return this.#busy === 0 || (this.#busy < this.#limit && this.#room()); }
+  #next(): void { while (this.#waiting.length && this.#free()) { this.#busy++; this.#waiting.shift()!(); } }
+}
+
 /** Run `work` on every item, at most `limit` at a time. The first failure stops new work and is thrown. */
 export async function each<T>(items: readonly T[], limit: number, work: (item: T, index: number) => Promise<void>): Promise<void> {
   let next = 0, failed = false;

@@ -97,8 +97,8 @@ export class SceneFile {
     return dir;
   }
 
-  /** Everything of a Clip that doesn't depend on how the frames are made. `files`: more files that decide the picture. */
-  clip(plugin: { name: string; url: string; files?(ctx: PlanContext): string[] }): SceneClip {
+  /** Everything of a Clip that doesn't depend on how the frames are made. `files`: more files that decide the picture. `recipe`: the plugin's version that last changed the picture. */
+  clip(plugin: { name: string; url: string; recipe?: string; files?(ctx: PlanContext): string[] }): SceneClip {
     const { options } = this, { version } = JSON.parse(readFileSync(new URL("../package.json", plugin.url), "utf8")) as { version: string };
     const self = this;
     const { name, allowBlack, publicDir: _p, assets: _a, ...picture } = options;
@@ -106,6 +106,7 @@ export class SceneFile {
     return {
       name: name ?? basename(this.path).replace(/\.\w+$/, ""),
       plugin: `${plugin.name} ${version}`,
+      ...(plugin.recipe ? { recipe: `${plugin.name} ${plugin.recipe}` } : {}),
       file: this.path,
       options: picture,
       gpu: true,

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import type { Clip } from "../src/clip.ts";
 import { Clips } from "../src/clips.ts";
@@ -42,10 +42,10 @@ function pattern(o: Partial<Clip> & { source?: string; frames?: number; options?
 }
 
 /** Like `meltor video.ts --mlt`, without the checks of the finished project. */
-async function run(build: Build, { force = false, dry = false } = {}): Promise<{ project: Project; rendered: string[]; why: string[]; log: string[]; clips: Clips }> {
+async function run(build: Build, { force = false, dry = false, scenes = undefined as number | undefined } = {}): Promise<{ project: Project; rendered: string[]; why: string[]; log: string[]; clips: Clips }> {
   const v = await video({ size: [320, 180], fps: 30 }, build).load(), log: string[] = [];
   renders = [];
-  const clips = new Clips({ engine: engine!, dir, work: join(dir, ".meltor"), video: v.format, log: (l) => log.push(l) });
+  const clips = new Clips({ engine: engine!, dir, work: join(dir, ".meltor"), video: v.format, scenes, log: (l) => log.push(l) });
   const timeline = new Timeline(v, dir, engine!, clips);
   await timeline.open();
   const jobs = [...timeline.jobs.values()], why = jobs.map((j) => (j.done ? "current" : j.why));
@@ -72,6 +72,37 @@ test("options and the plugin's version decide too", { skip }, async (t) => {
   await run(one());
   assert.match((await run(one(pattern({ options: { props: { x: 1 } } })))).why[0]!, /options/);
   assert.deepEqual((await run(one(pattern({ plugin: "test 2" })))).rendered, ["pattern"]);
+  // With a recipe, a new version of the plugin keeps the clips until the recipe changes. "test 1" was rendered without one.
+  assert.deepEqual((await run(one(pattern({ plugin: "test 3", recipe: "test 1" })))).rendered, []);
+  assert.deepEqual((await run(one(pattern({ plugin: "test 3", recipe: "test 3" })))).rendered, ["pattern"]);
+});
+
+test("scenes are drawn two at a time, but not two of the same file, and a failure keeps the others", { skip }, async (t) => {
+  await fresh(t);
+  let now = 0, most = 0;
+  const drawing = new Set<string>();
+  const scene = (name: string, file: string, fail = false): Clip => {
+    const c = pattern({ name, file, gpu: true, options: { name } });
+    return { ...c, render: async (out, ctx) => {
+      most = Math.max(most, ++now); drawing.add(basename(file));
+      assert.ok(now === drawing.size, "one clip of a file at a time");
+      await new Promise((done) => setTimeout(done, 100));
+      try { if (fail) throw new Error("it broke"); await c.render(out, ctx); } finally { now--; drawing.delete(basename(file)); }
+    } };
+  };
+  const all = [scene("a", "x/one.ts"), scene("b", "y/one.ts"), scene("c", "two.ts"), scene("d", "three.ts")];
+  const files = (c: Clip) => { v.track(c.name).add(c, { start: 0 }); };
+  let v!: Parameters<Build>[0];
+  const { rendered } = await run((w) => { v = w; all.forEach(files); }, { scenes: 2 });
+  assert.deepEqual([rendered.toSorted(), most], [["a", "b", "c", "d"], 2]);
+  assert.deepEqual((await run((w) => { v = w; all.forEach(files); }, { scenes: 2 })).rendered, []);
+  most = 0;
+  assert.equal((await run((w) => { v = w; all.forEach(files); }, { scenes: 1, force: true })).rendered.length, 4);
+  assert.equal(most, 1);
+  await fresh(t);
+  const broken = [scene("bad", "bad.ts", true), all[2]!];
+  await assert.rejects(run((w) => { v = w; broken.forEach(files); }, { scenes: 2 }), /clip "bad" \(bad\.ts\) was not rendered: it broke/);
+  assert.deepEqual((await run(one(all[2]!))).rendered, [], "the scene that was drawn next to it is kept");
 });
 
 test("the timeline's length matters only to clips that look at it", { skip }, async (t) => {

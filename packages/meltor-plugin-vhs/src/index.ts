@@ -61,6 +61,7 @@ export function vhs(path: string, { inputs = [], cwd, env, name }: VhsOptions = 
   return {
     name: name ?? basename(path).replace(/\.\w+$/, ""),
     plugin: `meltor-plugin-vhs ${VERSION}`,
+    recipe: "meltor-plugin-vhs 0.1.1",
     file: path,
     options: { cwd, env },
     gpu: false,

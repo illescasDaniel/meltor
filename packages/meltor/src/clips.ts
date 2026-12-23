@@ -2,7 +2,7 @@
  * Renders the clips that plugins make, and only the ones that need it.
  *
  * A finished clip is stored under a name that contains the hash of everything it was made from: its input files, the
- * plugin and its options, the video's format and RECIPE. A change gives another name, so an outdated clip can't be used
+ * plugin's recipe and options, the video's format and RECIPE. A change gives another name, so an outdated clip can't be used
  * by accident, and going back to an earlier version finds its clip again. Next to each clip, a small record says how it
  * ended; without one (an interrupted render) the clip counts as missing.
  */
@@ -16,6 +16,8 @@ import { type Engine, findBrowser } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import type { Lock } from "./lock.ts";
 import { type Conversion, blackBlocks, convert, countFrames, fits, probe } from "./media.ts";
+import { autoScenes, defaultMemoryMax, roomForScene } from "./melt.ts";
+import { isStopping, Turns } from "./process.ts";
 import { type Rate, rate, short, toSeconds } from "./time.ts";
 
 /** Raise it when Meltor changes how finished clips look (codec, colour): every clip is then rendered again. */
@@ -58,6 +60,9 @@ export interface ClipsOptions {
   work: string;
   video: VideoFormat;
   browser?: string;
+  /** Scenes drawn at the same time. Default: as many as fit in the memory. */
+  scenes?: number | undefined;
+  memoryMax?: string | undefined;
   log(line: string): void;
 }
 
@@ -65,6 +70,7 @@ export class Clips {
   readonly #o: ClipsOptions;
   readonly #dir: string;
   #hashes: Record<string, [stamp: string, hash: string]> | undefined;
+  #saves = 0;
 
   constructor(options: ClipsOptions) {
     this.#o = options;
@@ -85,7 +91,7 @@ export class Clips {
   async plan(clip: Clip, frames?: number): Promise<Job> {
     const { video, dir } = this.#o, ctx = this.context(clip, frames);
     const files = await named(clip, () => clip.inputs(ctx)), inputs = await this.#hashAll(clip, files.map((f) => resolve(dir, f)));
-    const key = sha(JSON.stringify([RECIPE, clip.plugin, clip.options ?? null, video, Object.entries(inputs).sort()])).slice(0, 16);
+    const key = sha(JSON.stringify([RECIPE, clip.recipe ?? clip.plugin, clip.options ?? null, video, Object.entries(inputs).sort()])).slice(0, 16);
     const job: Job = { clip, frames, key, inputs, file: "", why: "" };
     let done: Record_ | undefined;
     for (const byLength of [false, true]) {
@@ -143,31 +149,65 @@ export class Clips {
     for (const j of todo) if (j.black && !force(j.clip))
       throw new MeltorError(`clip "${j.clip.name}" (${j.clip.file}): ${j.why}. Look at ${j.file}. If the black is real picture, set allowBlack: true on the clip; if parts are missing, render it again with --force ${j.clip.name}`);
     // Clips that don't use the graphics card go first, one by one: a terminal recording runs in real time.
-    for (const job of todo.toSorted((a, b) => Number(a.clip.gpu) - Number(b.clip.gpu))) {
-      try { await this.#render(job, lock); } catch (e) {
-        const about = `clip "${job.clip.name}" (${job.clip.file})`, said = message(e);
-        throw new MeltorError(said.startsWith(about) ? said : `${about} was not rendered: ${said}`, { cause: e });
-      }
-    }
+    await this.#renderAll(todo.filter((j) => !j.clip.gpu), 1, 1, lock);
+    const scenes = todo.filter((j) => j.clip.gpu), most = scenes.length < 2 ? 1 : this.#o.scenes || await autoScenes(this.#o.memoryMax ?? defaultMemoryMax());
+    if (most > 1) this.#o.log(`drawing ${most} scenes at a time`);
+    // One more than are drawn: while it waits for its turn, it converts and checks the scene it drew before, or reads the next one.
+    await this.#renderAll(scenes, most, most + 1, lock);
     for (const j of jobs) if (!j.done) { const same = todo.find((t) => t.key === j.key && t.clip.name === j.clip.name && t.frames === j.frames)!; [j.done, j.file] = [same.done!, same.file]; }
   }
 
-  async #render(job: Job, lock: () => Promise<Lock>): Promise<void> {
+  /** `drawn` at a time, and `workers` in all: the others prepare, convert and check. After a failure the ones that are running still end, so their work is kept. */
+  async #renderAll(jobs: readonly Job[], drawn: number, workers: number, lock: () => Promise<Lock>): Promise<void> {
+    const todo = [...jobs], turns = new Turns(drawn, roomForScene), places = new Map<string, Turns>(), errors: MeltorError[] = [];
+    let running = 0;
+    /** Plugins keep files of a scene in a folder with its name, so two clips of one scene are not drawn at the same time. */
+    const place = (name: string): Turns => { let t = places.get(name); if (!t) places.set(name, t = new Turns(1)); return t; };
+    const drawing = new Set<string>(), scene = (j: Job) => basename(j.clip.file);
+    const worker = async (): Promise<void> => {
+      while (todo.length && !errors.length) {
+        const [job] = todo.splice(Math.max(0, todo.findIndex((j) => !drawing.has(scene(j)))), 1) as [Job], name = scene(job);
+        drawing.add(name);
+        running++;
+        try {
+          await this.#render(job, lock, (work) => place(name).take(() => turns.take(work)).finally(() => { drawing.delete(name); }), (base, work) => place(base).take(work));
+        } catch (e) {
+          const about = `clip "${job.clip.name}" (${job.clip.file})`, said = message(e);
+          errors.push(new MeltorError(said.startsWith(about) ? said : `${about} was not rendered: ${said}`, { cause: e }));
+          if (running > 1 && errors.length === 1 && !isStopping()) this.#o.log(`  ${job.clip.name} failed; finishing the clips that were started`);
+        } finally { running--; }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(workers, jobs.length) }, worker));
+    if (errors.length) throw errors[0]!;
+  }
+
+  /** `draw` waits for a turn to draw; `alone` keeps two jobs from writing the same file. */
+  async #render(job: Job, lock: () => Promise<Lock>, draw: (work: () => Promise<void>) => Promise<void>, alone: (base: string, work: () => Promise<void>) => Promise<void>): Promise<void> {
+    await this.describe(job);
+    await alone(this.#base(job), () => this.#renderAlone(job, lock, draw));
+  }
+
+  async #renderAlone(job: Job, lock: () => Promise<Lock>, draw: (work: () => Promise<void>) => Promise<void>): Promise<void> {
     const { clip } = job, { engine, video, log } = this.#o;
     await mkdir(this.#dir, { recursive: true });
     const output = await this.describe(job), base = this.#base(job), ext = extension(output);
     const raw = `${base}.raw${ext}`, part = `${base}.part${ext}`, record = `${base}.json`;
-    log(`rendering clip "${clip.name}" (${job.why || "forced"})${output.frames ? `, ${output.frames} frames` : ""}`);
-    if (clip.gpu) await lock();
     let black: [number, number][] = [];
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const t0 = performance.now();
-      await rm(record, { force: true });
-      await clip.render(raw, this.renderContext(job, output));
+      let took = 0;
+      await draw(async () => {
+        if (clip.gpu) await lock();
+        if (attempt === 1) log(`rendering clip "${clip.name}" (${job.why || "forced"})${output.frames ? `, ${output.frames} frames` : ""}`);
+        const t0 = performance.now();
+        await rm(record, { force: true });
+        await clip.render(raw, this.renderContext(job, output));
+        took = (performance.now() - t0) / 1000;
+      });
       const got = await countFrames(engine, raw);
       if (got < 1) throw new MeltorError("the plugin wrote no readable video");
       if (output.frames !== undefined && got !== output.frames) throw new MeltorError(`the plugin wrote ${got} frames instead of ${output.frames}`);
-      const seen = `${got} frames in ${((performance.now() - t0) / 1000).toFixed(0)} s (${(got / ((performance.now() - t0) / 1000)).toFixed(1)} fps)`;
+      const seen = `${got} frames in ${took.toFixed(0)} s (${(got / took).toFixed(1)} fps)`;
       // A file that doesn't say its YUV matrix was most likely made by an ffmpeg command from RGB, which uses BT.601.
       const matrix = output.color === "sdr" && (await probe(engine, raw)).video?.matrix === "unknown" ? { matrix: "smpte170m" as const } : {};
       const c = { source: { ...output, ...matrix }, video };
@@ -260,10 +300,10 @@ export class Clips {
 
   async #saveHashes(): Promise<void> {
     if (!this.#hashes) return;
-    const f = join(this.#o.work, "hashes.json");
+    const f = join(this.#o.work, "hashes.json"), part = `${f}.${process.pid}.${++this.#saves}`;
     await mkdir(this.#o.work, { recursive: true });
-    await writeFile(`${f}.${process.pid}`, JSON.stringify(this.#hashes));
-    await rename(`${f}.${process.pid}`, f);
+    await writeFile(part, JSON.stringify(this.#hashes));
+    await rename(part, f);
   }
 }
 

@@ -26,6 +26,7 @@ Output
 
 Clips
   --force [name,...]       render these clips again, or all of them
+  --scenes <n>             scenes drawn at the same time (default: 2, or 1 when there is less memory free)
   --work <folder>          clips, logs and the project (default: .meltor next to the video file)
 
 Final render
@@ -36,7 +37,7 @@ Final render
   --hlg-vcodec, --hlg-cq   HDR10: encoder and quality (14) of the HLG file in between, where one is needed
   --abitrate <rate>        Opus (default 320k)
   --jobs <n>               renderers at the same time (default: as many as fit in the memory, at most 3)
-  --memory-max <size>      for all of them together (default 70 % of the available RAM, at most 20G)
+  --memory-max <size>      for all of them together, and for the scenes (default 70 % of the available RAM, at most 20G)
   --decoder-threads <n>    per source file (default 2; 0: one per core, faster, more memory)
   --stall-seconds <n>      run a renderer again that makes no progress for this long (default 180, 0: never)
   --retries <n>            how often (default 2)
@@ -63,7 +64,7 @@ async function main(argv: string[]): Promise<number> {
         help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" }, out: { type: "string", short: "o" }, overwrite: { type: "boolean" },
         preset: { type: "string" }, stills: { type: "string" }, check: { type: "boolean" }, cq: { type: "string" }, lufs: { type: "string" }, mlt: { type: "string" },
         range: { type: "string" }, transfer: { type: "string" }, "sdr-lut": { type: "string" }, "hdr-metadata": { type: "string" }, vcodec: { type: "string" },
-        "hlg-vcodec": { type: "string" }, "hlg-cq": { type: "string" }, abitrate: { type: "string" }, jobs: { type: "string" }, "memory-max": { type: "string" },
+        "hlg-vcodec": { type: "string" }, "hlg-cq": { type: "string" }, abitrate: { type: "string" }, jobs: { type: "string" }, scenes: { type: "string" }, "memory-max": { type: "string" },
         "decoder-threads": { type: "string" }, "stall-seconds": { type: "string" }, retries: { type: "string" }, project: { type: "string" }, expect: { type: "string" },
         force: { type: "string" }, work: { type: "string" }, engine: { type: "string" }, browser: { type: "string" },
       },
@@ -72,7 +73,7 @@ async function main(argv: string[]): Promise<number> {
     if (o.version) { console.log((await import("./version.ts")).VERSION); return 0; }
     const [first, ...rest] = positionals as [string, ...string[]], log = (l: string) => console.log(l);
     const number = (name: string, v: string): number => { if (!v.trim() || !Number.isFinite(Number(v))) throw new MeltorError(`--${name} ${v}: expected a number`); return Number(v); };
-    const optional = (name: "cq" | "hlg-cq" | "jobs" | "decoder-threads" | "stall-seconds" | "retries" | "expect"): number | undefined => (o[name] === undefined ? undefined : number(name, o[name]));
+    const optional = (name: "cq" | "hlg-cq" | "jobs" | "scenes" | "decoder-threads" | "stall-seconds" | "retries" | "expect"): number | undefined => (o[name] === undefined ? undefined : number(name, o[name]));
     if (first === "verify" || first === "sync" || first === "compare") {
       const { findEngine } = await import("./engine.ts"), { compare, soundSource, verify } = await import("./verify.ts"), engine = findEngine(o.engine);
       if (first === "verify") {
@@ -107,9 +108,11 @@ async function main(argv: string[]): Promise<number> {
     const { checkProject, outputFile, renderProject, Run } = await import("./run.ts"), { YOUTUBE } = await import("./render.ts");
     const range = o.range?.split(",").map((s) => number("range", s));
     if (range && !(range.length === 2 && range[0]! >= 0 && range[1]! > range[0]!)) throw new MeltorError(`--range ${o.range}: expected two moments in seconds, such as 10,20`);
+    const scenes = optional("scenes");
+    if (scenes !== undefined && !(Number.isInteger(scenes) && scenes > 0)) throw new MeltorError(`--scenes ${scenes}: expected a whole number above 0`);
     const options = {
       ...(o.out ? { out: o.out } : {}), ...(o.work ? { work: o.work } : {}), ...(o.engine ? { engine: o.engine } : {}), ...(o.browser ? { browser: o.browser } : {}),
-      ...(o.force === undefined ? {} : { force: o.force ? o.force.split(",") : true as const }), overwrite: !!o.overwrite, ...(range ? { range: [range[0]!, range[1]!] as const } : {}),
+      ...(o.force === undefined ? {} : { force: o.force ? o.force.split(",") : true as const }), overwrite: !!o.overwrite, scenes, capMemory: true, ...(range ? { range: [range[0]!, range[1]!] as const } : {}),
       render: {
         ...(o.preset ? YOUTUBE : {}), ...(o.transfer ? { transfer: o.transfer as "hlg" | "pq" } : {}), ...(o["sdr-lut"] ? { sdrLut: o["sdr-lut"] } : {}), hdrMetadata: o["hdr-metadata"], vcodec: o.vcodec, cq: optional("cq"),
         hlgVcodec: o["hlg-vcodec"], hlgCq: optional("hlg-cq"), abitrate: o.abitrate, lufs: o.lufs === undefined ? undefined : o.lufs === "off" ? null : number("lufs", o.lufs), jobs: optional("jobs"),

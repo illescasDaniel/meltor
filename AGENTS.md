@@ -26,7 +26,7 @@ npm run meltor -- examples/demo/video.ts --check
 ```
 
 - Tests import `src/*.ts` directly; the plugins and examples use `dist`, so build first.
-- Raise `RECIPE` in `clips.ts` when finished clips would look different (codec, colour).
+- Raise `RECIPE` in `clips.ts` when finished clips would look different (codec, colour). In a plugin it is `recipe`: set it to the new version when its pictures change, and leave it otherwise, or every scene is drawn again.
 - `work/` and `docs/brief.md` are git-ignored: private footage and paths stay there. Never commit camera takes, voices or absolute paths. Tests and examples use generated media.
 - A change of the render keeps the decoded frames bit-identical, unless it is meant to change the picture. Compare them with a render of the version before it.
 - The engine is [melty](https://github.com/illescasDaniel/melty), Daniel's optimised fork of melt. Projects stay compatible with Shotcut: what only melty can do goes into the copy that is rendered (`shadows.ts`, `extendHeld` in `render.ts`), not into the `.mlt`.

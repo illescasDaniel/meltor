@@ -33,7 +33,7 @@ export function remotion(path: string, options: RemotionOptions = {}): Clip {
   const { tabs, ...shared } = options, scene = new SceneFile(path, shared);
   let three = false;
   const base = scene.clip({
-    name: "meltor-plugin-remotion", url: import.meta.url,
+    name: "meltor-plugin-remotion", recipe: "0.1.1", url: import.meta.url,
     files: (ctx) => ["remotion/package.json", "@remotion/renderer/package.json", "@remotion/bundler/package.json"].map((p) => locate(p, scene, ctx)),
   });
   return {

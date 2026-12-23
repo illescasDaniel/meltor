@@ -9,6 +9,7 @@ import { type Engine, findEngine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { gpuLock, type Lock } from "./lock.ts";
 import { stillClip } from "./media.ts";
+import { capSelf, defaultMemoryMax } from "./melt.ts";
 import { must } from "./process.ts";
 import type { Project } from "./project.ts";
 import { planRender, readProject, render, type RenderSettings } from "./render.ts";
@@ -25,6 +26,10 @@ export interface RunOptions {
   work?: string;
   engine?: string;
   browser?: string;
+  /** Scenes drawn at the same time. Default: 2, or 1 when the memory that is free is not enough. */
+  scenes?: number | undefined;
+  /** Put this process and everything it starts under the memory cap while scenes are drawn (the command does). */
+  capMemory?: boolean;
   /** Render these clips again (names), or all of them. */
   force?: readonly string[] | true;
   overwrite?: boolean;
@@ -105,7 +110,7 @@ export class Run {
     await mkdir(this.work, { recursive: true });
     if (!existsSync(join(this.work, ".gitignore"))) await writeFile(join(this.work, ".gitignore"), "*\n");
     this.log(`${basename(this.file)}: ${width}x${height}, ${short(fps[0] / fps[1])} fps, ${color.toUpperCase()}`);
-    const clips = new Clips({ engine: this.engine, dir: dirname(this.file), work: this.work, video: video.format, log: this.log, ...(this.#o.browser ? { browser: this.#o.browser } : {}) });
+    const clips = new Clips({ engine: this.engine, dir: dirname(this.file), work: this.work, video: video.format, log: this.log, scenes: this.#o.scenes, memoryMax: this.#o.render?.memoryMax, ...(this.#o.browser ? { browser: this.#o.browser } : {}) });
     const timeline = new Timeline(video, dirname(this.file), this.engine, clips);
     await timeline.open();
     const jobs = [...timeline.jobs.values()];
@@ -157,7 +162,9 @@ export class Run {
       before?.(timeline.video);
       const current = jobs.filter((j) => j.done && !this.#forced(j.clip.name));
       if (jobs.length) this.log(`${current.length} of ${jobs.length} clips are current`);
-      await clips.render(jobs, this.#gpu, (c) => this.#forced(c.name));
+      const draws = jobs.some((j) => j.clip.gpu && !current.includes(j));
+      const uncap = this.#o.capMemory && draws ? await capSelf(this.#o.render?.memoryMax ?? defaultMemoryMax()) : undefined;
+      try { await clips.render(jobs, this.#gpu, (c) => this.#forced(c.name)); } finally { await uncap?.().catch(() => {}); }
       const project = await timeline.build({ lock: this.#gpu });
       await clips.tidy(jobs);
       const mlt = await this.#write(project, to);

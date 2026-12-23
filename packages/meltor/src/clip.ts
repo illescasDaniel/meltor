@@ -42,8 +42,10 @@ export interface RenderContext extends PlanContext {
 export interface Clip {
   /** Short name for messages and file names, e.g. the scene's file name without its extension. */
   name: string;
-  /** The plugin's name and version; another version renders the clip again. */
+  /** The plugin's name and version. Without a `recipe`, another version renders the clip again. */
   plugin: string;
+  /** The plugin's name and the version that last changed how clips look: with it, other new versions keep the finished clips. */
+  recipe?: string;
   /** The file the clip is made from, for messages. */
   file: string;
   /** Everything besides files that changes the picture (plugin options, props). Must survive JSON. */
@@ -52,7 +54,7 @@ export interface Clip {
   inputs(ctx: PlanContext): Promise<string[]> | string[];
   /** Size, length and colour of what render() writes. Asked only when the clip has to be rendered. */
   output: ClipOutput | ((ctx: PlanContext) => Promise<ClipOutput> | ClipOutput);
-  /** Uses the graphics card: Meltor runs these one at a time, under a lock other programs can take too. */
+  /** Uses the graphics card: Meltor runs these under a lock other programs can take too, and at most two at a time. */
   gpu: boolean;
   /** false: the frames are not browser screenshots, so don't look for the black blocks a missing browser tile leaves. */
   tiles?: boolean;

@@ -120,6 +120,7 @@ export function blender(path: string, options: BlenderOptions = {}): Clip {
   return {
     name: name ?? basename(path).replace(/\.\w+$/, ""),
     plugin: `meltor-plugin-blender ${VERSION}`,
+    recipe: "meltor-plugin-blender 0.1.0",
     file: path,
     options: picture,
     gpu: true,

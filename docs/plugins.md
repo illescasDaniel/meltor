@@ -9,7 +9,7 @@ import { must } from "@danielxir96/meltor";
 export function countdown(from: number): Clip {
   return {
     name: "countdown",
-    plugin: "my-countdown 1",              // another version renders again
+    plugin: "my-countdown 1",              // another version renders again, unless there is a `recipe`
     file: "countdown.ts",                  // for messages
     options: { from },                     // so do other options
     inputs: () => [import.meta.filename],  // and changes in these files
@@ -25,6 +25,10 @@ export function countdown(from: number): Clip {
   };
 }
 ```
+
+Two clips with `gpu: true` may render at the same time, but never two whose `file` has the same name.
+
+A plugin that gets updates can set `recipe: "my-countdown 1"` too: the version that last changed how clips look. Finished clips are then kept until the recipe changes.
 
 Add `still(second, out, ctx)`, which writes one PNG, to make `--stills` quick. `@danielxir96/meltor/browser` has the parts for plugins that draw in a browser: bundling, the page, the check that the graphics card is used.
 

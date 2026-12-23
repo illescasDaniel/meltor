@@ -41,7 +41,7 @@ export type Scene<Props = Record<string, unknown>> = (stage: Stage<Props>) => Up
 export function threejs(path: string, options: ThreejsOptions = {}): Clip {
   const scene = new SceneFile(path, options);
   return {
-    ...scene.clip({ name: "meltor-plugin-threejs", url: import.meta.url }),
+    ...scene.clip({ name: "meltor-plugin-threejs", recipe: "0.1.1", url: import.meta.url }),
     tiles: false, // the pixels come straight from the canvas
     render: (out, ctx) => capture(scene, ctx, { out }),
     still: (second, out, ctx) => capture(scene, ctx, { out, second }),

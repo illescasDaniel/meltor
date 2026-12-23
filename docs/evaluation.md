@@ -46,6 +46,19 @@ Version 0.2.0 with melty v0.2.2: the demo as HDR10, all 1200 frames and verified
 
 Two looks at each frame (`-multipass qres`, version 0.2.1): with one look, the keyframe every 2 seconds was visibly worse than the frames around it. Four seconds of a Blender scene in 4K HDR10 at `--cq 24`, against the same render at `--cq 1`: the keyframes went from 60.1 and 59.6 dB (PSNR) to 65.6 and 65.0, the average from 63.1 to 64.5, and the file grew by 3 %.
 
+## Drawing scenes (after 0.2.1, 2026-12-23)
+
+Six 4K60 scenes in an HLG video, 1380 frames, on an otherwise idle machine, one run each:
+
+| | Time | RAM | Graphics memory |
+|---|---|---|---|
+| 0.2.1: draw, convert and check, one scene after the other | 132 s | | |
+| the next scene is drawn while the last one is converted and checked | 106 s | 10.6 GB | 3.2 GB |
+| the same with two scenes at a time (default) | 74 s | 12.8 GB | 4.1 GB |
+| three at a time | 65 s | 17.3 GB | 5.4 GB |
+
+The Three.js scenes are bit-identical in all of them. Scenes with text differ a little from run to run, also when each is drawn alone (54 dB or more, PSNR of the worst frame).
+
 ## Not tested
 
 The files were checked by numbers, and 12 frames of the long video by eye. Nobody has opened a project of this version in Shotcut's window, and no SVG image was tried in an HLG video. See also the [known limits](status.md#known-limits).

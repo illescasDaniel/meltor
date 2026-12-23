@@ -10,7 +10,7 @@ import type { Clip } from "../src/clip.ts";
 import { Clips } from "../src/clips.ts";
 import { Engine } from "../src/engine.ts";
 import * as filters from "../src/filters.ts";
-import { bytes, defaultMemoryMax, jobsThatFit, lowMemory } from "../src/melt.ts";
+import { bytes, defaultMemoryMax, jobsThatFit, roomForScene, scenesThatFit, lowMemory } from "../src/melt.ts";
 import { Project } from "../src/project.ts";
 import { LogWatch, type Piece, planPieces, planRender, render, renderCopy, runPieces, YOUTUBE } from "../src/render.ts";
 import { Timeline } from "../src/timeline.ts";
@@ -40,6 +40,8 @@ test("memory: caps and how many renderers fit", async () => {
   assert.deepEqual(["9G", "20G", "infinity"].map(lowMemory), [undefined, undefined, undefined]);
   assert.deepEqual([6473, 20000, 4500, 3000, 1500].map((free) => jobsThatFit(free, "20G")), [3, 3, 2, 1, 1]);
   assert.deepEqual(["14G", "8G", "infinity"].map((m) => jobsThatFit(20000, m)), [2, 1, 3]);
+  assert.deepEqual([[6500, "20G"], [6500, "12G"], [4000, "20G"], [20000, "infinity"], [500, "1G"]].map(([free, cap]) => scenesThatFit(free as number, cap as string)), [2, 1, 1, 2, 1]);
+  assert.deepEqual([5, 9, 10].map((g) => roomForScene(g * 2 ** 30)), [false, false, true]);
 });
 
 test("pieces follow each other, are multiples of the key frame distance, and the last ones are short", () => {
