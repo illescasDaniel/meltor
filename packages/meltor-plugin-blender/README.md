@@ -68,7 +68,7 @@ A `.py` file also starts from an empty scene. `import meltor` gives it `width`, 
 
 ## .blend files
 
-The length, frame rate, engine and look are the file's; the size is the video's. When the file, a linked library or a texture changes, the clip renders again. List simulation caches in `inputs`. Python scripts inside the file don't run.
+The length, frame rate, engine and look are the file's; the size is the video's. When the file, a linked library or a texture changes, the clip renders again: every image of a sequence and every tile of a UDIM texture counts. List simulation caches in `inputs`. Python scripts inside the file don't run.
 
 ## Options
 
@@ -82,6 +82,8 @@ The length, frame rate, engine and look are the file's; the size is the video's.
 | `name`, `publicDir`, `assets`, `alias` | the same as in [meltor-plugin-remotion](https://www.npmjs.com/package/meltor-plugin-remotion) |
 
 They win over the scene's `meta`.
+
+Clear glass that mirrors a lamp can look grainy with Cycles, whatever the number of samples: `scene.cycles.denoising_input_passes = "RGB"` helps.
 
 Blender starts with factory settings, so your add-ons and preferences don't count. Cycles uses the graphics card, unless the scene sets `scene.cycles.device = "CPU"`. Bake physics before you use `--stills`: a still jumps to its frame without the ones before.
 

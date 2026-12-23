@@ -10,6 +10,7 @@ import importlib
 import json
 import math
 import os
+import re
 import runpy
 import shutil
 import subprocess
@@ -277,11 +278,36 @@ def describe(error, file):
     return f"{text} ({file} line {lines[-1]})" if lines else text
 
 
+def files():
+    """Every file the .blend reads. Blender names only the first image of a sequence, and a pattern for the tiles of a texture."""
+    found = set(bpy.utils.blend_paths(absolute=True, packed=False))
+    for group in (bpy.data.images, bpy.data.movieclips, bpy.data.volumes):
+        for o in group:
+            tiled, packed = getattr(o, "source", "") == "TILED", getattr(o, "packed_file", None)
+            if packed or not (tiled or getattr(o, "source", "") == "SEQUENCE" or getattr(o, "is_sequence", False)):
+                continue
+            path = os.path.normpath(bpy.path.abspath(o.filepath, library=o.library))
+            folder, name = os.path.split(path)
+            if tiled:
+                pattern = re.escape(name).replace("<UDIM>", r"\d{4}").replace("<UVTILE>", r"u\d+_v\d+")
+            else:
+                pattern = numbered(name)
+            if os.path.isdir(folder):
+                found.update(os.path.join(folder, f) for f in os.listdir(folder) if re.fullmatch(pattern, f))
+    return sorted(f for f in found if "<UDIM>" not in f and "<UVTILE>" not in f)
+
+
+def numbered(name):
+    """The pattern of a sequence's file names: any number in the place of the last one."""
+    before, number, after = re.fullmatch(r"(.*?)(\d*)(\D*)", name, re.S).groups()
+    return re.escape(before) + (r"\d+" if number else "") + re.escape(after)
+
+
 def info():
     """Length, rate and other files of a .blend file."""
     scene = bpy.context.scene
     return {"first": scene.frame_start, "last": scene.frame_end, "fps": scene.render.fps, "base": scene.render.fps_base,
-            "files": sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))}
+            "files": files()}
 
 
 def main():

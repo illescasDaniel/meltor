@@ -153,11 +153,12 @@ test("errors name the line of the scene, and nothing is left running", { skip },
   assert.equal((await exec("pgrep", ["-f", `${dir}/tmp/`])).stdout.toString(), "");
 });
 
-test("a Python script, and a .blend file at its own rate with a texture", { skip }, async () => {
+test("a Python script, and a .blend file at its own rate with its textures", { skip }, async () => {
   await file("helper.py", "SIZE = 4\n");
   const texture = join(dir, "texture.png"), quick = { engine: "cycles", samples: 1, alpha: true } as const;
   const py = blender(await file("square.py", `
-import bpy, meltor
+import bpy, meltor, os, shutil
+HERE = ${JSON.stringify(dir)}
 from helper import SIZE
 s = bpy.context.scene
 s.cycles.device = "CPU"
@@ -169,6 +170,12 @@ o = bpy.context.object
 image = bpy.data.images.new("i", 8, 8)
 image.filepath_raw, image.file_format, image.use_fake_user = ${JSON.stringify(texture)}, "PNG", True
 image.save()
+for name in "shots/a_9.png", "shots/a_10.png", "shots/b_1.png", "tiles/t.1001.png", "tiles/t.1002.png":
+    os.makedirs(os.path.dirname(os.path.join(HERE, name)), exist_ok=True)
+    shutil.copy(image.filepath_raw, os.path.join(HERE, name))
+shots, tiles = (bpy.data.images.load(os.path.join(HERE, n)) for n in ("shots/a_9.png", "tiles/t.1001.png"))
+shots.source, tiles.source, tiles.filepath = "SEQUENCE", "TILED", os.path.join(HERE, "tiles/t.<UDIM>.png")
+shots.use_fake_user = tiles.use_fake_user = True
 for frame, x in (10, -4), (15, 4):
     o.location.x = x
     o.keyframe_insert("location", frame=frame)
@@ -184,7 +191,9 @@ o.location.x = meltor.props["x"]
 
   const clip = blender("square.blend", quick), ctx = await output(clip);
   assert.deepEqual([ctx.output.fps, ctx.output.frames], [[24, 1], 6]);
-  assert.deepEqual(await clip.inputs(ctx), [join(dir, "square.blend"), texture, own]);
+  // Every image of a sequence and every tile of a texture, but not their neighbours.
+  const more = ["shots/a_10.png", "shots/a_9.png"].map((f) => join(dir, f)), tiles = ["tiles/t.1001.png", "tiles/t.1002.png"].map((f) => join(dir, f));
+  assert.deepEqual(await clip.inputs(ctx), [join(dir, "square.blend"), ...more, texture, ...tiles, own]);
   const blend = await film(clip, "blend.mov");
   assert.equal(blend.length, 6);
   spans(blend[0]!, 8, 23);
@@ -192,6 +201,6 @@ o.location.x = meltor.props["x"]
 
   log.length = 0;
   await rm(texture);
-  assert.deepEqual(await clip.inputs(ctx), [join(dir, "square.blend"), own]);
+  assert.deepEqual(await clip.inputs(ctx), [join(dir, "square.blend"), ...more, ...tiles, own]);
   assert.match(log.join("\n"), /texture\.png.*was not found/);
 });
