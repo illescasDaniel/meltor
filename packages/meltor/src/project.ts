@@ -6,7 +6,8 @@
  * - media producers get length, eof=pause, seekable and shotcut:skipConvert, or GPU composites render black;
  * - Shotcut's track layout: the bottom track's movit.overlay is disabled, higher tracks composite onto track 1, and every
  *   track has a `mix`;
- * - a producer ends on its source's last frame, or melt crashes when a render starts on a held frame after it;
+ * - a producer ends on its source's last frame, or melt crashes when a render starts on a held frame after it (extendHeld in
+ *   render.ts moves that end, where keyframes need it and the engine can);
  * - audio tracks are hidden from the picture and audio producers drop their video stream;
  * - voice() makes up for rnnoise's 2-frame delay and crossfades the cuts at constant power on two alternating tracks.
  */

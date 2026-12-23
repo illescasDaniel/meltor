@@ -206,7 +206,7 @@ export class Run {
         await rm(video, { force: true });
         const lines: string[] = [];
         await checkProject(this.engine, mlt, (l) => lines.push(l));
-        await render(this.engine, mlt, video, { frames: [frame, frame], jobs: 1, lufs: null }, join(dir, `.${id}.work`), (l) => lines.push(l))
+        await render(this.engine, mlt, video, { frames: [frame, frame], jobs: 1, lufs: null }, join(dir, `.${id}.work`), (l) => { lines.push(l); if (l.startsWith("warning:")) this.log(l); })
           .catch((e: unknown) => { throw new MeltorError(`the still at ${s} s failed: ${message(e)}\n${lines.join("\n")}`); });
         const tone = color === "hlg" ? `${toneMap("arib-std-b67")},` : "";
         await must(`the still at ${s} s`, this.engine.ffmpeg, ["-v", "error", "-y", "-i", video, "-frames:v", "1", "-vf", `${tone}scale='min(1920,iw)':-2`, png]);

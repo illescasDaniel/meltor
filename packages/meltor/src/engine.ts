@@ -1,5 +1,5 @@
 /** Where the programs Meltor runs live: melty (melt + ffmpeg) and the browser. `meltor setup` puts them there. */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { MeltorError } from "./errors.ts";
@@ -30,6 +30,13 @@ export class Engine {
   get ffprobe(): string { return join(this.dir, "bin/ffprobe"); }
   /** MLT's own files: service metadata and the DTD. */
   get share(): string { return join(this.dir, "share/mlt-7"); }
+  /** melty v0.2.1 or newer: a render can start on a frame held after a clip's end. Before, that was white or a crash. */
+  get holdsFrames(): boolean {
+    let text = "";
+    try { text = readFileSync(join(this.dir, "VERSION"), "utf8"); } catch { /* not a melty release */ }
+    const [major = 0, minor = 0, patch = 0] = /^melty v(\d+)\.(\d+)\.(\d+)/.exec(text)?.slice(1).map(Number) ?? [];
+    return major > 0 || minor > 2 || (minor === 2 && patch >= 1);
+  }
 }
 
 /** The engine in `override` (`--engine`), in $MELTOR_ENGINE, or the one `meltor setup` installed. */

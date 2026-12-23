@@ -147,6 +147,26 @@ export function renderCopy(root: Element, folder: string, picture: boolean): Ele
 }
 
 /**
+ * In a copy that is rendered: let held clips that have filters run to the end of their time on screen. MLT counts keyframes
+ * by the producer's position, which stops at the producer's `out`: the source's last frame, or the only one of a still. The
+ * project itself keeps that `out`, because only melty from v0.2.1 on can start on a held frame. Returns how many there are.
+ */
+export function extendHeld(copy: Element, apply = true): number {
+  const ends = new Map<string | undefined, number>();
+  for (const e of walk(copy)) if (e.tag === "entry") ends.set(e.attrs["producer"], Math.max(ends.get(e.attrs["producer"]) ?? 0, Number(e.attrs["out"])));
+  let held = 0;
+  for (const p of walk(copy)) {
+    const end = ends.get(p.attrs["id"]);
+    if (p.tag !== "producer" || end === undefined || !(end > Number(p.attrs["out"])) || !elements(p, "filter").length) continue;
+    const { mlt_service: service, eof, length } = properties(p);
+    if (!service?.startsWith("avformat") || eof !== "pause" || !(Number(length) > end)) continue;
+    if (apply) p.attrs["out"] = String(end);
+    held++;
+  }
+  return held;
+}
+
+/**
  * Split frames 0..n-1 into pieces [first, last] for `jobs` renderers, taken in order. The last ones are a quarter as long:
  * parts of a video render at very different speeds, and small pieces at the end keep every renderer busy.
  */
@@ -338,6 +358,7 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   const soundMlt = join(work, `${name}.sound.mlt`), pictureMlt = join(work, `${name}.picture.mlt`), wav = join(work, "sound.wav"), video = join(work, "picture.mp4"), soundLog = join(work, "melt-sound.log");
   await writeFile(soundMlt, formatXml(renderCopy(root, folder, false)));
   const copy = renderCopy(root, folder, true);
+  if (extendHeld(copy, engine.holdsFrames) && !engine.holdsFrames) log("warning: this engine is older than melty v0.2.1: keyframes stop where a clip's source ends, also in stills of clips that are not rendered");
   if (hasGpuShadows(engine)) await shadowsToGpu(copy, engine, log);
   await writeFile(pictureMlt, formatXml(copy));
   await rm(wav, { force: true });

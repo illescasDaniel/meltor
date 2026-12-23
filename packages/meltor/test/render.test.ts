@@ -2,13 +2,19 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
-import { appendFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import type { Clip } from "../src/clip.ts";
+import { Clips } from "../src/clips.ts";
+import { Engine } from "../src/engine.ts";
+import * as filters from "../src/filters.ts";
 import { bytes, defaultMemoryMax, jobsThatFit } from "../src/melt.ts";
 import { Project } from "../src/project.ts";
-import { LogWatch, type Piece, planPieces, planRender, renderCopy, runPieces, YOUTUBE } from "../src/render.ts";
+import { LogWatch, type Piece, planPieces, planRender, render, renderCopy, runPieces, YOUTUBE } from "../src/render.ts";
+import { Timeline } from "../src/timeline.ts";
+import { video } from "../src/video.ts";
 import { type Element, elements, parseXml, properties, walk } from "../src/xml.ts";
 
 test("settings: defaults, the YouTube preset and what can't work", () => {
@@ -58,6 +64,62 @@ test("the copies melt renders: clips are closed, and the picture's has no sound"
   for (const e of walk(picture)) if (e.tag === "producer" && properties(e)["mlt_service"]?.startsWith("avformat")) assert.equal(properties(e)["audio_index"], "-1");
   assert.equal(elements(elements(picture, "tractor")[0]!, "track").length, elements(elements(root, "tractor")[0]!, "track").length);
   assert.equal(picture.attrs["root"], "/folder");
+});
+
+// ---- held clips, with a melt that only fails: the project it was started with is what counts
+
+/** What melt is given for the picture, by an engine that says it is this version of melty. */
+async function meltGets(t: TestContext, project: Project, version: string): Promise<{ copy: Element; log: string }> {
+  const dir = await mkdtemp(join(tmpdir(), "meltor-held-")), lines: string[] = [];
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "bin"));
+  await writeFile(join(dir, "bin/melt"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  await writeFile(join(dir, "VERSION"), `melty ${version}\nbuilt today\n`);
+  await writeFile(join(dir, "x.mlt"), project.toXml());
+  await assert.rejects(render(new Engine(dir), join(dir, "x.mlt"), join(dir, "x.mp4"), { jobs: 1, retries: 0 }, join(dir, "work"), (l) => lines.push(l)), /the picture failed 1 time/);
+  return { copy: parseXml(await readFile(join(dir, "work/x.picture.mlt"), "utf8")), log: lines.join("\n") };
+}
+/** The producer's position at a frame of the timeline, which is where MLT reads the keyframes: it stops at the producer's end. */
+function positionAt(root: Element, track: string, frame: number): number {
+  let at = 0;
+  for (const e of elements(elements(root, "playlist").find((l) => l.attrs["id"] === `pl-${track}`)!)) {
+    if (e.tag === "blank") at += Number(e.attrs["length"]);
+    if (e.tag !== "entry") continue;
+    const p = elements(root, "producer").find((x) => x.attrs["id"] === e.attrs["producer"])!;
+    return Math.min(Number(e.attrs["in"]) + frame - at, Number(p.attrs["out"]));
+  }
+  throw new Error(`nothing on track ${track}`);
+}
+const move = filters.rect([[0, [0, 0, 1920, 1080]], [0.5, [100, 100, 640, 360]]]);
+
+test("a still of a clip that is not rendered has its keyframes at that second", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "meltor-still-")), engine = new Engine(dir), asked: number[] = [];
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "scene.txt"), "one");
+  const clip: Clip = { name: "scene", plugin: "test 1", file: "scene.txt", gpu: false, inputs: () => ["scene.txt"], output: { width: 1920, height: 1080, frames: 240, color: "sdr" }, render: () => Promise.reject(new Error("not for a still")) };
+  const v = await video({ size: "1080p", fps: 60 }, (b) => {
+    b.track("whole").add(clip, { start: 1, duration: 5, hold: true, filters: [move, filters.opacity([[0, 1], [4, 0.5]])], fade: 0.5 });
+    b.track("part").add(clip, { start: 2, from: 1.5, duration: 2, filters: [move], fade: 0.5 });
+  }).load();
+  const timeline = new Timeline(v, dir, engine, new Clips({ engine, dir, work: join(dir, "work"), video: v.format, log: () => {} }));
+  await timeline.open();
+  const frame = 210, still = { frame, picture: async (_: unknown, __: unknown, at: number) => { asked.push(at); return "/still.mp4"; } };
+  const { copy } = await meltGets(t, await timeline.build({ lock: async () => ({ release: async () => {} }), dry: true, still }), "v0.2.1");
+  assert.deepEqual(asked, [150, 180]); // the pictures: 2.5 s into the clip, and 1.5 s after its `from`
+  assert.deepEqual([positionAt(copy, "whole", frame), positionAt(copy, "part", frame)], [150, 90]); // the keyframes: from the clip's first frame
+  for (const p of elements(copy, "producer").slice(1)) for (const f of elements(p, "filter")) assert.equal(properties(f)["in"], "0");
+});
+
+test("keyframes go on while a clip is held after its source's end, with an engine that can do it", async (t) => {
+  const p = new Project({ width: 1920, height: 1080, fps: [60, 1], hlg: false });
+  p.add(p.track("moves", "video"), { path: "/a.mp4", start: 10, from: 20, frames: 200, sourceFrames: 100, filters: [move] });
+  p.add(p.track("rests", "video"), { path: "/b.mp4", start: 0, frames: 200, sourceFrames: 100 });
+  const now = await meltGets(t, p, "v0.2.1"), old = await meltGets(t, p, "v0.2.0");
+  assert.deepEqual([positionAt(now.copy, "moves", 200), positionAt(now.copy, "rests", 199)], [210, 99]);
+  assert.doesNotMatch(now.log, /warning/);
+  assert.equal(positionAt(old.copy, "moves", 200), 99); // it would be white
+  assert.match(old.log, /warning: this engine is older than melty v0\.2\.1/);
+  assert.equal(positionAt(parseXml(p.toXml()), "moves", 200), 99); // the project is for Shotcut too
 });
 
 // ---- the watchdog, with fake-melt.ts in place of melt
