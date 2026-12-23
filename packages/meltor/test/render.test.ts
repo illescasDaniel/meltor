@@ -10,7 +10,7 @@ import type { Clip } from "../src/clip.ts";
 import { Clips } from "../src/clips.ts";
 import { Engine } from "../src/engine.ts";
 import * as filters from "../src/filters.ts";
-import { bytes, defaultMemoryMax, jobsThatFit } from "../src/melt.ts";
+import { bytes, defaultMemoryMax, jobsThatFit, lowMemory } from "../src/melt.ts";
 import { Project } from "../src/project.ts";
 import { LogWatch, type Piece, planPieces, planRender, render, renderCopy, runPieces, YOUTUBE } from "../src/render.ts";
 import { Timeline } from "../src/timeline.ts";
@@ -30,9 +30,14 @@ test("settings: defaults, the YouTube preset and what can't work", () => {
   ] as const) assert.throws(() => planRender(settings, out, isHlg), why);
 });
 
-test("memory: caps and how many renderers fit", () => {
+test("memory: caps and how many renderers fit", async () => {
   assert.deepEqual(["20G", "512M", "1000", "infinity", "x"].map(bytes), [20 * 2 ** 30, 512 * 2 ** 20, 1000, undefined, undefined]);
-  assert.deepEqual([16, 32, 64].map((g) => defaultMemoryMax(g * 2 ** 30)), ["11G", "20G", "20G"]);
+  assert.deepEqual([0.5, 5, 13, 22, 32, 64].map((g) => defaultMemoryMax(g * 2 ** 30)), ["1G", "3G", "9G", "15G", "20G", "20G"]);
+  const available = Number(/^MemAvailable:\s+(\d+)/m.exec(await readFile("/proc/meminfo", "utf8"))![1]) / 2 ** 20;
+  assert.ok(Math.abs(bytes(defaultMemoryMax())! / 2 ** 30 - Math.max(1, Math.min(20, Math.floor(available * 0.7)))) <= 1, "from the memory that is available, not the total");
+  assert.deepEqual(["1G", "3G", "9G"].map((m) => jobsThatFit(20000, m)), [1, 1, 1]);
+  assert.match(lowMemory("3G")!, /memory cap 3G.*6\.5 GB.*--memory-max/);
+  assert.deepEqual(["9G", "20G", "infinity"].map(lowMemory), [undefined, undefined, undefined]);
   assert.deepEqual([6473, 20000, 4500, 3000, 1500].map((free) => jobsThatFit(free, "20G")), [3, 3, 2, 1, 1]);
   assert.deepEqual(["14G", "8G", "infinity"].map((m) => jobsThatFit(20000, m)), [2, 1, 3]);
 });

@@ -36,7 +36,7 @@ Final render
   --hlg-vcodec, --hlg-cq   HDR10: encoder and quality (14) of the HLG file in between, where one is needed
   --abitrate <rate>        Opus (default 320k)
   --jobs <n>               renderers at the same time (default: as many as fit in the memory, at most 3)
-  --memory-max <size>      for all of them together (default 20G, or 70 % of the RAM)
+  --memory-max <size>      for all of them together (default 70 % of the available RAM, at most 20G)
   --decoder-threads <n>    per source file (default 2; 0: one per core, faster, more memory)
   --stall-seconds <n>      run a renderer again that makes no progress for this long (default 180, 0: never)
   --retries <n>            how often (default 2)

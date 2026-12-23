@@ -17,7 +17,7 @@ import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
 import { addMetadata, CHECK_FRAMES, checkHdr10, encodeArgs, finishAv1, type HdrMetadata, LUT_MIME, LUT_NAME, LUT_SIZE, measure, parseMetadata, PQ_CODECS, readLut } from "./hdr10.ts";
 import { countFrames, probe } from "./media.ts";
-import { autoJobs, bytes, defaultMemoryMax, endSlice, memorySlice, startMelt } from "./melt.ts";
+import { autoJobs, bytes, defaultMemoryMax, endSlice, lowMemory, memorySlice, startMelt } from "./melt.ts";
 import { pqEngine, pqInOnePass } from "./pq.ts";
 import { isStopping, lastLines, must } from "./process.ts";
 import { Project } from "./project.ts";
@@ -41,7 +41,7 @@ export interface RenderSettings {
   abitrate?: string | undefined;
   /** Loudness of the sound; null: leave it alone. Default -14. */
   lufs?: number | null | undefined;
-  /** Memory all renderers may use together. Default "20G", or 70 % of the RAM where that is less. */
+  /** Memory all renderers may use together. Default: 70 % of the RAM available when the render starts, at most "20G". */
   memoryMax?: string | undefined;
   /** Renderers at the same time. Default: as many as fit in the memory, at most 3. */
   jobs?: number | undefined;
@@ -310,6 +310,8 @@ export async function runPieces(pieces: readonly Piece[], jobs: number, run: (pi
 // ---- the render
 
 async function picture(engine: Engine, mlt: string, out: string, frames: number, info: ProjectInfo, encode: Encode, plan: Plan, work: string, log: Log): Promise<void> {
+  const low = lowMemory(plan.memoryMax);
+  if (low) log(low);
   const jobs = plan.jobs || await autoJobs(plan.memoryMax, log), first = plan.frames?.[0] ?? 0;
   const spans = planPieces(frames, jobs, roundEven(CHUNK_SECONDS * info.fps)).map(([a, b]) => [a + first, b + first] as const);
   const run = (memory: { slice?: string | undefined; memoryMax?: string }) => (p: Piece, fd: number) => startMelt(engine, pictureArgs(mlt, p.out, encode, info.hlg, p.span), { log: fd, decoderThreads: plan.decoderThreads, ...memory });

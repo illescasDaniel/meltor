@@ -62,13 +62,21 @@ export function bytes(size: string): number | undefined {
   return m ? Math.floor(Number(m[1]) * 1024 ** " KMGT".indexOf(m[2]!.toUpperCase() || " ")) : undefined;
 }
 
-const totalMemory = (): number | undefined => {
-  try { return Number(/^MemTotal:\s+(\d+)/m.exec(readFileSync("/proc/meminfo", "utf8"))?.[1]) * 1024 || undefined; } catch { return undefined; }
+/** What programs can still use without swapping, which is less than the RAM when others are open. */
+const availableMemory = (): number | undefined => {
+  try { return Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync("/proc/meminfo", "utf8"))?.[1]) * 1024 || undefined; } catch { return undefined; }
 };
 
-/** 20 GB, or 70 % of the RAM where that is less, so that the desktop keeps the rest. */
-export function defaultMemoryMax(total = totalMemory()): string {
-  return total === undefined || total * 0.7 >= 20 * 2 ** 30 ? "20G" : `${Math.max(1, Math.floor((total * 0.7) / 2 ** 30))}G`;
+/** 70 % of the RAM that is available now, at most 20 GB, so that the programs that are open keep the rest. */
+export function defaultMemoryMax(available = availableMemory()): string {
+  return available === undefined || available * 0.7 >= 20 * 2 ** 30 ? "20G" : `${Math.max(1, Math.floor((available * 0.7) / 2 ** 30))}G`;
+}
+
+/** A warning when the cap is less than one melt may need: it could be stopped for it. */
+export function lowMemory(memoryMax: string): string | undefined {
+  const cap = bytes(memoryMax);
+  return cap === undefined || cap >= RAM_PER_JOB ? undefined
+    : `warning: memory cap ${memoryMax}, but one renderer of a 4K video can need ${RAM_PER_JOB / 2 ** 30} GB. If it is stopped, close other programs or set --memory-max`;
 }
 
 /** How many melts fit in this much graphics memory (MiB) and under the cap. Too many slow every one down, so this errs low. */
