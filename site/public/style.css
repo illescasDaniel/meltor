@@ -1,0 +1,178 @@
+@font-face { font-family: "Familjen Grotesk"; src: url("fonts/familjen-grotesk.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: "Climate Crisis"; src: url("fonts/climate-crisis.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Commit Mono"; src: url("fonts/commit-mono.woff2") format("woff2"); font-display: swap; }
+
+:root {
+  --molten: #FF8A1F;
+  --amber: #FFC46B;
+  --teal: #19C3B1;
+  --ember: #E5484D;
+  --ink: #14202A;
+  --petrol: #12313D;
+  --paper: #E9F0F1;
+  --sound: #7F9AA6;
+  --edge: clamp(1.25rem, 4.2vw, 4.5rem);
+  --gap: clamp(5rem, 11vw, 10rem);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--ink); color: var(--ink); font: 400 1.1875rem/1.5 "Familjen Grotesk", system-ui, sans-serif; }
+h1, h2, h3, p, ol, ul, dl, dd, pre { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
+h1, h2 { font-weight: 700; letter-spacing: -0.035em; line-height: 0.95; text-wrap: balance; }
+h2 { font-size: clamp(2.5rem, 6.2vw, 5.75rem); }
+h3 { font-size: 1.75rem; line-height: 1.1; letter-spacing: -0.02em; }
+a { color: inherit; text-underline-offset: 0.18em; text-decoration-thickness: 0.08em; }
+a:hover { text-decoration-thickness: 0.16em; }
+img, video, svg { display: block; max-width: 100%; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--focus, var(--ink)); outline-offset: 3px; }
+.skip { position: absolute; left: var(--edge); top: -4rem; z-index: 9; background: var(--ink); color: #fff; padding: 0.5rem 1rem; }
+.skip:focus { top: 0.5rem; }
+
+.button { display: inline-block; border: 0; background: var(--ink); color: #fff; font-weight: 700; padding: 0.85rem 1.4rem; border-radius: 99px; text-decoration: none; }
+.button:hover { background: var(--petrol); }
+.button.quiet { background: none; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+.button.quiet:hover { background: var(--ink); color: #fff; }
+
+/* Hero */
+.hero { position: relative; z-index: 2; background: var(--molten); padding: 1.5rem var(--edge) clamp(2.5rem, 5vw, 4.5rem); }
+.hero nav { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem clamp(1rem, 2.4vw, 2.25rem); }
+.hero nav a:not(.logo) { text-decoration: none; }
+.hero nav a:not(.logo):hover { text-decoration: underline; }
+.logo { font: 400 1.6rem/1 "Climate Crisis", sans-serif; font-variation-settings: "YEAR" 2010; text-decoration: none; margin-right: auto; }
+h1 { font-size: clamp(3.1rem, 10.2vw, 10.5rem); line-height: 0.88; letter-spacing: -0.05em; max-width: 9.6em; margin-top: clamp(2.5rem, 6vw, 5.5rem); }
+.pitch { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 1.75rem 3rem; margin-top: clamp(1.75rem, 3.4vw, 3rem); }
+.pitch p { max-width: 35em; font-size: clamp(1.1875rem, 1.6vw, 1.5rem); line-height: 1.4; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.drips { position: absolute; left: 0; top: calc(100% - 1px); width: 100%; height: 420px; max-width: none; fill: var(--molten); pointer-events: none; overflow: visible; }
+
+/* The film, its code and its timeline */
+.studio { --focus: var(--amber); display: grid; grid-template-columns: minmax(0, 1.72fr) minmax(0, 1fr); gap: 1px; background: var(--ink); color: #DCE8EB; padding: clamp(5rem, 8vw, 8rem) var(--edge) clamp(3rem, 5vw, 5rem); scroll-margin-top: -4rem; }
+.stage { background: #000; align-self: start; }
+.stage video { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+.source { position: relative; background: #0D171E; min-height: 0; display: flex; flex-direction: column; contain: size; }
+.source-title { padding: 0.7rem 1.1rem; font-size: 1rem; color: #9FB4BD; border-bottom: 1px solid #21323D; }
+.source-title a { color: #fff; }
+.film-code { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 0.75rem 0; font: 0.8125rem/1.6 "Commit Mono", ui-monospace, monospace; scrollbar-width: thin; scrollbar-color: #36505F transparent; }
+.film-code code { font: inherit; }
+.line { display: block; width: 100%; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 1rem 0 3.1rem; text-indent: -2rem; border: 0; background: none; font: inherit; color: inherit; }
+.shot { box-shadow: inset 4px 0 0 color-mix(in srgb, var(--c) 45%, transparent); }
+.shot:hover { background: #1A2A35; }
+.shot.on { background: color-mix(in srgb, var(--c) 24%, #0D171E); box-shadow: inset 8px 0 0 var(--c); }
+.shot:focus-visible { outline-offset: -3px; }
+
+.deck { grid-column: 1 / -1; background: #0D171E; padding: 0.9rem 1.1rem 1.1rem; }
+.transport { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-bottom: 0.8rem; }
+.round { width: 2.75rem; height: 2.75rem; border: 0; border-radius: 50%; background: #21323D; color: #fff; display: grid; place-items: center; }
+.round:hover { background: #36505F; }
+.round svg { width: 1.4rem; fill: currentColor; }
+#sound .i-on, #sound .i-off { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+#play { background: var(--molten); color: var(--ink); }
+#play:hover { background: var(--amber); }
+#play .i-pause, #play.playing .i-play, #sound .i-on, #sound[aria-pressed="true"] .i-off { display: none; }
+#play.playing .i-pause, #sound[aria-pressed="true"] .i-on { display: block; }
+#time { font-variant-numeric: tabular-nums; min-width: 4.5em; margin-left: 0.4rem; color: #fff; }
+.legend { display: flex; flex-wrap: wrap; gap: 0 1.4rem; margin-left: auto; font-size: 1rem; }
+.legend li::before { content: ""; display: inline-block; width: 0.8em; height: 0.8em; background: var(--c); margin-right: 0.45em; vertical-align: -0.05em; }
+.timeline { --names: 3.6rem; position: relative; display: grid; gap: 3px; padding-top: 1.5rem; }
+.track { display: grid; grid-template-columns: var(--names) 1fr; align-items: center; }
+.track-name { font-size: 0.9375rem; color: #9FB4BD; }
+.lane { position: relative; height: 1.75rem; background: #14222C; }
+.track:nth-last-child(2) .lane, .track:nth-last-child(3) .lane { height: 2.6rem; }
+.clip { position: absolute; inset-block: 0; border: 0; padding: 0 0.55rem; background: var(--c); color: var(--ink); font-size: 0.9375rem; line-height: 1; font-weight: 700; text-align: left; overflow: hidden; white-space: nowrap; border-right: 2px solid #0D171E; opacity: 0.62; }
+.clip.on, .clip:hover { opacity: 1; }
+.clip svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--ink); opacity: 0.75; }
+.scrub { position: absolute; inset: 0 0 0 var(--names); pointer-events: none; }
+.playhead { position: absolute; inset-block: 0; left: 0; width: 0; will-change: transform; }
+.playhead::before { content: ""; position: absolute; inset-block: 0.4rem 0; left: -1px; width: 2px; background: #fff; }
+.playhead::after { content: ""; position: absolute; top: 0.2rem; left: -8px; width: 16px; height: 16px; background: #fff; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); }
+.scrub input { position: absolute; top: 0; left: -10px; width: calc(100% + 20px); height: 1.5rem; margin: 0; opacity: 0; pointer-events: auto; cursor: ew-resize; }
+.scrub:has(input:focus-visible) .playhead::after { outline: 3px solid var(--amber); outline-offset: 2px; }
+.caption { grid-column: 1 / -1; margin-top: 1.4rem; max-width: 46em; color: #B9C8D1; }
+
+/* Code */
+.code { overflow-x: auto; background: var(--ink); color: #DCE8EB; font: 0.875rem/1.65 "Commit Mono", ui-monospace, monospace; padding: 1.2rem 1.4rem; tab-size: 2; scrollbar-width: thin; scrollbar-color: #36505F transparent; }
+.code code { font: inherit; }
+code i { font-style: normal; }
+i.c { color: #8CA3AE; } i.s { color: #FFC46B; } i.k { color: #3FD9C8; } i.n { color: #FF9F4A; } i.f { color: #9CC4FF; }
+
+/* Plugins */
+.plugins { background: var(--paper); padding: var(--gap) var(--edge); }
+.plugins h2 { max-width: 11em; }
+.lead { max-width: 34em; margin-top: 1.5rem; font-size: 1.375rem; line-height: 1.4; }
+.plugin { display: grid; grid-template-columns: minmax(0, 1.72fr) minmax(0, 1fr); margin-top: clamp(3rem, 6vw, 5.5rem); background: var(--c); }
+.plugin video { width: 100%; height: 100%; min-height: 100%; object-fit: cover; aspect-ratio: 16 / 9; }
+.plugin-text { padding: clamp(1.25rem, 2.2vw, 2.25rem); display: flex; flex-direction: column; gap: 0.9rem; min-width: 0; }
+.plugin-text h3 { font-size: clamp(2rem, 3.4vw, 3.25rem); letter-spacing: -0.04em; }
+.plugin-text .code { font-size: 0.8125rem; margin-top: auto; }
+.more { font-weight: 700; }
+.own { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.72fr); gap: clamp(1.5rem, 3vw, 3rem); margin-top: clamp(3rem, 6vw, 5.5rem); }
+.own h3 { font-size: clamp(2rem, 3.4vw, 3.25rem); letter-spacing: -0.04em; margin-bottom: 0.9rem; }
+.own .more { margin-top: 0.9rem; }
+
+/* The session */
+.session { --focus: var(--amber); background: var(--petrol); color: #E4EEF0; padding: var(--gap) var(--edge); }
+.session h2 { max-width: 14em; font-size: clamp(2.25rem, 5vw, 4.5rem); }
+.session ol { margin-top: clamp(3rem, 6vw, 5rem); display: grid; gap: clamp(2.5rem, 4.5vw, 4rem); }
+.session li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr); gap: 1.25rem clamp(1.5rem, 4vw, 4rem); align-items: start; }
+.say h3 { font-size: clamp(2rem, 3.4vw, 3.25rem); letter-spacing: -0.04em; margin-bottom: 0.6rem; }
+.say p { max-width: 26em; color: #C6D6DB; }
+.out { white-space: pre-wrap; overflow-wrap: anywhere; color: #B9C8D1; }
+.out b { font-weight: 400; color: #fff; }
+.out b::before { content: "$ "; color: var(--molten); }
+.out em { font-style: normal; color: #FF8F8F; }
+.out strong { font-weight: 400; color: #3FD9C8; }
+.stills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--ink); padding: 0 1.4rem 1.4rem; }
+.stills img { width: 100%; height: auto; }
+
+/* What the final file gets */
+.finish { background: var(--paper); padding: var(--gap) var(--edge); }
+.finish dl { margin-top: clamp(2.5rem, 5vw, 4rem); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(1.75rem, 3vw, 2.75rem) clamp(2rem, 6vw, 6rem); }
+.finish dt { font-weight: 700; font-size: 1.75rem; line-height: 1.1; letter-spacing: -0.02em; margin-bottom: 0.4rem; }
+.finish dd { max-width: 34em; }
+
+/* Start */
+.start { background: var(--molten); padding: var(--gap) var(--edge); }
+.prompt { margin-top: 2.5rem; background: var(--ink); color: #fff; padding: clamp(1.5rem, 3.4vw, 3.25rem); border-radius: 2rem 2rem 2rem 0; --focus: var(--amber); }
+.prompt p { font-size: clamp(1.375rem, 2.7vw, 2.5rem); line-height: 1.25; letter-spacing: -0.015em; max-width: 30em; overflow-wrap: anywhere; }
+.prompt .button { margin-top: 1.75rem; background: var(--molten); color: var(--ink); }
+.prompt .button:hover { background: var(--amber); }
+.manual { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 2.5rem clamp(2rem, 5vw, 5rem); margin-top: clamp(3rem, 5vw, 4.5rem); }
+.manual h3 { margin-bottom: 1rem; }
+.manual li { padding-left: 1.2em; text-indent: -1.2em; }
+.manual li::before { content: ""; display: inline-block; width: 0.5em; height: 0.5em; border-radius: 0 50% 50% 50%; transform: rotate(45deg); background: var(--ink); margin-right: 0.7em; }
+.manual ul + p, .manual p + p { margin-top: 1rem; max-width: 34em; }
+
+footer { --focus: var(--amber); background: var(--ink); color: #DCE8EB; padding: clamp(3rem, 6vw, 5rem) var(--edge) 2.5rem; overflow: hidden; }
+.wordmark { font: 400 17.6vw/0.95 "Climate Crisis", sans-serif; font-variation-settings: "YEAR" 1979; color: var(--molten); white-space: nowrap; margin-left: -0.03em; }
+.links { display: flex; flex-wrap: wrap; gap: 0.4rem 1.75rem; margin-top: 2.5rem; }
+
+@media (max-width: 1100px) {
+  .plugin { grid-template-columns: minmax(0, 1fr); }
+  .plugin video { height: auto; min-height: 0; }
+}
+@media (max-width: 960px) {
+  .studio, .own, .session li, .manual { grid-template-columns: minmax(0, 1fr); }
+  .studio { padding-inline: 0; }
+  .source { contain: none; order: 3; }
+  .film-code { height: 21rem; flex: none; }
+  .deck { order: 2; }
+  .caption { order: 4; padding-inline: var(--edge); }
+  .plugin { margin-inline: calc(var(--edge) * -1); }
+}
+@media (max-width: 640px) {
+  body { font-size: 1.125rem; }
+  .hero nav a:not(.logo) { font-size: 1.0625rem; }
+  .logo { flex-basis: 100%; margin-bottom: 0.5rem; }
+  .finish dl { grid-template-columns: minmax(0, 1fr); }
+  .legend { margin-left: 0; flex-basis: 100%; }
+  .timeline { --names: 2.9rem; }
+  .track-name, .clip { font-size: 0.8125rem; }
+  .clip { padding-inline: 0.25rem; }
+  .stills { grid-template-columns: 1fr; padding: 0 1rem 1rem; }
+  .code { font-size: 0.8125rem; padding: 1rem; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

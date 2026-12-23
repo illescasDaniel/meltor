@@ -10,6 +10,8 @@
 
 A video editor without a window: you describe the video in TypeScript, the `meltor` command renders it on an NVIDIA graphics card, in 4K and HDR if you want. Made for AI coding assistants and for developers. Linux only.
 
+**[See what it can do](https://illescasdaniel.github.io/meltor/)**: a film made with Meltor, next to the code that made it.
+
 ```ts
 // video.ts
 import { video } from "@danielxir96/meltor";
@@ -45,6 +47,7 @@ meltor video.ts --preset youtube     # HDR10 with an SDR look for normal screens
 - **HDR done right.** 10-bit HLG or SDR in, AV1 out. SDR scenes, images and footage are converted for an HLG video, transparency included.
 - **It checks its work.** Frame count, colour tags, HDR metadata, loudness, and black blocks that a browser sometimes leaves in a scene. Errors name the clip, the file and the second.
 - **It finishes.** Several renderers share the work and the memory. One that crashes, hangs or loses the encoder is stopped and runs again, only for its part of the video.
+- **Its own engine.** Meltor renders with [melty](https://github.com/illescasDaniel/melty), our own fork of melt, the engine that Shotcut uses. It is optimised for fast renders: rounded corners and shadows, for example, stay on the graphics card.
 - **Not a dead end.** The project is an ordinary `.mlt` file with the layout [Shotcut](https://shotcut.org) uses, so you can go on there.
 
 ## Quick start
@@ -84,7 +87,7 @@ Tested on one machine: an RTX 4070 laptop with CachyOS. Other limits are in [doc
 
 - [Describe a video](docs/reference.md): tracks, options, filters, keyframes, and the render's options.
 - [Write a plugin](docs/plugins.md).
-- [What was tested](docs/evaluation.md), with numbers and limits. In short: a 4-minute 4K60 HDR10 video has the same frames, bit by bit, as the one of the older Python renderer that Meltor was ported from.
+- [What was tested](docs/evaluation.md), with numbers and limits. In short: a 4-minute 4K60 HDR10 video with all its 14,400 frames, and the voice in sync at the 20 places that were measured.
 - [Status](docs/status.md), and [AGENTS.md](AGENTS.md) for working on Meltor itself.
 
 ## Tests

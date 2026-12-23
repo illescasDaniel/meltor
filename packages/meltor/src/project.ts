@@ -1,7 +1,7 @@
 /**
  * The .mlt writer. Everything here is in whole frames; `video()` is the friendly layer above it.
  *
- * What it takes care of (each one cost a broken render to find, in pymlt-gpu):
+ * What it takes care of (each one cost a broken render to find):
  * - producers start at in=0 and the cut lives only on the playlist entry, or MLT applies the in-point twice;
  * - media producers get length, eof=pause, seekable and shotcut:skipConvert, or GPU composites render black;
  * - Shotcut's track layout: the bottom track's movit.overlay is disabled, higher tracks composite onto track 1, and every

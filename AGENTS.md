@@ -13,6 +13,7 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
 - `packages/meltor-plugin-{remotion,threejs,vhs}/` one function each.
 - `docs/` options, plugins, tests; `assets/` pictures of the README; `scripts/npm-readme.mjs` the README for npm.
 - `examples/demo/` all plugins in one video, with generated media (`node make-media.ts`).
+- `site/` the website, https://illescasdaniel.github.io/meltor/: `index.html` and `public/` by hand, `plugins.mjs` the plugins it shows, `film/` the film on it (made with Meltor), `build.mjs` puts it together in `_site/`.
 
 ## Work on it
 
@@ -26,9 +27,23 @@ npm run meltor -- examples/demo/video.ts --check
 - Tests import `src/*.ts` directly; the plugins and examples use `dist`, so build first.
 - Raise `RECIPE` in `clips.ts` when finished clips would look different (codec, colour).
 - `work/` and `docs/brief.md` are git-ignored: private footage and paths stay there. Never commit camera takes, voices or absolute paths. Tests and examples use generated media.
-- The render code is a port of Daniel's `pymlt-gpu` 0.8.0 (MIT) and gives bit-identical files. Compare with it when you change the render.
+- A change of the render keeps the decoded frames bit-identical, unless it is meant to change the picture. Compare them with a render of the version before it.
+- The engine is [melty](https://github.com/illescasDaniel/melty), Daniel's optimised fork of melt. Projects stay compatible with Shotcut: what only melty can do goes into the copy that is rendered (`shadows.ts`, `extendHeld` in `render.ts`), not into the `.mlt`.
 - MLT, movit and melty are GPL: run them as programs, never copy their code or files here.
 - On npm the core is `@danielxir96/meltor` (npm refuses `meltor`: too close to `multer`). The project, repository, command and plugins keep the short name.
+
+## The website
+
+```bash
+npm run build && npm run site          # http://localhost:4173
+(cd site/film && node make-music.ts)   # once: the film's music
+npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a change in site/film; needs an FFmpeg with x264 and SVT-AV1
+```
+
+- The code panel, the timeline and `llms.txt` are made from `site/film/video.ts` and the documentation, so in `video.ts` every `.add(` stays on a line of its own, with a duration.
+- A new plugin: an entry in `site/plugins.mjs`, a shot in the film, a loop in `site/encode.sh`.
+- The encoded files in `site/public/media/` are in git, because CI has no graphics card. Each new film adds about their size to the repository: render when the film changes, not for every try.
+- `.github/workflows/pages.yml` publishes it from `main`.
 
 ## The render, what cost time to find
 

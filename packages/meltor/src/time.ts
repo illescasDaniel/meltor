@@ -16,7 +16,7 @@ export function rate(fps: number | Rate): Rate {
   throw new RangeError(`fps ${fps}: use a whole number, 23.976, 29.97, 59.94 or a fraction such as [60000, 1001]`);
 }
 
-/** Round to the nearest integer, halves to the even one, as Python does (pymlt-gpu's projects keep their frame numbers). */
+/** Round to the nearest integer, halves to the even one. Another rule would move clips of existing videos by a frame. */
 export function roundEven(x: number): number {
   const f = Math.floor(x), d = x - f;
   if (d !== 0.5) return Math.round(x);
