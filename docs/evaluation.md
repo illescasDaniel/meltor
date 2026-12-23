@@ -16,7 +16,7 @@ The code of Meltor 0.1.0, on 2026-12-22, by hand on one machine: RTX 4070 laptop
 
 One run of the 4-minute video (14400 frames, 4K60): picture 399 s (36 frames per second, with at most 8.4 GB of memory), HDR10 encoding 373 s, about 20 minutes with all its new clips. That second encode is gone since then, see below.
 
-## HDR10 in one encode (2026-12-23, not released yet)
+## HDR10 in one encode (version 0.2.0, 2026-12-23)
 
 Compared with version 0.1.1, which rendered HLG and encoded it again on the processor (SVT-AV1, preset 8, CRF 18). Same laptop, engine melty v0.2.1, parts of a real 4K60 video.
 
@@ -39,7 +39,10 @@ Four 2-second pieces, each against its own lossless render (the first and last w
 - Banding (CAMBI for PQ, lower is better; visible from about 5): 1.3 to 2.4, and 1.2 to 2.1 with 0.1.1.
 - HLG output is bit-identical to 0.1.1 (120 frames).
 - The way over an HLG file, for what melt can't write as PQ: converting and encoding at 77 frames per second, against 41 with SVT-AV1. Tried with `av1_nvenc` and `hevc_nvenc`.
-- Not tested: a whole long video, and YouTube with a file whose metadata was put in afterwards.
+- YouTube, with a 15 s upload: its SDR version used the attached table. Flat areas of its thumbnails are within 5 of 255 of the table applied by ffmpeg (light card 234/231/223, expected 234/233/225).
+- Not tested: a whole long video, and the HDR version that YouTube makes.
+
+Version 0.2.0 with melty v0.2.2: the demo as HDR10, all 1200 frames and verified. 30 clips of 2 to 3 frames with gaps, `--retries 0`: 6 of 6 renders, against 1 of 3 with v0.2.1.
 
 ## Not tested
 
