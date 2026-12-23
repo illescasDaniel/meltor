@@ -20,7 +20,7 @@ export default video({ size: "4k", fps: 60 }, (v) => {
     .add(glass, { duration: 4 })
     .add(frames, { duration: 4 })
     .add(check, { duration: 4 })
-    .add(melt, { from: 4, duration: 6 })
+    .add(melt, { from: 4, duration: 6, filters: [f.liftGammaGain({ gain: 0.25 })] })
     .add(remotion("./scenes/end.tsx", fonts), { duration: 4 });
 
   // On top: a title, a picture in the corner, then every shot at once.
