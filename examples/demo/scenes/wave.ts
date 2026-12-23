@@ -46,8 +46,8 @@ const scene: Scene = ({ bpy, frames }) => {
   scene.collection.objects.link(camera);
   scene.camera = camera;
   camera.parent = middle;
-  camera.location = [0, -15, 10];
-  camera.data.lens = 35;
+  camera.location = [0, -17, 10.5];
+  [camera.data.lens, camera.data.shift_y] = [36, -0.054]; // the nearest corner needs more room than the farthest
   camera.constraints.new("TRACK_TO").target = middle;
   for (const [frame, angle] of [[0, 0.3], [frames - 1, 1.1]] as const) {
     middle.rotation_euler = [0, 0, angle];

@@ -1,7 +1,7 @@
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 
 export const meta = { duration: 4 };
-const BARS = [["TypeScript", 0.92, "#19C3B1"], ["Remotion", 0.74, "#FF8A1F"], ["Three.js", 0.61, "#6EA8FE"], ["VHS", 0.43, "#E5484D"]] as const;
+const BARS = [["TypeScript", 0.92, "#19C3B1"], ["Remotion", 0.74, "#FF8A1F"], ["Three.js", 0.61, "#6EA8FE"], ["Blender", 0.52, "#FFC46B"], ["VHS", 0.43, "#E5484D"]] as const;
 
 export default function Bars({ title }: { title: string }) {
   const t = useCurrentFrame() / useVideoConfig().fps;
