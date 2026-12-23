@@ -5,6 +5,7 @@ Version 0.1.1 (2026-12-23), on npm: engine melty v0.2.1, which shows clips held 
 - [x] Phase 1: library, `.mlt` writer, three plugins, change detection, command, setup.
 - [x] Phase 2: validate, verify, render and HDR10.
 - [x] Publish to npm.
+- [x] HDR10 in one encode, on the graphics card (not released; to do: a test on YouTube).
 - [ ] Use it in a real video. A 16-second piece of a finished one, made with the published packages, matches its export (PSNR 53.7 dB on average).
 
 What was tested, with numbers: [evaluation.md](evaluation.md).

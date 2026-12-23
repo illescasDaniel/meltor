@@ -40,6 +40,8 @@ The picture is rendered by several `melt` processes at once, each encoding its p
 
 `--preset youtube` makes the HDR10 file that YouTube shows best on both kinds of screens: PQ, measured light levels, and a table for its SDR version, which YouTube otherwise makes too dark. The video must have `color: "hlg"`.
 
+The picture is encoded once, by `av1_nvenc` (`--cq`, default 24): the graphics card converts it from HLG to PQ while it renders, and the HDR metadata goes into the finished stream. Two cases need an HLG file in between (`--hlg-cq`) and a second NVENC encode, and are slower: `--vcodec hevc_nvenc`, and MLT filters or transitions outside Meltor's own that run on the processor. Meltor says so when it starts.
+
 `meltor --help` lists every option. Clips, logs and the project go to `.meltor` next to the video file; you can delete it at any time. `--force` renders clips again, `--force price,demo` only these.
 
 GPU work runs one job at a time. Meltor takes a lock file for it (`$XDG_RUNTIME_DIR/meltor-gpu.lock`); set `MELTOR_GPU_LOCK` to share a lock with other programs, or to `none`.

@@ -20,11 +20,11 @@ import { type Element, elements, parseXml, properties, walk } from "../src/xml.t
 test("settings: defaults, the YouTube preset and what can't work", () => {
   const hlg = planRender({}, "a.mp4", true), pq = planRender(YOUTUBE, "a.mkv", true);
   assert.deepEqual([hlg.pq, hlg.vcodec, hlg.cq, hlg.lut, hlg.lufs, hlg.retries, hlg.stallSeconds], [false, "av1_nvenc", 18, undefined, -14, 2, 180]);
-  assert.deepEqual([pq.pq, pq.vcodec, pq.cq, pq.lut, pq.metadata, pq.hlg], [true, "libsvtav1", 18, "default", "auto", { vcodec: "av1_nvenc", cq: 14 }]);
+  assert.deepEqual([pq.pq, pq.vcodec, pq.cq, pq.lut, pq.metadata, pq.hlg], [true, "av1_nvenc", 24, "default", "auto", { vcodec: "av1_nvenc", cq: 14 }]);
   const hevc = planRender({ transfer: "pq", vcodec: "hevc_nvenc", hdrMetadata: "1000,400,120" }, "a.mp4", true);
   assert.deepEqual([hevc.cq, hevc.hlg.vcodec, hevc.metadata], [16, "hevc_nvenc", { peak: 1000, maxCll: 400, maxFall: 120 }]);
   for (const [settings, out, isHlg, why] of [
-    [YOUTUBE, "a.mp4", true, /only \.mkv has/], [YOUTUBE, "a.mkv", false, /this one is SDR/], [{ transfer: "pq", vcodec: "av1_nvenc" }, "a.mkv", true, /leaves the HDR metadata out/],
+    [YOUTUBE, "a.mp4", true, /only \.mkv has/], [YOUTUBE, "a.mkv", false, /this one is SDR/], [{ transfer: "pq", vcodec: "libsvtav1" }, "a.mkv", true, /av1_nvenc or hevc_nvenc/],
     [{ sdrLut: "default" }, "a.mkv", true, /needs --transfer pq/], [{ hdrMetadata: "none" }, "a.mkv", true, /needs --transfer pq/], [{ vcodec: "libsvtav1" }, "a.mkv", true, /av1_nvenc or hevc_nvenc/],
     [{}, "a.webm", true, /\.mp4 or \.mkv/], [{ memoryMax: "lots" }, "a.mp4", true, /memory cap/], [{ transfer: "pq", hdrMetadata: "1000,400,900" }, "a.mkv", true, /MaxCLL/], [{ retries: -1 }, "a.mp4", true, /retries/],
   ] as const) assert.throws(() => planRender(settings, out, isHlg), why);

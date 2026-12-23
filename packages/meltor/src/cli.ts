@@ -19,7 +19,7 @@ const NODE = [22, 18] as const, HELP = `meltor: videos as code
 Output
   -o, --out <file>         default: the video file's name with .mp4, or .mkv with --preset youtube
   --overwrite              replace the output file
-  --cq <n>                 quality, lower is better (default 18)
+  --cq <n>                 quality, lower is better (default 18, HDR10 24)
   --lufs <n>               loudness (default -14), "off" to leave it alone
   --range <from>,<to>      render only this part, in seconds
   --mlt <file>             render the clips and write only the Shotcut/MLT project
@@ -32,8 +32,8 @@ Final render
   --transfer hlg|pq        pq: HDR10 (--preset youtube is --transfer pq --sdr-lut default)
   --sdr-lut <what>         HDR10 in .mkv: "default", a .cube file (PQ BT.2020 to Rec.709) or "none"
   --hdr-metadata <what>    HDR10: "auto" (measured), "none" or PEAK,MAXCLL,MAXFALL in nits
-  --vcodec <name>          av1_nvenc (default) or hevc_nvenc; HDR10: libsvtav1 (default) or hevc_nvenc
-  --hlg-vcodec, --hlg-cq   HDR10: encoder and quality (14) of the HLG file in between
+  --vcodec <name>          av1_nvenc (default) or hevc_nvenc
+  --hlg-vcodec, --hlg-cq   HDR10: encoder and quality (14) of the HLG file in between, where one is needed
   --abitrate <rate>        Opus (default 320k)
   --jobs <n>               renderers at the same time (default: as many as fit in the memory, at most 3)
   --memory-max <size>      for all of them together (default 20G, or 70 % of the RAM)

@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { after, before, test } from "node:test";
 import { type Engine, findEngine } from "../src/engine.ts";
-import { addMetadata, av1MetadataTypes, defaultLut, encodeArgs, frameLight, hevcSeiTypes, lutSize, metadataBoxes, parseMetadata, pqToNits } from "../src/hdr10.ts";
+import { addMetadata, av1MetadataTypes, defaultLut, finishAv1, frameLight, hevcSeiTypes, insertObus, lightLevel, lutSize, metadataBoxes, metadataObus, parseMetadata, pqToNits } from "../src/hdr10.ts";
 import { must } from "../src/process.ts";
 import { checkDtd, checkValue, parseDtd } from "../src/validate.ts";
 import { findIn, soundSource, verify } from "../src/verify.ts";
@@ -40,9 +42,22 @@ test("metadata: values, boxes and the encoder's text", () => {
   assert.deepEqual(Array.from({ length: 8 }, (_, i) => b.readUInt16BE(8 + i * 2)), [13250, 34500, 7500, 3000, 34000, 16000, 15635, 16450]);
   assert.deepEqual([b.readUInt32BE(24), b.readUInt32BE(28), b.readUInt16BE(40), b.readUInt16BE(42)], [10000000, 50, 788, 98]);
   assert.throws(() => parseMetadata("1000,400"), /PEAK,MAXCLL,MAXFALL/);
-  const a = encodeArgs("libsvtav1", 18, 120, "p6", m);
-  assert.equal(a[a.indexOf("-svtav1-params") + 1], "mastering-display=G(0.265,0.69)B(0.15,0.06)R(0.68,0.32)WP(0.3127,0.329)L(1000,0.005):content-light=788,98");
-  assert.ok(!encodeArgs("libsvtav1", 18, 120, "p6", undefined).includes("-svtav1-params"));
+  const o = metadataObus(m), display = 3 + 4 + 1 + 3;
+  assert.deepEqual([...o.subarray(0, 8)], [0x2a, 6, 1, 788 >> 8, 788 & 255, 0, 98, 0x80]);
+  assert.deepEqual([...o.subarray(8, 11), o.at(-1)], [0x2a, 26, 2, 0x80]);
+  assert.deepEqual(Array.from({ length: 8 }, (_, i) => o.readUInt16BE(display + i * 2)), [0.68, 0.32, 0.265, 0.69, 0.15, 0.06, 0.3127, 0.329].map((x) => Math.round(x * 65536))); // red first, unlike in the boxes
+  assert.deepEqual([o.readUInt32BE(display + 16) / 256, o.readUInt32BE(display + 20)], [1000, 82]);
+  assert.deepEqual([...av1MetadataTypes(o)], [1, 2]);
+});
+
+test("metadata goes behind every sequence header, wherever the stream is cut", async () => {
+  const obu = (type: number, n: number) => [(type << 3) | 2, ...(n < 128 ? [n] : [(n & 127) | 128, n >> 7]), ...Array.from({ length: n }, (_, i) => i & 255)];
+  const a = [...obu(2, 0), ...obu(1, 11)], b = [...obu(6, 300), ...obu(2, 0), ...obu(1, 11)], c = [(4 << 3) | 6, 0, 2, 10, 10], units = Buffer.from([1, 2, 3]);
+  const through = async (parts: Buffer[]) => Buffer.concat(await Readable.from(parts).pipe(insertObus(units)).toArray());
+  const whole = Buffer.from([...a, ...b, ...c]), want = [...a, 1, 2, 3, ...b, 1, 2, 3, ...c];
+  for (const size of [1, 2, 7, 128, 1000]) assert.deepEqual([...await through(Array.from({ length: Math.ceil(whole.length / size) }, (_, i) => whole.subarray(i * size, (i + 1) * size)))], want, `pieces of ${size}`);
+  for (const [bad, why] of [[whole.subarray(0, -1), /middle of a unit/], [Buffer.from([1 << 3, 0]), /without a size/]] as const)
+    await assert.rejects(pipeline(Readable.from([bad]), insertObus(units), new Writable({ write: (_, __, done) => done() })), why);
 });
 
 test("metadata units are found in AV1 and HEVC streams", () => {
@@ -52,17 +67,28 @@ test("metadata units are found in AV1 and HEVC streams", () => {
   assert.deepEqual([...hevcSeiTypes(Buffer.from(nal(39, [255, 2, 1, 9, 0x80])))], [257]);
 });
 
-test("metadata goes into an MP4 once, and the file still plays", { skip }, async () => {
-  const f = await make("hlg.mp4", ["-f", "lavfi", "-i", "color=gray:s=320x192:r=30:d=0.2,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv", "-c:v", "libsvtav1", "-preset", "12"]);
-  const md = { peak: 1000, maxCll: 400, maxFall: 100 };
-  await addMetadata(f, md);
-  await assert.rejects(addMetadata(f, md), /already/);
-  const out = await make("pq.mp4", ["-i", f, "-f", "lavfi", "-i", "sine=d=0.2", ...encodeArgs("libsvtav1", 40, 30, "p1", md), "-c:a", "libopus"]);
+const grey = (transfer: string, y: number) => ["-f", "lavfi", "-i", `color=gray:s=320x192:r=30:d=0.2,format=yuv420p10le,geq=lum=${y}:cb=512:cr=512,setparams=color_primaries=bt2020:color_trc=${transfer}:colorspace=bt2020nc:range=tv`, "-c:v", "libsvtav1", "-preset", "12"];
+
+test("an AV1 file becomes HDR10 without a new encode", { skip }, async () => {
+  const f = await make("hlg.mp4", grey("arib-std-b67", 573)), video = join(dir, "pq-video.mp4"), md = { peak: 1000, maxCll: 400, maxFall: 100 };
+  await finishAv1(engine!, f, video, "30/1", md);
+  await assert.rejects(addMetadata(video, md), /already/);
+  const out = await make("pq.mp4", ["-i", video, "-f", "lavfi", "-i", "sine=d=0.2", "-c:v", "copy", "-c:a", "libopus"]);
   const good = await verify(engine!, out, { transfer: "pq", frames: 6 });
   assert.deepEqual(good.problems, []);
   assert.match(good.found.join("; "), /HDR10; mastering peak 1000 nits; MaxCLL 400, MaxFALL 100; HDR metadata in the video stream; no SDR table/);
   assert.deepEqual((await verify(engine!, out, { transfer: "pq", frames: 7, lut: true })).problems, ["6 frames, not 7", "no SDR table attached"]);
   assert.match((await verify(engine!, out, { transfer: "hlg" })).problems.join("; "), /color_transfer is smpte2084.*colr box says 9\/16\/9, not 9\/18\/9/);
+  const picture = async (x: string) => (await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-i", x, "-map", "0:v:0", "-f", "md5", "-"])).stdout.toString();
+  assert.equal(await picture(out), await picture(f));
+  const bare = join(dir, "bare.mp4");
+  await finishAv1(engine!, f, bare, "30/1", undefined);
+  assert.match((await verify(engine!, bare, { transfer: "pq" })).problems.join("; "), /no mastering metadata.*missing in the video stream: mastering, light/);
+});
+
+test("the light level is the same measured on HLG and on PQ: white is 203 nits", { skip }, async () => {
+  const hlg = await make("light-hlg.mp4", grey("arib-std-b67", 721)), pq = await make("light-pq.mp4", grey("smpte2084", 573));
+  for (const [f, isPq] of [[hlg, false], [pq, true]] as const) { const { maxCll, maxFall } = await lightLevel(engine!, f, 320, 192, isPq); for (const x of [maxCll, maxFall]) assert.ok(Math.abs(x - 203) <= 3, String(x)); }
 });
 
 test("an SDR file passes as SDR, and a missing sound is a problem", { skip }, async () => {

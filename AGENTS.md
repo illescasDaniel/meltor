@@ -7,7 +7,7 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
 - `packages/meltor/src/`
   - `video.ts` what users write → `timeline.ts` seconds, sources, colour → `project.ts` the `.mlt` in frames (`filters.ts`, `xml.ts`).
   - `clip.ts` the plugin interface; `clips.ts` change detection, rendering and checking clips; `media.ts` ffprobe/ffmpeg work and colour conversion.
-  - `render.ts` the final render: copies for melt, pieces, the watchdog, loudness, mux; `melt.ts` starting melt and its memory; `shadows.ts` shadows on the GPU; `hdr10.ts` PQ, metadata, the SDR table; `validate.ts` checks a project; `verify.ts` checks a file.
+  - `render.ts` the final render: copies for melt, pieces, the watchdog, loudness, mux; `melt.ts` starting melt and its memory; `shadows.ts` shadows on the GPU; `pq.ts` HDR10 straight from melt; `hdr10.ts` light level, metadata, the SDR table; `validate.ts` checks a project; `verify.ts` checks a file.
   - `run.ts` what the command does with a video file; `cli.ts` its options; `setup.ts`/`engine.ts` the fixed engine and browser; `lock.ts` the GPU lock.
   - `browser/` shared by the plugins that draw scenes (`@danielxir96/meltor/browser`): bundling, Chrome over its debugging pipe, the graphics-card check, `SceneFile`.
 - `packages/meltor-plugin-{remotion,threejs,vhs}/` one function each.
@@ -51,7 +51,10 @@ npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a c
 - After an NVENC error melt goes on printing frames and never ends, so the watchdog reads its log.
 - `autoclose` on every playlist of the copy that is rendered, never in the project itself (it breaks Shotcut).
 - MLT's `mlt-xml.dtd` has a mistake (`<!ELEMENT properties property >`), which `parseDtd` accepts.
-- `av1_nvenc` writes no HDR metadata into the stream: HDR10 is encoded by SVT-AV1 or `hevc_nvenc`.
+- `av1_nvenc` writes no HDR metadata into the stream, so `finishAv1` puts it into the finished one. The container needs its own copy, which comes from the boxes of an MP4: a raw AV1 stream doesn't hand it on.
+- HDR10 is one encode: melt starts from a copy of the engine's folder with another `ycbcr_conversion_effect.frag` (`pq.ts`). Every frame must leave movit exactly once, so filters and transitions that are not known there send the project the long way, over an HLG file.
+- `movit.flip` twice changes nothing on a clip, but on the tractor it shifts the colours of a plain clip.
+- swscale's YUV to RGB (`format=gbrpf32le` before `zscale`) makes the picture 0.4 % too dark. zscale reads the YUV itself.
 
 ## Colour, the part that is easy to break
 

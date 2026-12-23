@@ -5,23 +5,24 @@
  * Why: YouTube nearly copies an HLG signal into its SDR version, so graphics white turns grey (186 of 255). From a PQ file
  * with this metadata and an attached .cube table it makes the SDR version with that table (white 235).
  *
- * How the metadata gets in: `mdcv` and `clli` boxes are written into the HLG render. FFmpeg's decoder puts them on the
- * frames, the muxer writes the container's copy and hevc_nvenc the SEI messages. SVT-AV1 gets the same values as
- * parameters and writes them as metadata OBUs. av1_nvenc writes none, so it can't be used for this.
+ * How the metadata gets in: the light level is only known when the picture is finished, and av1_nvenc can't write it. So
+ * `finishAv1` puts the metadata units (OBUs) into the finished AV1 stream, behind every sequence header, without encoding it
+ * again, and `mdcv` and `clli` boxes into the MP4, from which the muxer makes the container's copy. hevc_nvenc writes its
+ * SEI messages itself when the boxes are in the file it converts.
  */
 import { type FileHandle, mkdtemp, open, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
 import { lastLines, must, start as run } from "./process.ts";
-import { roundEven, short } from "./time.ts";
+import { roundEven } from "./time.ts";
 
 export const LUT_MIME = "application/x-cube", LUT_NAME = "hdr2sdr.cube", LUT_SIZE = 33;
-/** Encoders that write the metadata into the video stream, and the quality tested with each. */
-export const PQ_CODECS: Record<string, { stream: "av1" | "hevc"; cq: number; pixels: string }> = {
-  libsvtav1: { stream: "av1", cq: 18, pixels: "yuv420p10le" }, hevc_nvenc: { stream: "hevc", cq: 16, pixels: "p010le" },
-};
+/** Encoders for HDR10, and the quality tested with each. */
+export const PQ_CODECS: Record<string, { stream: "av1" | "hevc"; cq: number }> = { av1_nvenc: { stream: "av1", cq: 24 }, hevc_nvenc: { stream: "hevc", cq: 16 } };
 const P3_D65 = [["G", 0.265, 0.69], ["B", 0.15, 0.06], ["R", 0.68, 0.32], ["WP", 0.3127, 0.329]] as const;
 const MIN_NITS = 0.005;
 
@@ -40,20 +41,26 @@ export function parseMetadata(s: string): HdrMetadata {
   return checkMetadata({ peak: Number(m[1]), maxCll: Number(m[2]), maxFall: Number(m[3]) });
 }
 
-/** Stops if the engine's ffmpeg can't make this file: encodes a few small frames and looks for the metadata in them. */
-export async function checkEncoder(engine: Engine, codec: string, metadata: boolean): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "meltor-pq-")), src = join(dir, "src.mp4"), dst = join(dir, "dst.mp4"), md = { peak: 1000, maxCll: 400, maxFall: 100 };
-  const { pixels, stream } = PQ_CODECS[codec]!;
+/**
+ * Stops if this HDR10 file can't be made: makes a small one from a grey HLG picture with `convert`, the same way as the real
+ * one, and looks at its grey and for the metadata. An engine that Meltor doesn't know shows here, not in the finished file.
+ */
+export async function checkHdr10(engine: Engine, codec: string, convert: (hlg: string, dir: string, m: HdrMetadata) => Promise<string>): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), "meltor-pq-")), src = join(dir, "src.mp4");
   try {
-    await must(codec, engine.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=gray:s=320x192:r=30,format=p010le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv",
-      "-frames:v", "3", "-vf", `format=${pixels}`, "-c:v", codec, src]);
-    if (metadata) await addMetadata(src, md);
-    await must(codec, engine.ffmpeg, ["-v", "error", "-i", src, ...encodeArgs(codec, 30, 30, "p1", metadata ? md : undefined), dst]);
-    if (metadata && (await streamMetadata(engine, dst, stream)).size < 2) throw new MeltorError(`its ${codec} doesn't write HDR metadata into the video stream`);
+    await must("ffmpeg", engine.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=gray:s=320x192:r=30,format=yuv420p10le,geq=lum=721:cb=512:cr=512,format=p010le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv",
+      "-frames:v", String(CHECK_FRAMES), "-c:v", codec, src]);
+    const file = await convert(src, dir, { peak: 1000, maxCll: 400, maxFall: 100 });
+    if ((await streamMetadata(engine, file, PQ_CODECS[codec]!.stream)).size < 2) throw new MeltorError(`${codec}: no HDR metadata in the video stream`);
+    const { stdout } = await must("ffmpeg", engine.ffmpeg, ["-v", "error", "-i", file, "-map", "0:v:0", "-frames:v", "1", "-pix_fmt", "yuv420p10le", "-f", "rawvideo", "-"]);
+    // HLG's graphics white, 75 %, is 203 nits: 573 in 10-bit PQ. The colour in the middle of the picture, away from its edges.
+    const grey = [stdout.readUInt16LE((96 * 320 + 160) * 2), stdout.readUInt16LE((320 * 192 + 48 * 160 + 80) * 2), stdout.readUInt16LE((320 * 192 * 1.25 + 48 * 160 + 80) * 2)];
+    if (grey.some((v, i) => Math.abs(v - [573, 512, 512][i]!) > 4)) throw new MeltorError(`HLG's white becomes ${grey.join("/")} instead of 573/512/512`);
   } catch (e) {
-    throw new MeltorError(`the ffmpeg in ${engine.dir} can't make this HDR10 file: ${e instanceof Error ? e.message : String(e)}`);
+    throw new MeltorError(`the engine in ${engine.dir} can't make this HDR10 file: ${e instanceof Error ? e.message : String(e)}`);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
+export const CHECK_FRAMES = 4;
 
 // ---- the HDR-to-SDR table
 
@@ -97,16 +104,18 @@ export function lutSize(text: string): number {
 
 // ---- light levels
 
-/** HLG shown on a 1000-nit display (system gamma 1.2, which zimg applies) to PQ. */
-const hlgToPq = (matrix: string): string => `zscale=tin=arib-std-b67:pin=bt2020:${matrix}:t=smpte2084:p=bt2020:npl=1000`;
+/** HLG shown on a 1000-nit display (system gamma 1.2, which zimg applies to each channel) to PQ. zscale reads the YUV itself: swscale's conversion to RGB is 0.4 % too dark. */
+const HLG_TO_PQ = "tin=arib-std-b67:pin=bt2020:min=bt2020nc:rin=tv:t=smpte2084:p=bt2020:npl=1000";
+const PQ_AS_IT_IS = "tin=smpte2084:pin=bt2020:min=bt2020nc:rin=tv:t=smpte2084:p=bt2020";
 
 /**
- * Per key frame, scaled to fit 1920 without filtering: the brightest channel of every pixel. MaxCLL is the 99.99th
- * percentile of the brightest frame, so that single noisy pixels don't set it; MaxFALL the highest mean of a frame.
+ * Per key frame, scaled to fit 1920 without filtering: the brightest channel of every pixel. Colour isn't smoothed either,
+ * which would make edges look up to 15 % brighter. MaxCLL is the 99.99th percentile of the brightest frame, so that single
+ * noisy pixels don't set it; MaxFALL the highest mean of a frame.
  */
-export async function lightLevel(engine: Engine, src: string, width: number, height: number): Promise<{ maxCll: number; maxFall: number; frames: number }> {
+export async function lightLevel(engine: Engine, src: string, width: number, height: number, pq: boolean): Promise<{ maxCll: number; maxFall: number; frames: number }> {
   const k = Math.min(1, 1920 / Math.max(width, height)), [w, h] = [width, height].map((x) => Math.max(2, roundEven((x * k) / 2) * 2)) as [number, number];
-  const graph = `[0:v:0]scale=${w}:${h}:flags=neighbor,format=gbrpf32le,${hlgToPq("min=gbr:rin=pc:m=gbr:r=pc")},format=gbrp12le,extractplanes=g+b+r[g][b][r];` +
+  const graph = `[0:v:0]scale=${w}:${h}:flags=neighbor,format=yuv444p10le,zscale=${pq ? PQ_AS_IT_IS : HLG_TO_PQ}:m=gbr:r=pc,format=gbrp12le,extractplanes=g+b+r[g][b][r];` +
     "[g][b]blend=all_mode=lighten[gb];[gb][r]blend=all_mode=lighten,format=gray12le[out]";
   const p = run(engine.ffmpeg, ["-nostdin", "-v", "error", "-skip_frame", "nokey", "-i", src, "-filter_complex", graph, "-map", "[out]", "-fps_mode", "passthrough", "-f", "rawvideo", "-"], { stdio: ["ignore", "pipe", "pipe"] });
   const closed = new Promise<number>((done) => p.on("close", (c) => done(c ?? 1))), nits = Array.from({ length: 4096 }, (_, i) => pqToNits(i / 4095));
@@ -142,8 +151,8 @@ export function frameLight(hist: ArrayLike<number>, nits: readonly number[]): [t
   return [top, sum / total];
 }
 
-export async function measure(engine: Engine, src: string, width: number, height: number, log: (line: string) => void): Promise<HdrMetadata> {
-  const { maxCll, maxFall, frames } = await lightLevel(engine, src, width, height), peak = maxCll <= 400 ? 400 : 1000;
+export async function measure(engine: Engine, src: string, width: number, height: number, pq: boolean, log: (line: string) => void): Promise<HdrMetadata> {
+  const { maxCll, maxFall, frames } = await lightLevel(engine, src, width, height, pq), peak = maxCll <= 400 ? 400 : 1000;
   log(`light level on ${frames} key frames: MaxCLL ${maxCll}, MaxFALL ${maxFall} nits; mastering peak ${peak}`);
   return checkMetadata({ peak, maxCll, maxFall });
 }
@@ -215,6 +224,65 @@ export async function addMetadata(path: string, m: HdrMetadata): Promise<void> {
   } finally { await f.close(); }
 }
 
+/** The metadata as AV1 units (OBUs): the light level and the mastering display. */
+export function metadataObus(m: HdrMetadata): Buffer {
+  const cll = Buffer.alloc(4), display = Buffer.alloc(24), [g, b, r, white] = P3_D65;
+  cll.writeUInt16BE(m.maxCll, 0);
+  cll.writeUInt16BE(m.maxFall, 2);
+  [r, g, b, white].forEach(([, x, y], i) => { display.writeUInt16BE(Math.round(x * 65536), i * 4); display.writeUInt16BE(Math.round(y * 65536), i * 4 + 2); });
+  display.writeUInt32BE(m.peak * 256, 16);
+  display.writeUInt32BE(Math.round(MIN_NITS * 16384), 20);
+  // Header (type 5, with a size), size, metadata type, the values, and the bit that ends them.
+  return Buffer.concat([[1, cll], [2, display]].flatMap(([type, body]) => [Buffer.from([(5 << 3) | 2, (body as Buffer).length + 2, type as number]), body as Buffer, Buffer.from([0x80])]));
+}
+
+/** Puts `units` behind every sequence header of a raw AV1 stream that flows through it. */
+export function insertObus(units: Buffer): Transform {
+  let rest: Buffer = Buffer.alloc(0), left = 0, header = false;
+  return new Transform({
+    transform(chunk: Buffer, _, done) {
+      const d = rest.length ? Buffer.concat([rest, chunk]) : chunk;
+      let at = 0;
+      for (;;) {
+        const n = Math.min(left, d.length - at);
+        if (n) { this.push(d.subarray(at, at + n)); at += n; left -= n; }
+        if (left) break;
+        if (header) { this.push(units); header = false; }
+        // The next unit's header: a byte, maybe one more, and its size in groups of 7 bits.
+        let i = at + 1, size = 0, shift = 0;
+        if (at >= d.length) break;
+        if (!(d[at]! & 2)) { done(new MeltorError("an AV1 unit without a size")); return; }
+        if (d[at]! & 4) i++;
+        while (i < d.length && d[i]! & 128) { size += (d[i++]! & 127) * 2 ** shift; shift += 7; }
+        if (i >= d.length) break;
+        size += d[i++]! * 2 ** shift;
+        header = ((d[at]! >> 3) & 15) === 1;
+        left = i - at + size;
+      }
+      rest = d.subarray(at);
+      done();
+    },
+    flush(done) {
+      if (left || rest.length) { done(new MeltorError("the AV1 stream ends in the middle of a unit")); return; }
+      if (header) this.push(units);
+      done();
+    },
+  });
+}
+
+/** Copies the AV1 picture of `src` to the MP4 `dst`, as PQ and with the metadata. `rate`: frames per second, which a raw stream doesn't know. */
+export async function finishAv1(engine: Engine, src: string, dst: string, rate: string, m: HdrMetadata | undefined): Promise<void> {
+  const reader = run(engine.ffmpeg, ["-nostdin", "-v", "error", "-i", src, "-map", "0:v:0", "-c", "copy", "-bsf:v", "av1_metadata=transfer_characteristics=16", "-f", "obu", "-"], { stdio: ["ignore", "pipe", "pipe"] });
+  const writer = run(engine.ffmpeg, ["-v", "error", "-y", "-f", "obu", "-framerate", rate, "-i", "pipe:0", "-c", "copy", dst], { stdio: ["pipe", "ignore", "pipe"] });
+  let err = "";
+  const ends = [reader, writer].map((p) => { p.stderr!.on("data", (d) => { err += d; }); return new Promise<number>((done) => { p.on("close", (c) => done(c ?? 1)); p.on("error", () => done(1)); }); });
+  const broken = await pipeline(reader.stdout!, insertObus(m ? metadataObus(m) : Buffer.alloc(0)), writer.stdin!).then(() => undefined, (e: Error) => e);
+  if (broken) for (const p of [reader, writer]) p.kill();
+  const codes = await Promise.all(ends);
+  if (broken || codes.some(Boolean)) throw new MeltorError(`putting the HDR metadata into the picture failed: ${broken?.message ?? ""}\n${lastLines(err, 4)}`);
+  if (m) await addMetadata(dst, m);
+}
+
 /** Types of the metadata units in an AV1 stream: 1 is MaxCLL/MaxFALL, 2 the mastering display. */
 export function av1MetadataTypes(d: Uint8Array): Set<number> {
   const found = new Set<number>();
@@ -261,14 +329,11 @@ export async function streamMetadata(engine: Engine, path: string, codec: "av1" 
   return new Set([...(types.has(light!) ? ["light" as const] : []), ...(types.has(mastering!) ? ["mastering" as const] : [])]);
 }
 
-/** The video filter and the encoder's options: HLG in, PQ out. */
-export function encodeArgs(codec: string, cq: number, gop: number, preset: string, m: HdrMetadata | undefined): string[] {
-  const display = P3_D65.map(([k, x, y]) => `${k}(${short(x)},${short(y)})`).join("");
-  const enc = codec === "libsvtav1"
-    ? [codec, "-preset", "8", "-crf", String(cq), ...(m ? ["-svtav1-params", `mastering-display=${display}L(${m.peak},${short(MIN_NITS)}):content-light=${m.maxCll},${m.maxFall}`] : [])]
-    : [codec, "-preset", preset, "-tune", "hq", "-rc", "vbr", "-cq", String(cq), "-b:v", "0", "-profile:v", "main10"];
-  return ["-vf", `format=gbrpf32le,${hlgToPq("min=bt2020nc:rin=tv:m=bt2020nc:r=tv")}:dither=error_diffusion,format=${PQ_CODECS[codec]!.pixels}`,
-    "-c:v", ...enc, "-g", String(gop), "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-color_range", "tv"];
+/** The video filter and the encoder's options for a picture that melt couldn't write as PQ: HLG in, PQ out. The filter runs on the CPU. */
+export function encodeArgs(codec: string, cq: number, gop: number, preset: string): string[] {
+  return ["-vf", `zscale=${HLG_TO_PQ}:m=bt2020nc:r=tv:dither=error_diffusion,format=yuv420p10le,format=p010le`,
+    "-c:v", codec, "-preset", preset, "-tune", "hq", "-rc", "vbr", "-cq", String(cq), "-b:v", "0", ...(codec === "hevc_nvenc" ? ["-profile:v", "main10"] : []),
+    "-g", String(gop), "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-color_range", "tv"];
 }
 
 /** The text of the table an option names: "default" or a .cube file. */

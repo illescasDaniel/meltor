@@ -6,7 +6,8 @@
  *    one is watched and run again if it fails or hangs, and the pieces are joined without encoding them again;
  * 3. both together, with the gain that brings the sound to the loudness asked for.
  *
- * For HDR10, step 2 makes an HLG file and step 3 converts it to PQ (hdr10.ts).
+ * For HDR10, melt writes PQ in step 2 (pq.ts), and the metadata goes into the finished stream before step 3 (hdr10.ts), so
+ * the picture is encoded once. Only where that can't be done, step 2 makes an HLG file, and NVENC encodes it again as PQ.
  */
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -14,10 +15,12 @@ import { type FileHandle, mkdir, mkdtemp, open, readdir, readFile, rename, rm, s
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
-import { addMetadata, checkEncoder, encodeArgs, type HdrMetadata, LUT_MIME, LUT_NAME, LUT_SIZE, measure, parseMetadata, PQ_CODECS, readLut } from "./hdr10.ts";
+import { addMetadata, CHECK_FRAMES, checkHdr10, encodeArgs, finishAv1, type HdrMetadata, LUT_MIME, LUT_NAME, LUT_SIZE, measure, parseMetadata, PQ_CODECS, readLut } from "./hdr10.ts";
 import { countFrames, probe } from "./media.ts";
 import { autoJobs, bytes, defaultMemoryMax, endSlice, memorySlice, startMelt } from "./melt.ts";
+import { pqEngine, pqInOnePass } from "./pq.ts";
 import { isStopping, lastLines, must } from "./process.ts";
+import { Project } from "./project.ts";
 import { hasGpuShadows, shadowsToGpu } from "./shadows.ts";
 import { roundEven, short } from "./time.ts";
 import { type Element, element, elements, formatXml, parseXml, properties, property, setProperty, walk } from "./xml.ts";
@@ -30,9 +33,9 @@ const GOP = 120, PRESET = "p6", CHUNK_SECONDS = 30;
 export interface RenderSettings {
   /** An HLG project's output: "hlg", or "pq" for HDR10. SDR projects stay SDR. */
   transfer?: "hlg" | "pq" | undefined;
-  /** Default: av1_nvenc, or libsvtav1 for PQ. Or hevc_nvenc. */
+  /** Default: av1_nvenc. Or hevc_nvenc. */
   vcodec?: string | undefined;
-  /** Quality, lower is better. Default 18, or 16 for PQ with hevc_nvenc. */
+  /** Quality, lower is better. Default 18; PQ: 24, or 16 with hevc_nvenc. */
   cq?: number | undefined;
   /** Default "320k". */
   abitrate?: string | undefined;
@@ -52,7 +55,7 @@ export interface RenderSettings {
   sdrLut?: string | undefined;
   /** PQ: "auto" (measured, default), "none" or "PEAK,MAXCLL,MAXFALL" in nits. */
   hdrMetadata?: string | undefined;
-  /** PQ: encoder and quality of the HLG file in between. Default: the NVENC encoder of the same format, 14. */
+  /** PQ: encoder and quality of the HLG file in between, where one is needed. Default: the encoder of the PQ file, 14. */
   hlgVcodec?: string | undefined;
   hlgCq?: number | undefined;
   /** Render only these frames, first and last. */
@@ -80,19 +83,18 @@ export interface Plan extends Encode {
 
 /** Fill in the defaults and stop on settings that can't work, before anything is rendered. */
 export function planRender(s: RenderSettings, output: string, hlg: boolean): Plan {
-  const pq = s.transfer === "pq", ext = extname(output).toLowerCase(), vcodec = s.vcodec ?? (pq ? "libsvtav1" : "av1_nvenc"), lut = s.sdrLut === "none" ? undefined : s.sdrLut;
+  const pq = s.transfer === "pq", ext = extname(output).toLowerCase(), vcodec = s.vcodec ?? "av1_nvenc", lut = s.sdrLut === "none" ? undefined : s.sdrLut;
   if (s.transfer !== undefined && s.transfer !== "hlg" && !pq) throw new MeltorError(`transfer "${String(s.transfer)}": expected hlg or pq`);
   if (ext !== ".mkv" && ext !== ".mp4") throw new MeltorError(`${basename(output)}: the output is a .mp4 or .mkv file`);
   if (pq) {
     if (!hlg) throw new MeltorError('HDR10 is made from an HLG video, and this one is SDR. Set color: "hlg" in video(), or render it without --preset youtube and --transfer pq');
-    if (!PQ_CODECS[vcodec]) throw new MeltorError(`HDR10 is encoded with ${Object.keys(PQ_CODECS).join(" or ")}, not ${vcodec}${vcodec === "av1_nvenc" ? " (it leaves the HDR metadata out of the video stream)" : ""}`);
     if (lut && ext !== ".mkv") throw new MeltorError(`${basename(output)}: the SDR table travels as an attachment, which only .mkv has. Use a .mkv name, or --sdr-lut none`);
   } else {
     if (lut) throw new MeltorError("--sdr-lut needs --transfer pq (YouTube ignores a table attached to an HLG file)");
     if (s.hdrMetadata !== undefined && s.hdrMetadata !== "auto") throw new MeltorError("--hdr-metadata needs --transfer pq (HLG doesn't use it)");
   }
-  const hlgVcodec = s.hlgVcodec ?? (vcodec === "hevc_nvenc" ? "hevc_nvenc" : "av1_nvenc");
-  for (const c of [pq ? hlgVcodec : vcodec]) if (c !== "av1_nvenc" && c !== "hevc_nvenc") throw new MeltorError(`${c}: the picture is encoded with av1_nvenc or hevc_nvenc`);
+  const hlgVcodec = s.hlgVcodec ?? vcodec;
+  for (const c of [vcodec, hlgVcodec]) if (c !== "av1_nvenc" && c !== "hevc_nvenc") throw new MeltorError(`${c}: the picture is encoded with av1_nvenc or hevc_nvenc`);
   const memoryMax = s.memoryMax ?? defaultMemoryMax();
   if (bytes(memoryMax) === undefined && memoryMax !== "infinity") throw new MeltorError(`memory cap "${memoryMax}": expected a size such as 20G`);
   for (const [name, v] of Object.entries({ cq: s.cq, jobs: s.jobs, "stall-seconds": s.stallSeconds, retries: s.retries })) if (v !== undefined && !(v >= 0)) throw new MeltorError(`${name} ${v}: expected 0 or more`);
@@ -104,15 +106,22 @@ export function planRender(s: RenderSettings, output: string, hlg: boolean): Pla
   };
 }
 
-export interface ProjectInfo { frames: number; hlg: boolean; fps: number }
+export interface ProjectInfo {
+  frames: number;
+  hlg: boolean;
+  fps: number;
+  /** The same as a fraction, such as 60000/1001. */
+  rate: string;
+}
 
 export async function readProject(mlt: string): Promise<{ root: Element; info: ProjectInfo }> {
   if (!existsSync(mlt)) throw new MeltorError(`${mlt} does not exist`);
   const root = parseXml(await readFile(mlt, "utf8"), mlt), tractor = [...walk(root)].filter((e) => e.tag === "tractor").at(-1), profile = elements(root, "profile")[0];
   if (!tractor) throw new MeltorError(`${mlt}: no timeline (<tractor>) in it`);
+  const num = Number(profile?.attrs["frame_rate_num"] ?? 60), den = Number(profile?.attrs["frame_rate_den"] ?? 1);
   return { root, info: {
     frames: Number(tractor.attrs["out"]) + 1, hlg: properties(tractor)["shotcut:colorTransfer"] === "arib-std-b67",
-    fps: profile ? Number(profile.attrs["frame_rate_num"] ?? 60) / Number(profile.attrs["frame_rate_den"] ?? 1) : 60,
+    fps: num / den, rate: `${num}/${den}`,
   } };
 }
 
@@ -329,20 +338,38 @@ async function picture(engine: Engine, mlt: string, out: string, frames: number,
   for (const p of pieces) await rm(p.out);
 }
 
-/** Tags the HLG file and returns ffmpeg's options for the PQ picture and for the attached table. */
-async function pqOptions(engine: Engine, video: string, plan: Plan, work: string, log: Log): Promise<{ picture: string[]; attach: string[] }> {
-  let md = plan.metadata;
-  if (md === "auto") { const { width, height } = (await probe(engine, video)).video!; md = await measure(engine, video, width, height, log); }
-  if (md) await addMetadata(video, md);
-  const attach: string[] = [];
-  if (plan.lut) {
-    const cube = join(work, LUT_NAME), { text, size } = await readLut(plan.lut);
-    await writeFile(cube, text);
-    attach.push("-attach", cube, "-metadata:s:t", `mimetype=${LUT_MIME}`);
-    log(`SDR table: ${plan.lut} (${size} points)${size === LUT_SIZE ? "" : `; only ${LUT_SIZE} points have worked on YouTube`}`);
-    if (!md) log("warning: YouTube has only been seen using the table when the HDR metadata is there too");
-  }
-  return { picture: encodeArgs(plan.vcodec, plan.cq, GOP, PRESET, md), attach };
+/** HDR10 from the HLG file `src`, which changes: for what melt can't write as PQ. */
+async function hlgToHdr10(engine: Engine, src: string, dst: string, { vcodec, cq }: Encode, rate: string, md: HdrMetadata | undefined): Promise<void> {
+  const av1 = vcodec === "av1_nvenc", encoded = av1 ? `${dst}.encoded.mp4` : dst;
+  if (md && !av1) await addMetadata(src, md); // hevc_nvenc copies it from there
+  await must("the HDR10 encoding", engine.ffmpeg, ["-v", "error", "-nostdin", "-y", "-i", src, "-map", "0:v:0", ...encodeArgs(vcodec, cq, GOP, PRESET), encoded]);
+  if (av1) { await finishAv1(engine, encoded, dst, rate, md); await rm(encoded); }
+}
+
+/** The check before an HDR10 render: a few small frames the whole way. `pq`: the engine that writes PQ, or undefined where HLG comes first. */
+const tryHdr10 = (engine: Engine, pq: Engine | undefined, encode: Encode): Promise<void> => checkHdr10(engine, encode.vcodec, async (hlg, dir, md) => {
+  const out = join(dir, "out.mp4"), mlt = join(dir, "check.mlt"), raw = join(dir, "raw.mp4"), log = join(dir, "melt.log");
+  if (!pq) { await hlgToHdr10(engine, hlg, out, encode, "30/1", md); return out; }
+  const p = new Project({ width: 320, height: 192, fps: [30, 1], hlg: true });
+  p.add(p.track("grey", "video"), { path: hlg, start: 0, frames: CHECK_FRAMES });
+  await writeFile(mlt, p.toXml());
+  const fd = await open(log, "w");
+  try {
+    const melt = startMelt(pq, pictureArgs(mlt, raw, encode, true), { log: fd.fd, decoderThreads: 1 }), code = await new Promise<number>((done) => { melt.on("close", (c) => done(c ?? 1)); melt.on("error", () => done(1)); });
+    if (code) throw new MeltorError(`melt ended with ${code}:\n${lastLines((await readFile(log, "latin1")).replace(/\r/g, "\n"), 5)}`);
+  } finally { await fd.close(); }
+  await finishAv1(engine, raw, out, "30/1", md);
+  return out;
+});
+
+/** Writes the SDR table and returns ffmpeg's options to attach it. */
+async function attachLut(plan: Plan, work: string, log: Log): Promise<string[]> {
+  if (!plan.lut) return [];
+  const cube = join(work, LUT_NAME), { text, size } = await readLut(plan.lut);
+  await writeFile(cube, text);
+  log(`SDR table: ${plan.lut} (${size} points)${size === LUT_SIZE ? "" : `; only ${LUT_SIZE} points have worked on YouTube`}`);
+  if (!plan.metadata) log("warning: YouTube has only been seen using the table when the HDR metadata is there too");
+  return ["-attach", cube, "-metadata:s:t", `mimetype=${LUT_MIME}`];
 }
 
 /** Render `mlt` to `out`, which must not exist. `work` holds the logs and the files in between. */
@@ -351,7 +378,6 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   const { root, info } = await readProject(mlt), plan = planRender(settings, out, info.hlg), window = plan.frames;
   if (window && !(window[0] >= 0 && window[0] <= window[1] && window[1] < info.frames)) throw new MeltorError(`frames ${window[0]}-${window[1]} are not all in the video, which has 0-${info.frames - 1}`);
   if (plan.lut) await readLut(plan.lut);
-  if (plan.pq) await checkEncoder(engine, plan.vcodec, !!plan.metadata);
   const frames = window ? window[1] - window[0] + 1 : info.frames, folder = dirname(resolve(mlt)), name = basename(mlt, ".mlt");
   await mkdir(work, { recursive: true });
   log(`rendering ${frames} frames (${short(frames / info.fps)} s), ${info.hlg ? (plan.pq ? "HLG to HDR10" : "HLG") : "SDR"}`);
@@ -360,6 +386,13 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   const copy = renderCopy(root, folder, true);
   if (extendHeld(copy, engine.holdsFrames) && !engine.holdsFrames) log("warning: this engine is older than melty v0.2.1: keyframes stop where a clip's source ends, also in stills of clips that are not rendered");
   if (hasGpuShadows(engine)) await shadowsToGpu(copy, engine, log);
+  let twice: string | undefined, melty = engine;
+  if (plan.pq) {
+    twice = plan.vcodec === "av1_nvenc" ? pqInOnePass(copy) : plan.vcodec;
+    if (twice) log(`HDR10 in two steps, which is slower, because of ${twice}: an HLG file, then PQ`);
+    else melty = await pqEngine(engine, join(work, "pq-engine"));
+    await tryHdr10(engine, twice ? undefined : melty, plan);
+  }
   await writeFile(pictureMlt, formatXml(copy));
   await rm(wav, { force: true });
 
@@ -368,7 +401,7 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
     { log: fd.fd, memoryMax: plan.memoryMax, decoderThreads: plan.decoderThreads });
   const soundDone = new Promise<number>((done) => { sound.on("close", (c) => done(c ?? 1)); sound.on("error", () => done(1)); });
   try {
-    await picture(engine, pictureMlt, video, frames, info, plan.pq ? plan.hlg : plan, plan, work, log);
+    await picture(melty, pictureMlt, video, frames, info, twice ? plan.hlg : plan, plan, work, log);
     log(`picture: ${seconds().toFixed(0)} s (${(frames / seconds()).toFixed(1)} fps)`);
     if (await soundDone || !existsSync(wav)) throw new MeltorError(`the sound could not be rendered. Log: ${soundLog}\n${lastLines((await readFile(soundLog, "latin1")).replace(/\r/g, "\n"), 5)}`);
   } finally { sound.kill(); await soundDone; await fd.close(); }
@@ -379,11 +412,19 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
     gain = lufs <= -70 ? 0 : Math.round((plan.lufs - lufs) * 100) / 100; // -70 is what silence measures
     log(lufs <= -70 ? "sound: silent" : `sound: ${lufs} LUFS, gain ${gain > 0 ? "+" : ""}${gain.toFixed(2)} dB`);
   }
-  const { picture: vopts, attach } = plan.pq ? await pqOptions(engine, video, plan, work, log) : { picture: ["-c:v", "copy"], attach: [] }, t1 = Date.now();
+  let finished = video;
+  if (plan.pq) {
+    const t1 = Date.now(), { width, height } = (await probe(engine, video)).video!, md = plan.metadata === "auto" ? await measure(engine, video, width, height, !twice, log) : plan.metadata;
+    finished = join(work, "picture-hdr10.mp4");
+    await (twice ? hlgToHdr10(engine, video, finished, plan, info.rate, md) : finishAv1(engine, video, finished, info.rate, md));
+    await rm(video);
+    log(`HDR10 ${twice ? `(${plan.vcodec})` : "metadata"}: ${((Date.now() - t1) / 1000).toFixed(0)} s`);
+  }
+  const attach = await attachLut(plan, work, log);
   // The number of frames, not -shortest: that drops the last frame when the sound is a fraction of one shorter.
-  await must("putting picture and sound together", engine.ffmpeg, ["-v", "error", "-nostdin", "-i", video, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-frames:v", String(frames), ...vopts,
+  await must("putting picture and sound together", engine.ffmpeg, ["-v", "error", "-nostdin", "-i", finished, "-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-frames:v", String(frames), "-c:v", "copy",
     ...(gain ? ["-af", `volume=${gain}dB`] : []), "-c:a", "libopus", "-b:a", plan.abitrate, ...attach, ...(extname(out).toLowerCase() === ".mkv" ? [] : ["-movflags", "+faststart"]), out]);
-  if (plan.pq) log(`HDR10 (${plan.vcodec}): ${((Date.now() - t1) / 1000).toFixed(0)} s (${(frames / ((Date.now() - t1) / 1000)).toFixed(1)} fps)`);
-  for (const f of [video, wav]) await rm(f); // as big as the video; the logs stay
+  for (const f of [finished, wav]) await rm(f); // as big as the video; the logs stay
+  await rm(join(work, "pq-engine"), { recursive: true, force: true });
   return { ...plan, total: frames, info };
 }

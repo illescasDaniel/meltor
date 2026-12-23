@@ -14,7 +14,32 @@ The code of Meltor 0.1.0, on 2026-12-22, by hand on one machine: RTX 4070 laptop
 
 ## Speed
 
-One run of the 4-minute video (14400 frames, 4K60): picture 399 s (36 frames per second, with at most 8.4 GB of memory), HDR10 encoding 373 s, about 20 minutes with all its new clips.
+One run of the 4-minute video (14400 frames, 4K60): picture 399 s (36 frames per second, with at most 8.4 GB of memory), HDR10 encoding 373 s, about 20 minutes with all its new clips. That second encode is gone since then, see below.
+
+## HDR10 in one encode (2026-12-23, not released yet)
+
+Compared with version 0.1.1, which rendered HLG and encoded it again on the processor (SVT-AV1, preset 8, CRF 18). Same laptop, engine melty v0.2.1, parts of a real 4K60 video.
+
+| | 0.1.1 | One encode |
+|---|---|---|
+| 30 s with 3 renderers, all steps | 121 s | 80 s |
+| Processor time for it | 24 min | 7 min |
+| Size of those 30 s | 25.4 MB | 30.9 MB |
+
+Four 2-second pieces, each against its own lossless render (the first and last with a large camera picture, the others mostly graphics). `av1_nvenc` at `--cq 24` is the default because it is the smallest one tried that is not clearly behind anywhere:
+
+| | 0.1.1: Mbit/s | PSNR | XPSNR | VMAF | `--cq 24`: Mbit/s | PSNR | XPSNR | VMAF |
+|---|---|---|---|---|---|---|---|---|
+| camera 1 | 15.5 | 49.2 | 43.5 | 96.8 | 32.7 | 51.7 | 45.9 | 97.0 |
+| graphics 1 | 8.2 | 53.8 | 49.1 | 97.1 | 10.2 | 56.8 | 50.8 | 97.3 |
+| graphics 2 | 4.4 | 56.8 | 51.6 | 97.5 | 5.4 | 57.1 | 51.4 | 97.4 |
+| camera 2 | 18.1 | 49.9 | 44.0 | 97.3 | 28.8 | 52.3 | 46.3 | 97.7 |
+
+- Colours: on lossless renders the shader differs from zscale's conversion by 0.2 to 0.4 of 1023 on average, with no shift (0.01). Version 0.1.1 was 1 to 2 steps too dark in the light parts, because swscale made the RGB.
+- Banding (CAMBI for PQ, lower is better; visible from about 5): 1.3 to 2.4, and 1.2 to 2.1 with 0.1.1.
+- HLG output is bit-identical to 0.1.1 (120 frames).
+- The way over an HLG file, for what melt can't write as PQ: converting and encoding at 77 frames per second, against 41 with SVT-AV1. Tried with `av1_nvenc` and `hevc_nvenc`.
+- Not tested: a whole long video, and YouTube with a file whose metadata was put in afterwards.
 
 ## Not tested
 
