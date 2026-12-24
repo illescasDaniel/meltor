@@ -54,12 +54,16 @@ const MOVIT_ALPHA = (() => {
   return ["format=gbrap16le", all(`maxval*if(lt(${v},0.081),${v}/4.5,pow((${v}+0.099)/1.099,1/0.45))`),
     "colorchannelmixer=rr=1.6605:rg=-0.5876:rb=-0.0728:gr=-0.1246:gg=1.1329:gb=-0.0083:br=-0.0182:bg=-0.1006:bb=1.1187",
     all(`maxval*if(lt(${v},0.018),${v}*4.5,1.099*pow(${v},0.45)-0.099)`),
-    "setparams=color_primaries=bt709:color_trc=arib-std-b67:colorspace=gbr:range=pc", "zscale=m=bt2020nc:r=tv", "format=yuva444p12le"].join(",");
+    "setparams=color_primaries=bt709:color_trc=arib-std-b67:colorspace=gbr:range=pc"].join(",");
 })();
 const HLG_ALPHA_IN = "zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=tv:p=bt2020:t=arib-std-b67:m=gbr:r=pc,";
 
-const PRORES = (primaries: string) => ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p12le",
-  "-color_primaries", primaries, "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", "-color_range", "tv"];
+/**
+ * Whatever a clip with transparency is stored as, MLT hands it to movit as RGBA of 8 bits, made with these flags. Stored
+ * that way and without loss (PNG), the render reads the same bytes, from a file that is smaller than ProRes 4444 and quicker to decode.
+ */
+const RGBA = "scale=flags=neighbor+accurate_rnd+full_chroma_int,format=rgba";
+const PNG = (hlg: boolean) => ["-c:v", "png", "-color_primaries", "bt709", "-color_trc", hlg ? "arib-std-b67" : "bt709", "-colorspace", "rgb", "-color_range", "pc"];
 const HEVC = (hlg: boolean) => ["-c:v", "hevc_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "16", "-b:v", "0", "-pix_fmt", "p010le",
   ...(hlg ? ["-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67"]
     : ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]), "-color_range", "tv", "-tag:v", "hvc1"];
@@ -76,7 +80,7 @@ const close = (a: Rate, b: Rate, tolerance: number) => Math.abs((a[0] * b[1]) / 
 
 /** Can the timeline use this file as it is? */
 export function fits({ source, video }: Conversion): boolean {
-  return source.color === video.color && !source.matrix && !(source.alpha && video.color === "hlg") && close(rate(source.fps), video.fps, 1e-6);
+  return source.color === video.color && !source.matrix && !source.alpha && close(rate(source.fps), video.fps, 1e-6);
 }
 
 /** Rewrite a clip in the video's colour space and frame rate. Rates within 0.2 % (60 and 59.94) keep every frame. */
@@ -87,10 +91,10 @@ export async function convert(engine: Engine, input: string, out: string, c: Con
   const { source, video } = c, [n, d] = video.fps;
   if (source.color === "hlg" && video.color === "sdr") throw new MeltorError(`${input} is HLG but the video is SDR. Set color: "hlg" in video(), or convert the file first`);
   const time = !c.part && close(rate(source.fps), video.fps, 0.002) ? `setpts=N*${d}/${n}/TB` : `fps=${n}/${d},setpts=N*${d}/${n}/TB`;
-  const color = source.color === video.color ? (source.alpha && video.color === "hlg" ? HLG_ALPHA_IN + MOVIT_ALPHA : (video.color === "sdr" && !source.alpha ? "scale=out_color_matrix=bt709:out_range=tv" : "null"))
-    : source.alpha ? `${TO_HLG_ALPHA},${MOVIT_ALPHA}` : TO_HLG;
-  const codec = source.alpha ? PRORES("bt709") : HEVC(video.color === "hlg");
-  if (source.alpha && video.color === "sdr") codec.splice(codec.indexOf("arib-std-b67"), 1, "bt709"), codec.splice(codec.indexOf("bt2020nc"), 1, "bt709");
+  const same = source.color === video.color, hlg = video.color === "hlg";
+  const color = source.alpha ? [...(hlg ? [same ? HLG_ALPHA_IN + MOVIT_ALPHA : `${TO_HLG_ALPHA},${MOVIT_ALPHA}`] : []), RGBA].join(",")
+    : !same ? TO_HLG : hlg ? "null" : "scale=out_color_matrix=bt709:out_range=tv";
+  const codec = source.alpha ? PNG(hlg) : HEVC(hlg);
   const part = c.part && { in: ["-ss", String(c.part.from)], out: ["-map", "0:a:0?", "-c:a", "pcm_s24le", "-frames:v", String(c.part.frames), "-t", String((c.part.frames * d) / n)] };
   await must(`converting ${input}`, engine.ffmpeg, ["-v", "error", "-y", ...(part?.in ?? []), ...(source.alpha ? THREADS : []), "-i", input,
     "-filter_complex", `[0:v:0]${source.matrix ? `setparams=colorspace=${source.matrix},` : ""}${time},${color}[v]`, "-map", "[v]", "-r", `${n}/${d}`, ...codec, ...(source.alpha ? THREADS : []), ...(part?.out ?? ["-an"]), out]);
