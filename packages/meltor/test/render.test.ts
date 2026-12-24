@@ -175,7 +175,7 @@ test("watchdog: a crash and a file cut short are run again", async (t) => {
 test("watchdog: one that was killed for its memory runs again with fewer at a time", async (t) => {
   const r = await watch(t, { 0: ["killed"], 1: ["killed"] }, { jobs: 3, retries: 0 });
   assert.deepEqual([r.error, r.starts, r.done], [undefined, [2, 2, 1], [10, 10, 10]]);
-  assert.match(r.text, /going on with 2 at a time[^]*going on with 1 at a time/);
+  assert.match(r.text, /probably out of memory; going on with 1 at a time/);
   assert.match((await watch(t, { 0: ["killed", "killed", "killed"], 1: ["killed", "killed"], 2: ["killed"] }, { jobs: 2, retries: 0 })).error!, /failed 1 time, last: melt ended with SIGKILL.*out of memory\?/);
 });
 

@@ -291,9 +291,10 @@ export async function runPieces(pieces: readonly Piece[], jobs: number, run: (pi
     while (queue.length && !failed) {
       const i = queue.findIndex((q) => q.after <= Date.now());
       if (i < 0) { await wait(Math.min(100, poll)); continue; }
-      const { piece, attempt } = queue.splice(i, 1)[0]!, bad = await once(piece, attempt);
+      const { piece, attempt } = queue.splice(i, 1)[0]!, shared = active > 1, bad = await once(piece, attempt);
       if (!bad || failed) continue;
-      if (attempt > o.retries && !(bad.killed && active > 1)) {
+      const crowded = bad.killed && shared; // others were at work when it began, also if they are done by now
+      if (attempt > o.retries && !crowded) {
         failed = true;
         const earlier = Array.from({ length: attempt - 1 }, (_, k) => tryLog(piece, k + 1));
         throw new MeltorError(`${piece.label} failed ${attempt} time${attempt > 1 ? "s" : ""}, last: ${bad.why}${bad.hint}. Log: ${piece.log}${earlier.length ? ` (earlier: ${earlier.join(", ")})` : ""}`);
@@ -301,11 +302,13 @@ export async function runPieces(pieces: readonly Piece[], jobs: number, run: (pi
       const kept = tryLog(piece, attempt), delay = retryDelay * attempt;
       await rename(piece.log, kept);
       await rm(piece.out, { force: true });
-      if (bad.killed && active > 1) {
+      if (crowded) {
         // No await from here on: the others look into the queue when they are done, and end when it is empty.
-        active--;
+        const last = active === 1;
+        if (!last) active--;
         queue.unshift({ piece, attempt, after: 0 });
         log(`  ${piece.label}: ${bad.why}, probably out of memory; going on with ${active} at a time (log ${kept})`);
+        if (last) continue;
         return;
       }
       log(`  ${piece.label}: ${bad.why}; stopped, try ${attempt + 1} of ${o.retries + 1} in ${delay} s (log ${kept})${bad.hint}`);
