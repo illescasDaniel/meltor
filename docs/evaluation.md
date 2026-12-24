@@ -73,6 +73,23 @@ They found what the first six don't show:
 
 The first table is from before Three.js scenes were drawn alone. In it, the Three.js scenes are bit-identical in all runs. Scenes with text differ a little from run to run, also when each is drawn alone (54 dB or more, PSNR of the worst frame).
 
+## Drawing one scene (after 0.2.4, 2026-12-24)
+
+Only the drawing, without converting and checking, 4K60, two runs each:
+
+| | 0.2.4 | After |
+|---|---|---|
+| Three.js, the ring of the demo, 240 frames | 15.4, 14.7 s | 9.0, 8.9 s |
+| Three.js, the cubes of the website's film, 240 frames | 23.7, 23.1 s | 9.6, 9.5 s |
+| Three.js, the metal of the website's film, 240 frames | 20.1, 20.5 s | 9.3, 9.4 s |
+| Remotion with Remotion's own browser, a bar chart, 240 frames | 11.4, 11.4 s | 6.3, 6.5 s |
+| Blender, Cycles, 2 million faces, 32 samples, 12 frames with its start | 52.6, 51.3 s | 38.6, 38.6 s |
+
+- Three.js: the cubes and the metal are bit-identical. In the ring 0 to 3 of 120 frames differ from run to run, in at most 395 pixels on thin edges (61 dB, PSNR of the worst frame).
+- Remotion: the two browsers differ by 45 to 52 dB, because one hands over JPEGs. Both are about as far from a lossless picture (42 to 47 dB).
+- Cycles: as far from 0.2.4 as two runs of 0.2.4 from each other (60 dB).
+- Six scenes of a real video together, with converting and checking, take 79 s instead of 90 s: what is left is mostly the conversion to HLG and, for transparent scenes, writing ProRes.
+
 ## Frames that stay on the graphics card (0.2.3 with melty v0.3.0, 2026-12-24)
 
 The same clips and projects, rendered by melty v0.2.2 and v0.3.0. All frames and the sound are identical.
