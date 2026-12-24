@@ -10,9 +10,10 @@ import type { Clip } from "../src/clip.ts";
 import { Clips } from "../src/clips.ts";
 import { Engine } from "../src/engine.ts";
 import * as filters from "../src/filters.ts";
+import { encodeArgs } from "../src/hdr10.ts";
 import { bytes, defaultMemoryMax, jobsThatFit, roomForScene, scenesThatFit, lowMemory } from "../src/melt.ts";
 import { Project } from "../src/project.ts";
-import { LogWatch, type Piece, planPieces, planRender, render, renderCopy, runPieces, YOUTUBE } from "../src/render.ts";
+import { LogWatch, type Piece, pictureArgs, planPieces, planRender, render, renderCopy, runPieces, YOUTUBE } from "../src/render.ts";
 import { Timeline } from "../src/timeline.ts";
 import { video } from "../src/video.ts";
 import { type Element, elements, parseXml, properties, walk } from "../src/xml.ts";
@@ -196,4 +197,10 @@ test("the log is read as it grows, also lines split between two reads", async (t
   await appendFile(file, "Picture failed!: x\nCurrent Frame:  13, percentage: 1\r");
   await w.poll();
   assert.deepEqual([w.frame, w.error], [13, "[av1_nvenc @ 0x1] EncodePicture failed!: x"]);
+});
+
+test("the final render asks for a maximum bitrate: NVENC's own, its level's, is far below what -cq asks for", () => {
+  const melt = pictureArgs("p.mlt", "o.mp4", { vcodec: "av1_nvenc", cq: 18 }, true);
+  assert.ok(["0.vmaxrate=800M", "0.vbufsize=800M"].every((a) => melt.includes(a)), melt.join(" "));
+  assert.match(encodeArgs("av1_nvenc", 24, 120, "p6").join(" "), /-maxrate 800M -bufsize 800M/);
 });

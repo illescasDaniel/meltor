@@ -64,7 +64,9 @@ const HLG_ALPHA_IN = "zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=tv:p=b
  */
 const RGBA = "scale=flags=neighbor+accurate_rnd+full_chroma_int,format=rgba";
 const PNG = (hlg: boolean) => ["-c:v", "png", "-color_primaries", "bt709", "-color_trc", hlg ? "arib-std-b67" : "bt709", "-colorspace", "rgb", "-color_range", "pc"];
-const HEVC = (hlg: boolean) => ["-c:v", "hevc_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "16", "-b:v", "0", "-pix_fmt", "p010le",
+/** Without a maximum of its own, NVENC keeps to its level's (40 Mbit/s at 4K60), whatever `-cq` asks for: detailed pictures lose quality. */
+export const MAXRATE = "800M";
+const HEVC = (hlg: boolean) => ["-c:v", "hevc_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "16", "-b:v", "0", "-maxrate", MAXRATE, "-bufsize", MAXRATE, "-pix_fmt", "p010le",
   ...(hlg ? ["-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67"]
     : ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]), "-color_range", "tv", "-tag:v", "hvc1"];
 
