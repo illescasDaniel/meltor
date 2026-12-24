@@ -34,6 +34,14 @@ The scene is passed as a path, not as an import. Its default export is the compo
 
 For Three.js, also `npm install three @react-three/fiber @remotion/three` and use `<ThreeCanvas>`. Scenes must be drawn on the graphics card; the plugin stops if the browser falls back to software.
 
+**Draw about twice as fast**: Remotion has its own build of the browser, which hands over the pixels without packing them into JPEGs. If it is installed, the plugin uses it (not with `--browser` or `MELTOR_BROWSER`). To install it (250 MB), in the folder where you run Meltor:
+
+```bash
+node -e "import('@remotion/renderer').then((r) => r.ensureBrowser())"
+```
+
+The scenes are then rendered once more, because another browser may draw them differently.
+
 ## Licence
 
 This plugin is MIT. **Remotion is not**: it is free for individuals, non-profits and businesses with up to 3 people; bigger businesses need a [paid licence](https://www.remotion.dev/docs/license/pricing). The videos are yours. [More, in plain words](https://github.com/illescasDaniel/meltor/blob/main/docs/legal.md#remotion). You install it yourself; nothing of it is in this package. For 3D without Remotion there is [meltor-plugin-threejs](https://www.npmjs.com/package/meltor-plugin-threejs).

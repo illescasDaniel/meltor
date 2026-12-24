@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { type Clip, MeltorError, type PlanContext, rate, type RenderContext } from "@danielxir96/meltor";
+import { type Clip, findBrowser, MeltorError, type PlanContext, rate, type RenderContext } from "@danielxir96/meltor";
 import { isSoftware, requireGpu, sceneCache, SceneFile, type SceneMeta, type SceneOptions } from "@danielxir96/meltor/browser";
 
 export type { SceneMeta };
@@ -33,6 +33,26 @@ function locate(name: string, scene: SceneFile, ctx: PlanContext): string {
 }
 
 /**
+ * Remotion's own build of the same browser gives it the pixels as they are, without a JPEG or PNG in between: twice as fast.
+ * It is used if it is installed. One that the user chose (--browser, MELTOR_BROWSER) wins.
+ */
+async function withFastBrowser<C extends PlanContext>(scene: SceneFile, ctx: C): Promise<C> {
+  const given = ctx.browser();
+  if (process.env["MELTOR_BROWSER"] || given !== findBrowser()) return ctx;
+  const file = locate("@remotion/renderer", scene, ctx);
+  let found = installed.get(file);
+  // Not in Remotion's public interface: if it moves, Meltor's browser draws.
+  if (!found) installed.set(file, found = import(pathToFileURL(join(dirname(file), "get-local-browser-executable.js")).href).then((m) => {
+    const own = (m.getLocalBrowserExecutable ?? m.default.getLocalBrowserExecutable)({ preferredBrowserExecutable: null, logLevel: "error", indent: false, chromeMode: "headless-shell" }) as string;
+    return /\d-remotion-v\d/.test(own) ? own : undefined; // the others are Google's build, like Meltor's
+  }).catch(() => undefined)); // not installed, or a Remotion that has no such build
+  const own = await found;
+  return own ? Object.create(ctx, { browser: { value: () => own } }) as C : ctx;
+}
+/** Asked once: Remotion looks from the folder of the process, which its bundler changes later. */
+const installed = new Map<string, Promise<string | undefined>>();
+
+/**
  * A Remotion scene: a .tsx file whose default export is the component. Length and size come from `duration` in add(), or
  * from `export const meta = { duration: 5, width, height, alpha }` in the scene. `useVideoConfig()` has the final values,
  * and the component gets `props`.
@@ -49,12 +69,12 @@ export function remotion(path: string, options: RemotionOptions = {}): Clip {
     // Two scenes with Three.js can fill the graphics memory. Then they lose their 3D picture, and are slower too.
     get parallel() { return !three; },
     inputs: async (ctx) => {
-      const files = await base.inputs(ctx);
+      const files = await base.inputs(await withFastBrowser(scene, ctx));
       three = files.some((f) => f.includes(`${sep}node_modules${sep}three${sep}`));
       return files;
     },
-    render: (out, ctx) => draw(scene, ctx, out, { tabs: tabs ?? Math.min(three ? 4 : 8, Math.max(1, availableParallelism() - 2)) }),
-    still: (second, out, ctx) => draw(scene, ctx, out, { second }),
+    render: async (out, ctx) => draw(scene, await withFastBrowser(scene, ctx), out, { tabs: tabs ?? Math.min(three ? 4 : 8, Math.max(1, availableParallelism() - 2)) }),
+    still: async (second, out, ctx) => draw(scene, await withFastBrowser(scene, ctx), out, { second }),
   };
 }
 
