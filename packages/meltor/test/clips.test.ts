@@ -7,6 +7,7 @@ import { after, before, test, type TestContext } from "node:test";
 import type { Clip } from "../src/clip.ts";
 import { Clips, type Job } from "../src/clips.ts";
 import { type Engine, findEngine } from "../src/engine.ts";
+import { probe } from "../src/media.ts";
 import { must } from "../src/process.ts";
 import type { Project } from "../src/project.ts";
 import { Timeline } from "../src/timeline.ts";
@@ -77,10 +78,24 @@ test("options and the plugin's version decide too", { skip }, async (t) => {
   assert.deepEqual((await run(one(pattern({ plugin: "test 3", recipe: "test 3" })))).rendered, ["pattern"]);
 });
 
+test("a transparent clip is stored as PNG with the very pixels MLT would read from the ProRes", { skip }, async (t) => {
+  await fresh(t);
+  const prores = (out: string) => must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='X*255/W'",
+    "-frames:v", "3", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuva444p10le", "-c:v", "prores_ks", "-profile:v", "4444", "-colorspace", "bt709", "-color_range", "tv", out]);
+  const pixels = async (file: string, ...filter: string[]) => (await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-i", file, ...filter, "-pix_fmt", "rgba", "-f", "md5", "-"])).stdout.toString();
+  const { jobs } = await run(one(pattern({ output: { width: 320, height: 180, frames: 3, color: "sdr", alpha: true }, render: async (out) => { await prores(out); } })));
+  const stored = (await probe(engine!, jobs[0]!.file)).video!;
+  assert.deepEqual([stored.codec, stored.pixelFormat, stored.alpha], ["png", "rgba", true]);
+  const raw = join(dir, "glass.mov");
+  await prores(raw);
+  // MLT's flags for YUV to RGB.
+  assert.equal(await pixels(jobs[0]!.file), await pixels(raw, "-vf", "scale=flags=neighbor+accurate_rnd+full_chroma_int,format=rgba"));
+});
+
 test("unused clips: older versions and leftovers, not what the video uses", { skip }, async (t) => {
   await fresh(t);
   const build: Build = (v) => { v.track("a").add(pattern({ output: { width: 320, height: 180, frames: 30, color: "hlg" } })); v.track("b").add("glass.png", { duration: 1 }); }, hlg = { color: "hlg" as const };
-  // Transparent, so it is converted to ProRes: this test must work without a graphics card.
+  // Transparent, so it is converted on the CPU: this test must work without a graphics card.
   await must("picture", engine!.ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x64,format=rgba,colorchannelmixer=aa=0.5", "-frames:v", "1", join(dir, "glass.png")]);
   await run(build, hlg);
   await writeFile(join(dir, "scene.txt"), "two");
