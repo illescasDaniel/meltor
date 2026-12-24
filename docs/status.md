@@ -1,5 +1,7 @@
 # Status (2026-12-24)
 
+Version 0.2.4 (2026-12-24): a scene that is on the timeline with different lengths is drawn once, unless its picture depends on the length. A render with `--force` that is stopped or fails keeps the clip that was finished before.
+
 Version 0.2.3 (2026-12-24): the final render is up to about twice as fast, with the same picture, and more renderers fit under a memory cap. With melty v0.3.0 frames go from the graphics card straight to its encoder, and a render that fails ends at once.
 
 Version 0.2.2 (2026-12-23): scenes are drawn faster, two at a time, while finished ones are converted and checked. A plugin's update doesn't render clips again unless its pictures change. `--clean` lists and deletes clips that a video no longer uses. Plugins: Remotion, Three.js and VHS 0.1.2, Blender 0.1.1.

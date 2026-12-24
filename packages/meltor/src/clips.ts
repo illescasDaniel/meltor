@@ -160,16 +160,41 @@ export class Clips {
 
   /** Render the clips that have no finished file. `lock` is taken before the first job for the graphics card. */
   async render(jobs: readonly Job[], lock: () => Promise<Lock>, force: (clip: Clip) => boolean = () => false): Promise<void> {
-    const todo = [...new Map(jobs.filter((j) => !j.done || force(j.clip)).map((j) => [`${j.key} ${j.clip.name} ${j.frames}`, j])).values()];
-    for (const j of todo) if (j.black && !force(j.clip))
+    let left = jobs.filter((j) => !j.done || force(j.clip));
+    for (const j of left) if (j.black && !force(j.clip))
       throw new MeltorError(`clip "${j.clip.name}" (${j.clip.file}): ${j.why}. Look at ${j.file}. If the black is real picture, set allowBlack: true on the clip; if parts are missing, render it again with --force ${j.clip.name}`);
+    const finished = new Map<string, Job>();
+    // Mostly one round. A clip that looks at its length only while it renders needs another one for its other lengths.
+    while (left.length) {
+      await this.#sameLength(left);
+      const todo = [...new Map(left.map((j) => [this.#base(j), j])).values()];
+      await this.#renderRound(todo, lock);
+      for (const j of todo) finished.set(this.#base(j), j);
+      await this.#sameLength(left);
+      left = left.filter((j) => {
+        const same = finished.get(this.#base(j));
+        if (same) [j.done, j.file] = [same.done!, same.file];
+        return !same;
+      });
+    }
+  }
+
+  /** One scene can be on the timeline with several lengths. Ask if its picture depends on them: if not, all uses share one file. */
+  async #sameLength(jobs: readonly Job[]): Promise<void> {
+    for (const same of Map.groupBy(jobs, (j) => `${j.key} ${j.clip.name}`).values()) {
+      if (same.every((j) => j.frames === same[0]!.frames)) continue;
+      await this.describe(same[0]!);
+      if (same.some((j) => j.byLength)) for (const j of same) j.byLength = true;
+    }
+  }
+
+  async #renderRound(todo: readonly Job[], lock: () => Promise<Lock>): Promise<void> {
     // Clips that don't use the graphics card go first, one by one: a terminal recording runs in real time.
     await this.#renderAll(todo.filter((j) => !j.clip.gpu), 1, 1, lock);
     const scenes = todo.filter((j) => j.clip.gpu).toSorted((a, b) => Number(!!b.clip.parallel) - Number(!!a.clip.parallel)), most = scenes.filter((j) => j.clip.parallel).length < 2 ? 1 : this.#o.scenes || await autoScenes(this.#o.memoryMax ?? defaultMemoryMax());
     if (most > 1) this.#o.log(`drawing ${most} scenes at a time`);
     // One more than are drawn: while it waits for its turn, it converts and checks the scene it drew before, or reads the next one.
     await this.#renderAll(scenes, most, most + 1, lock);
-    for (const j of jobs) if (!j.done) { const same = todo.find((t) => t.key === j.key && t.clip.name === j.clip.name && t.frames === j.frames)!; [j.done, j.file] = [same.done!, same.file]; }
   }
 
   /** `drawn` at a time, and `workers` in all: the others prepare, convert and check. After a failure the ones that are running still end, so their work is kept. */
@@ -211,8 +236,7 @@ export class Clips {
   async #renderAlone(job: Job, lock: () => Promise<Lock>, draw: (work: () => Promise<void>) => Promise<void>): Promise<void> {
     const { clip } = job, { engine, video, log } = this.#o;
     await mkdir(this.#dir, { recursive: true });
-    const output = await this.describe(job), base = this.#base(job), ext = extension(output);
-    const raw = `${base}.raw${ext}`, part = `${base}.part${ext}`, record = `${base}.json`;
+    const output = await this.describe(job), ext = extension(output), raw = `${this.#base(job)}.raw${ext}`, part = `${this.#base(job)}.part${ext}`;
     let black: [number, number][] = [];
     for (let attempt = 1; attempt <= 2; attempt++) {
       let took = 0;
@@ -220,7 +244,6 @@ export class Clips {
         if (clip.gpu) await lock();
         if (attempt === 1) log(`rendering clip "${clip.name}" (${job.why || "forced"})${output.frames ? `, ${output.frames} frames` : ""}`);
         const t0 = performance.now();
-        await rm(record, { force: true });
         await clip.render(raw, this.renderContext(job, output));
         took = (performance.now() - t0) / 1000;
       });
@@ -245,7 +268,10 @@ export class Clips {
       if (moved.length) throw new MeltorError(`${moved.map((f) => relative(this.#o.dir, f)).join(", ")} changed while it rendered. Run Meltor again`);
       const before = black;
       black = clip.tiles === false || clip.allowBlack || output.alpha ? [] : await blackBlocks(engine, part, video.fps);
+      // Only now: the clip may have looked at its length while it rendered, and until here an earlier finished file stays.
+      const base = this.#base(job), record = `${base}.json`;
       job.file = base + ext;
+      await rm(record, { force: true });
       await rename(part, job.file);
       job.done = { state: black.length ? "black" : "ok", name: clip.name, inputs: job.inputs, output, frames, size: (await stat(job.file)).size, ...(black.length ? { black } : {}) };
       await writeFile(`${record}.tmp`, JSON.stringify(job.done, null, 1));

@@ -209,6 +209,36 @@ test("one clip used twice is rendered once", { skip }, async (t) => {
   assert.deepEqual([rendered, project.length], [["pattern"], 60]);
 });
 
+test("one scene with several lengths is rendered once, unless its picture depends on the length", { skip }, async (t) => {
+  await fresh(t);
+  const uses = (make: () => Clip): Build => (v) => { [1, 0.5, 2, 0.5].forEach((duration, i) => v.track(`t${i}`).add(make(), { duration, hold: true })); };
+  for (const gpu of [false, true]) {
+    const plain = () => pattern({ name: `plain-${gpu}`, gpu, parallel: gpu }), first = await run(uses(plain), { scenes: 2 });
+    assert.deepEqual(first.rendered, [`plain-${gpu}`]);
+    assert.equal(new Set(first.jobs.map((j) => j.file)).size, 1);
+    assert.deepEqual((await run(uses(plain))).rendered, []);
+    assert.equal((await run(uses(plain), { force: true })).rendered.length, 1);
+  }
+  // It may look at the length when it is described, or only while it renders.
+  const early = () => pattern({ name: "early", output: (ctx) => ({ width: 320, height: 180, frames: ctx.frames!, color: "sdr" }), render: (out, ctx) => pattern({ name: "early", frames: ctx.output.frames! }).render(out, ctx) });
+  const late = () => pattern({ name: "late", output: { width: 320, height: 180, color: "sdr" }, render: (out, ctx) => pattern({ name: "late", frames: ctx.frames! }).render(out, ctx) });
+  for (const make of [early, late]) {
+    const { rendered, jobs } = await run(uses(make));
+    assert.equal(rendered.length, 3);
+    assert.deepEqual(jobs.map((j) => j.done!.frames), [30, 15, 60, 15]);
+    const again = await run(uses(make));
+    assert.deepEqual([again.rendered, again.jobs.map((j) => j.done!.frames)], [[], [30, 15, 60, 15]]);
+  }
+});
+
+test("a forced render that stops keeps the finished clip", { skip }, async (t) => {
+  await fresh(t);
+  await run(one());
+  const half = pattern({ render: async (out) => { await writeFile(out, "half a file"); throw new Error("power cut"); } });
+  await assert.rejects(run(one(half), { force: true }), /power cut/);
+  assert.deepEqual((await run(one())).rendered, []);
+});
+
 test("clips follow each other; order of adding does not matter with a start", { skip }, async () => {
   const { project } = await run((v) => { v.track("a").add("silent.mp4", { start: 2 }).add("sound.mp4", { start: 0, duration: 1.5 }).add("picture.png", { duration: 0.5 }); });
   assert.deepEqual(project.tracks[0]!.entries.map((e) => [e.start, e.b - e.a + 1]), [[60, 30], [0, 45], [45, 15]]);
