@@ -33,16 +33,23 @@ export async function capture(scene: SceneFile, ctx: RenderContext, { out, secon
   const encoded = new Promise<number>((done) => encoder.on("close", (c) => done(c ?? 1)));
 
   let received = 0;
+  /** Frames can arrive next to each other and in any order: each waits here until it is the next one. */
+  const waiting = new Map<string, Buffer[]>();
+  let writing: Promise<void> = Promise.resolve();
   const answer = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const path = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname);
-    if (req.method === "POST" && path === "/frame") {
+    if (req.method === "POST" && path.startsWith("/frame/")) {
+      const chunks: Buffer[] = [];
       let size = 0;
-      for await (const chunk of req as AsyncIterable<Buffer>) {
-        size += chunk.length;
-        if (!encoder.stdin.write(chunk) && encoder.exitCode === null) await flushed();
-      }
-      if (size !== width * height * 4) throw new MeltorError(`frame ${received} has ${size} bytes`);
-      received++;
+      for await (const chunk of req as AsyncIterable<Buffer>) { chunks.push(chunk); size += chunk.length; }
+      if (size !== width * height * 4) throw new MeltorError(`${path} has ${size} bytes`);
+      waiting.set(path, chunks);
+      await (writing = writing.then(async () => {
+        for (let next; (next = waiting.get(`/frame/${first + received}`)); received++) {
+          waiting.delete(`/frame/${first + received}`);
+          for (const chunk of next) if (!encoder.stdin.write(chunk) && encoder.exitCode === null) await flushed();
+        }
+      }));
       res.writeHead(encoder.exitCode === null ? 204 : 500).end();
       return;
     }

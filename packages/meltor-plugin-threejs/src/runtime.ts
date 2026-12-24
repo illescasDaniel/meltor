@@ -21,8 +21,14 @@ export const RUNTIME = String.raw`(() => {
   };
 
   const canvas = document.createElement("canvas");
-  let stage, update, bytes, packs = [];
-  const post = async (body) => { const r = await fetch("/frame", { method: "POST", body }); if (!r.ok) throw new Error("Meltor could not store the frame"); };
+  let stage, update, bytes;
+
+  // Frames leave through a worker: fetch copies them first, and here that would hold up the next frame. Their memory comes back.
+  const code = 'onmessage = async ({ data: { url, pixels } }) => { const ok = await fetch(url, { method: "POST", body: pixels }).then((r) => r.ok, () => false); postMessage({ f: url, ok, pixels }, [pixels.buffer]); };';
+  const worker = new Worker(URL.createObjectURL(new Blob([code]))), free = [], answers = new Map();
+  worker.onmessage = ({ data: { f, ok, pixels } }) => { free.push(pixels); answers.get(f)(ok); answers.delete(f); };
+  const post = (f, pixels) => new Promise((done) => { const url = location.origin + "/frame/" + f; answers.set(url, done); worker.postMessage({ url, pixels }, [pixels.buffer]); })
+    .then((ok) => { if (!ok) throw new Error("Meltor could not store the frame"); });
 
   window.meltor = {
     async start(s) {
@@ -43,9 +49,15 @@ export const RUNTIME = String.raw`(() => {
       return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
     },
 
-    /** Draw and send the frames first ... first + count - 1. The next frame is drawn while the last one is on its way. */
+    /** Draw and send the frames first ... first + count - 1. The next ones are drawn while the last ones are read and sent. */
     async draw(first, count) {
-      let sending = Promise.resolve();
+      const reading = [], sending = [];
+      const send = async () => {
+        const { f, pixels } = reading.shift(), sent = post(f, await pixels());
+        sent.catch(() => {});
+        sending.push(sent);
+        if (sending.length > 2) await sending.shift();
+      };
       for (let f = first; f < first + count; f++) {
         now = (f * 1000) / stage.fps;
         const due = queue;
@@ -53,42 +65,48 @@ export const RUNTIME = String.raw`(() => {
         for (const g of due.values()) g(now);
         try { await update(now / 1000, f); } catch (e) { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { stack: "at second " + (now / 1000).toFixed(3) + " (frame " + f + "): " + (e?.stack ?? e) }); }
         if (canvas.width !== stage.width || canvas.height !== stage.height) throw new Error("the scene made the canvas " + canvas.width + "x" + canvas.height + " instead of " + stage.width + "x" + stage.height + ". Use renderer.setSize(width, height, false) and no setPixelRatio");
-        const pixels = await read(f);
-        await sending;
-        sending = post(pixels);
-        sending.catch(() => {});
+        reading.push({ f, pixels: read() });
+        if (reading.length > 1) await send();
       }
-      await sending;
+      while (reading.length) await send();
+      await Promise.all(sending);
     },
   };
 
-  async function read(f) {
+  const packs = [];
+  /** Copies the picture inside the graphics card, and returns the function that fetches it from there. */
+  function read() {
     if (kind !== "webgl") {
       const flat = Object.assign(document.createElement("canvas"), { width: stage.width, height: stage.height }), d = getContext.call(flat, "2d", { willReadFrequently: true });
       d.setTransform(1, 0, 0, -1, 0, stage.height); // upside down, as WebGL gives it
       d.drawImage(canvas, 0, 0);
       const p = d.getImageData(0, 0, stage.width, stage.height).data;
       for (let i = 0; i < p.length; i += 4) { const a = p[i + 3]; if (a !== 255) { p[i] = p[i] * a / 255; p[i + 1] = p[i + 1] * a / 255; p[i + 2] = p[i + 2] * a / 255; } }
-      return p;
+      return () => new Uint8Array(p.buffer);
     }
     const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
     if (gl.isContextLost()) throw new Error("the graphics card dropped the scene (out of graphics memory?)");
-    if (!gl.fenceSync) { const p = new Uint8Array(bytes); gl.readPixels(0, 0, stage.width, stage.height, gl.RGBA, gl.UNSIGNED_BYTE, p); return p; }
+    if (!gl.fenceSync) { const p = new Uint8Array(bytes); gl.readPixels(0, 0, stage.width, stage.height, gl.RGBA, gl.UNSIGNED_BYTE, p); return () => p; }
     const target = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), pack = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
-    const slot = packs[f % 2] ??= { buffer: gl.createBuffer(), data: new Uint8Array(bytes) };
+    const buffer = packs.pop() ?? gl.createBuffer();
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
     gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes, gl.STREAM_READ);
     gl.readPixels(0, 0, stage.width, stage.height, gl.RGBA, gl.UNSIGNED_BYTE, 0);
     const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack);
-    while (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) await new Promise((r) => setTimeout(r, 0));
-    gl.deleteSync(fence);
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer);
-    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, slot.data);
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack);
-    return slot.data;
+    return async () => {
+      while (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) await new Promise((r) => setTimeout(r, 0));
+      if (gl.isContextLost()) throw new Error("the graphics card dropped the scene (out of graphics memory?)");
+      gl.deleteSync(fence);
+      const pack = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING), pixels = free.pop() ?? new Uint8Array(bytes);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack);
+      packs.push(buffer);
+      return pixels;
+    };
   }
 })()`;
