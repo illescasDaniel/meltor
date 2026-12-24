@@ -5,8 +5,8 @@ import { join } from "node:path";
 import type { Engine } from "./engine.ts";
 import { exec, start, which } from "./process.ts";
 
-/** Measured with 4K60 HLG projects: graphics memory in MiB (movit textures and NVENC) and RAM of one melt. */
-const VRAM_PER_JOB = 2000, RAM_PER_JOB = 6.5 * 2 ** 30;
+/** Graphics memory in MiB (movit textures and NVENC) and RAM of one melt. Measured with melty v0.3.0 and 4K60 HLG projects: up to 2.7 GB of RAM each, and up to 5 while other programs fill the graphics memory. */
+const VRAM_PER_JOB = 2000, RAM_PER_JOB = 4 * 2 ** 30;
 /** Four were slower than three on an 8 GB card. */
 const MAX_JOBS = 3;
 

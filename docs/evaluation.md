@@ -73,6 +73,33 @@ They found what the first six don't show:
 
 The first table is from before Three.js scenes were drawn alone. In it, the Three.js scenes are bit-identical in all runs. Scenes with text differ a little from run to run, also when each is drawn alone (54 dB or more, PSNR of the worst frame).
 
+## Frames that stay on the graphics card (0.2.3 with melty v0.3.0, 2026-12-24)
+
+The same clips and projects, rendered by melty v0.2.2 and v0.3.0. All frames and the sound are identical.
+
+| | v0.2.2 | v0.3.0 |
+|---|---|---|
+| 30 s of a real video in HDR10 | 73 s | 45 s |
+| the demo (HLG) | 35 s | 24 s |
+| the film of the website (SDR) | 54 s | 43 s |
+| 15 s of a vertical Short | 24 s | 21 s |
+| three stretches of 10 s of the real video at once, picture only | 57 s | 28 s |
+
+The whole 15-minute video in HDR10, 55,420 frames with sound, `--preset youtube --memory-max 12G`, one run each:
+
+| | Renderers | Picture | Frames per second | RAM of all melts |
+|---|---|---|---|---|
+| Meltor 0.2.2, melty v0.2.2 | 1 | 2213 s | 25 | 5.7 GB |
+| Meltor 0.2.3, melty v0.3.0 | 3 | 759 s | 73 | 9.5 GB |
+
+Both files pass every check, with the same sound and light levels. Their pictures are 60 dB (PSNR) or more apart in three stretches of 10 s, because the encoder starts anew at each piece.
+
+- One renderer of a 4K60 video uses up to 2.7 GB of RAM, so Meltor counts 4 GB for each, not 6.5. With a cap of 12 GB that is three renderers instead of one.
+- While other programs fill the graphics memory, the driver moves pictures into the RAM: up to 5 GB for each renderer, and 6.6 GB with v0.2.2. If one is killed for it, Meltor goes on with one less. Tried with a cap of 5.5 GB and 2 GB of graphics memory taken: 60 s of HDR10 complete, 3600 of 3600 frames.
+- Three are faster than two: the demo 25 s against 29 s, a minute of HDR10 65 s against 71 s.
+- An encoder that can't start, and a full disk, end melt with an error. Before, melt crashed, or went on and called it a success.
+- Tried only on one graphics card, an RTX 4070 laptop with 8 GB.
+
 ## Not tested
 
 The files were checked by numbers, and 12 frames of the long video by eye. Nobody has opened a project of this version in Shotcut's window, and no SVG image was tried in an HLG video. See also the [known limits](status.md#known-limits).

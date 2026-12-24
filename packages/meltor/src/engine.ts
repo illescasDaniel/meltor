@@ -6,8 +6,8 @@ import { MeltorError } from "./errors.ts";
 
 /** The melty release this version of Meltor was tested with (GPL, a separate program: https://github.com/illescasDaniel/melty). */
 export const MELTY = {
-  version: "v0.2.2",
-  sha256: "cda993a072a2d9c7c4a021246ad4dbeb1719409af1c62333d404bea73ffd856a",
+  version: "v0.3.0",
+  sha256: "4624ec0c8606a1207c5156583516acd48060d2b31ecd89b9f0abc91db6da3507",
 } as const;
 
 /** The browser every scene is drawn with, so a scene looks the same on every machine. */

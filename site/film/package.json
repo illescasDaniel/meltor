@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@danielxir96/meltor": "0.2.2",
+    "@danielxir96/meltor": "0.2.3",
     "@remotion/bundler": "4.0.551",
     "@remotion/renderer": "4.0.551",
     "@types/react": "19.3.4",

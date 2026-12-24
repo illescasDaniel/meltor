@@ -19,3 +19,4 @@ else if (mode === "encoder") { // what melt does when NVENC fails: the counter g
   setInterval(() => frame(f++), 20);
 } else if (mode === "hang") { frames(3); writeFileSync(out, "-1"); forever(); }
 else if (mode === "deaf") { process.on("SIGTERM", () => {}); frames(3); writeFileSync(out, "-1"); forever(); }
+else if (mode === "killed") { frames(3); process.kill(process.pid, "SIGKILL"); }

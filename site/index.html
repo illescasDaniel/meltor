@@ -131,7 +131,7 @@ sound: -15 LUFS, gain +1.00 dB
   <dl>
     <div><dt>HDR</dt><dd>10-bit HLG, or HDR10 for YouTube with its own look for normal screens. Normal footage, images and scenes are converted to fit.</dd></div>
     <div><dt>Engine</dt><dd>Meltor renders with <a href="https://github.com/illescasDaniel/melty">melty</a>, our own fork of melt, the engine that Shotcut uses. It is optimised for fast renders: rounded corners and shadows, for example, stay on the graphics card.</dd></div>
-    <div><dt>Speed</dt><dd>Several renderers share the graphics card. A 4-minute 4K video at 60 frames per second took 6 min 39 s for its picture on a laptop RTX 4070. HDR10 is converted on the graphics card in the same render. <a href="https://github.com/illescasDaniel/meltor/blob/main/docs/evaluation.md">See the tests</a></dd></div>
+    <div><dt>Speed</dt><dd>Several renderers share the graphics card. A 15-minute 4K HDR10 video at 60 frames per second takes 12 min 39 s for its picture on a laptop RTX 4070. A finished frame goes from the graphics card straight to its encoder. <a href="https://github.com/illescasDaniel/meltor/blob/main/docs/evaluation.md">See the tests</a></dd></div>
     <div><dt>Sound</dt><dd>Voices with noise reduction and clean cuts. The mix is brought to -14 LUFS, the loudness YouTube uses.</dd></div>
     <div><dt>Recovery</dt><dd>A renderer that crashes or hangs is stopped and started again, only for its part of the video.</dd></div>
     <div><dt>Shotcut</dt><dd>The project is a normal .mlt file that stays compatible with the free editor <a href="https://shotcut.org">Shotcut</a>. A person can take over from there.</dd></div>

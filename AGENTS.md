@@ -50,7 +50,7 @@ npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a c
 ## The render, what cost time to find
 
 - `0.mlt_image_format=yuv420p10` is required: without it movit turns BT.2020 into Rec.709 primaries. Never set `colorspace=2020` on the consumer.
-- After an NVENC error melt goes on printing frames and never ends, so the watchdog reads its log.
+- Before melty v0.3.0, melt goes on printing frames after an NVENC error and never ends, so the watchdog reads its log. `--engine` can be an older one.
 - `autoclose` on every playlist of the copy that is rendered, never in the project itself (it breaks Shotcut).
 - MLT's `mlt-xml.dtd` has a mistake (`<!ELEMENT properties property >`), which `parseDtd` accepts.
 - `av1_nvenc` writes no HDR metadata into the stream, so `finishAv1` puts it into the finished one. The container needs its own copy, which comes from the boxes of an MP4: a raw AV1 stream doesn't hand it on.

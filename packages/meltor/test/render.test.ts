@@ -35,11 +35,11 @@ test("memory: caps and how many renderers fit", async () => {
   assert.deepEqual([0.5, 5, 13, 22, 32, 64].map((g) => defaultMemoryMax(g * 2 ** 30)), ["1G", "3G", "9G", "15G", "20G", "20G"]);
   const available = Number(/^MemAvailable:\s+(\d+)/m.exec(await readFile("/proc/meminfo", "utf8"))![1]) / 2 ** 20;
   assert.ok(Math.abs(bytes(defaultMemoryMax())! / 2 ** 30 - Math.max(1, Math.min(20, Math.floor(available * 0.7)))) <= 1, "from the memory that is available, not the total");
-  assert.deepEqual(["1G", "3G", "9G"].map((m) => jobsThatFit(20000, m)), [1, 1, 1]);
-  assert.match(lowMemory("3G")!, /memory cap 3G.*6\.5 GB.*--memory-max/);
+  assert.deepEqual(["1G", "3G", "9G"].map((m) => jobsThatFit(20000, m)), [1, 1, 2]);
+  assert.match(lowMemory("3G")!, /memory cap 3G.*4 GB.*--memory-max/);
   assert.deepEqual(["9G", "20G", "infinity"].map(lowMemory), [undefined, undefined, undefined]);
   assert.deepEqual([6473, 20000, 4500, 3000, 1500].map((free) => jobsThatFit(free, "20G")), [3, 3, 2, 1, 1]);
-  assert.deepEqual(["14G", "8G", "infinity"].map((m) => jobsThatFit(20000, m)), [2, 1, 3]);
+  assert.deepEqual(["14G", "8G", "infinity"].map((m) => jobsThatFit(20000, m)), [3, 2, 3]);
   assert.deepEqual([[6500, "12G"], [6500, "11G"], [4000, "20G"], [20000, "infinity"], [500, "1G"]].map(([free, cap]) => scenesThatFit(free as number, cap as string)), [2, 1, 1, 2, 1]);
   assert.deepEqual([5, 8, 9].map((g) => roomForScene(g * 2 ** 30)), [false, false, true]);
 });
@@ -170,6 +170,13 @@ test("watchdog: a crash and a file cut short are run again", async (t) => {
   assert.deepEqual([r.error, r.starts, r.done], [undefined, [2, 2, 1], [10, 10, 10]]);
   assert.match(r.text, /melt ended with 1, 0 of 10 frames/);
   assert.match(r.text, /melt ended with 0, 9 of 10 frames/);
+});
+
+test("watchdog: one that was killed for its memory runs again with fewer at a time", async (t) => {
+  const r = await watch(t, { 0: ["killed"], 1: ["killed"] }, { jobs: 3, retries: 0 });
+  assert.deepEqual([r.error, r.starts, r.done], [undefined, [2, 2, 1], [10, 10, 10]]);
+  assert.match(r.text, /going on with 2 at a time[^]*going on with 1 at a time/);
+  assert.match((await watch(t, { 0: ["killed", "killed", "killed"], 1: ["killed", "killed"], 2: ["killed"] }, { jobs: 2, retries: 0 })).error!, /failed 1 time, last: melt ended with SIGKILL.*out of memory\?/);
 });
 
 test("watchdog: after the last try it fails and names the logs", async (t) => {

@@ -244,14 +244,16 @@ async function stop(p: ChildProcess, log: Log, grace: number): Promise<void> {
 /**
  * Run a melt for every piece, `jobs` at a time and in order. One is stopped and run again, `retries` times at most, when
  * its log has an encoder error, when neither its frame counter nor its file has grown for `stallSeconds`, or when it ends
- * with an error or the wrong number of frames. The log of every failed try is kept.
+ * with an error or the wrong number of frames. The log of every failed try is kept. One that was killed ran out of memory
+ * (with the graphics memory full, the driver moves textures into the RAM): then its piece waits for the others, with one
+ * renderer less from there on, and that try doesn't count.
  */
 export async function runPieces(pieces: readonly Piece[], jobs: number, run: (piece: Piece, log: number) => ChildProcess, count: (file: string) => Promise<number>, o: WatchOptions, log: Log): Promise<void> {
   const { retryDelay = 10, poll = 500, grace = 10_000 } = o, queue = pieces.map((piece) => ({ piece, attempt: 1, after: 0 }));
-  let failed = false;
+  let failed = false, active = Math.max(1, jobs);
   const tryLog = (p: Piece, n: number) => p.log.replace(/(\.\w+)$/, `.attempt${n}$1`);
 
-  const once = async (piece: Piece, attempt: number): Promise<{ why: string; hint: string } | undefined> => {
+  const once = async (piece: Piece, attempt: number): Promise<{ why: string; hint: string; killed?: boolean } | undefined> => {
     const file = await open(piece.log, "w"), t0 = Date.now(), watch = new LogWatch(piece.log);
     let p: ChildProcess | undefined, moved = t0, frame = -1, size = -1;
     try {
@@ -272,9 +274,9 @@ export async function runPieces(pieces: readonly Piece[], jobs: number, run: (pi
           if (o.stallSeconds && now - moved > o.stallSeconds * 1000) return { why: `no progress for ${Math.round((now - moved) / 1000)} s (last frame ${frame}; --stall-seconds ${o.stallSeconds})`, hint: "" };
           continue;
         }
-        const code = p.exitCode ?? p.signalCode, got = await count(piece.out);
+        const code = p.exitCode ?? p.signalCode, killed = code === 137 || code === "SIGKILL", got = await count(piece.out);
         if (code !== 0 || (piece.span ? got !== piece.frames : got < piece.frames))
-          return { why: `melt ended with ${code}, ${Math.max(0, got)} of ${piece.frames} frames`, hint: code === 137 || code === "SIGKILL" ? " (out of memory? fewer --jobs, a higher --memory-max, or close other programs)" : "" };
+          return { why: `melt ended with ${code}, ${Math.max(0, got)} of ${piece.frames} frames`, killed, hint: killed ? " (out of memory? fewer --jobs, a higher --memory-max, or close other programs)" : "" };
         const s = Math.max((now - t0) / 1000, 0.001);
         if (piece.span) log(`  ${piece.label}: ${s.toFixed(0)} s (${(piece.frames / s).toFixed(1)} fps)${attempt > 1 ? `, attempt ${attempt}` : ""}`);
         return undefined;
@@ -291,7 +293,7 @@ export async function runPieces(pieces: readonly Piece[], jobs: number, run: (pi
       if (i < 0) { await wait(Math.min(100, poll)); continue; }
       const { piece, attempt } = queue.splice(i, 1)[0]!, bad = await once(piece, attempt);
       if (!bad || failed) continue;
-      if (attempt > o.retries) {
+      if (attempt > o.retries && !(bad.killed && active > 1)) {
         failed = true;
         const earlier = Array.from({ length: attempt - 1 }, (_, k) => tryLog(piece, k + 1));
         throw new MeltorError(`${piece.label} failed ${attempt} time${attempt > 1 ? "s" : ""}, last: ${bad.why}${bad.hint}. Log: ${piece.log}${earlier.length ? ` (earlier: ${earlier.join(", ")})` : ""}`);
@@ -299,9 +301,17 @@ export async function runPieces(pieces: readonly Piece[], jobs: number, run: (pi
       const kept = tryLog(piece, attempt), delay = retryDelay * attempt;
       await rename(piece.log, kept);
       await rm(piece.out, { force: true });
+      if (bad.killed && active > 1) {
+        // No await from here on: the others look into the queue when they are done, and end when it is empty.
+        active--;
+        queue.unshift({ piece, attempt, after: 0 });
+        log(`  ${piece.label}: ${bad.why}, probably out of memory; going on with ${active} at a time (log ${kept})`);
+        return;
+      }
       log(`  ${piece.label}: ${bad.why}; stopped, try ${attempt + 1} of ${o.retries + 1} in ${delay} s (log ${kept})${bad.hint}`);
       queue.unshift({ piece, attempt: attempt + 1, after: Date.now() + delay * 1000 });
     }
+    active--;
   };
   const results = await Promise.allSettled(Array.from({ length: Math.max(1, jobs) }, worker));
   for (const r of results) if (r.status === "rejected") throw r.reason;
