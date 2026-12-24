@@ -19,6 +19,7 @@ import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
 import { lastLines, must, start as run } from "./process.ts";
 import { roundEven } from "./time.ts";
+import { MAXRATE } from "./media.ts";
 
 export const LUT_MIME = "application/x-cube", LUT_NAME = "hdr2sdr.cube", LUT_SIZE = 33;
 /** Encoders for HDR10, and the quality tested with each. */
@@ -335,7 +336,7 @@ export const MULTIPASS = "qres";
 /** The video filter and the encoder's options for a picture that melt couldn't write as PQ: HLG in, PQ out. The filter runs on the CPU. */
 export function encodeArgs(codec: string, cq: number, gop: number, preset: string): string[] {
   return ["-vf", `zscale=${HLG_TO_PQ}:m=bt2020nc:r=tv:dither=error_diffusion,format=yuv420p10le,format=p010le`,
-    "-c:v", codec, "-preset", preset, "-tune", "hq", "-rc", "vbr", "-multipass", MULTIPASS, "-cq", String(cq), "-b:v", "0", ...(codec === "hevc_nvenc" ? ["-profile:v", "main10"] : []),
+    "-c:v", codec, "-preset", preset, "-tune", "hq", "-rc", "vbr", "-multipass", MULTIPASS, "-cq", String(cq), "-b:v", "0", "-maxrate", MAXRATE, "-bufsize", MAXRATE, ...(codec === "hevc_nvenc" ? ["-profile:v", "main10"] : []),
     "-g", String(gop), "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-color_range", "tv"];
 }
 
