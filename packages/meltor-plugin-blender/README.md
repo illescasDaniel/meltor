@@ -89,6 +89,10 @@ Blender starts with factory settings, so your add-ons and preferences don't coun
 
 Expect about half a second per 1080p frame with EEVEE on an RTX 4070 laptop, more with Cycles, so look at `--stills` first.
 
+With Cycles nearly all the time goes into the samples: half of them take about half the time, and so does a 4K scene drawn at 2560x1440 (`width`, `height`). In a glass scene with 48 samples neither could be told apart from the full one in a still; look at the moving picture before you decide. Below 64 samples Blender's own way to save some, adaptive sampling, does nothing unless you also set `scene.cycles.adaptive_min_samples`, for example to 12.
+
+Between frames Cycles keeps what stays the same (`scene.render.use_persistent_data`; a `.blend` file decides that itself).
+
 ## Licence
 
 MIT, except the script that runs inside Blender (`python/`), which is GPL-2.0-or-later because it uses Blender's API. Blender itself is GPL and not included: the plugin starts the one you installed. The videos are yours. If you share a scene that uses `bpy`, Blender asks you to put it under the GPL. [More, in plain words](https://github.com/illescasDaniel/meltor/blob/main/docs/legal.md#blender).

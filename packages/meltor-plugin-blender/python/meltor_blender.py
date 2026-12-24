@@ -48,6 +48,8 @@ class Output:
                     pass
             else:
                 raise RuntimeError(f"this Blender has no {engine}")
+        if engine == "cycles" and CONFIG["mode"] != "blend":
+            scene.render.use_persistent_data = True  # what stays the same is not loaded again for every frame
         if samples := CONFIG.get("samples"):
             if scene.render.engine == "CYCLES":
                 scene.cycles.samples = samples
@@ -80,6 +82,8 @@ class Output:
 
     def cycles(self, settings):
         """Blender's preferences decide which cards Cycles may use, and it starts with factory settings here."""
+        if not settings.is_property_set("tile_size"):
+            settings.tile_size = 4096  # a 4K picture in one piece: with Blender's 2048 it is four, which takes longer
         if settings.is_property_set("device") and settings.device == "CPU":
             log("Cycles renders on the processor, because the scene says so (scene.cycles.device)")
             return

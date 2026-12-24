@@ -100,6 +100,29 @@ test("a TypeScript scene: keyframes, a function of time, transparency", { skip }
   assert.deepEqual(await readdir(join(dir, "tmp")), []);
 });
 
+test("Cycles keeps the scene between frames, and what changes is drawn", { skip }, async () => {
+  const frames = await film(blender(await file("changes.ts", SCENE(`
+  if (!scene.render.use_persistent_data) throw new Error("not kept");
+  return (t, frame) => {
+    if (scene.cycles.tile_size !== 4096) throw new Error("tiles of " + scene.cycles.tile_size);
+    if (frame === 1) emission.inputs.Color.default_value = [0, 0, 1, 1];
+    if (frame === 2) python("for v in m.vertices: v.co.x *= 2\\nm.update()", { m: square.data });
+    square.hide_render = frame === 3;
+    if (frame === 4) { bpy.ops.mesh.primitive_plane_add({ size: 2, location: [6, 0, 0] }); bpy.context.object.data.materials.append(m); }
+    if (frame === 5) bpy.data.objects.remove(square);
+  };`))), "changes.mov");
+  const middle = (f: number) => frames[f]!.slice(32 * 4, 32 * 4 + 4) as [number, number, number, number];
+  assert.ok(middle(0)[0] > 245 && middle(0)[2] < 12, "red");
+  assert.ok(middle(1)[2] > 245 && middle(1)[0] < 12, "blue");
+  spans(frames[1]!, 24, 39);
+  spans(frames[2]!, 16, 47);
+  assert.equal(middle(3)[3], 0);
+  spans(frames[4]!, 16, 59);
+  spans(frames[5]!, 52, 59);
+  const own = SCENE("  scene.render.use_persistent_data = false; scene.cycles.tile_size = 512; return () => { if (scene.render.use_persistent_data || scene.cycles.tile_size !== 512) throw new Error('changed'); };");
+  await still(blender(await file("own.ts", own)));
+});
+
 test("what a scene can do with Blender's objects", { skip }, async () => {
   await mkdir(join(dir, "public"));
   await writeFile(join(dir, "public/data.txt"), "hello");
