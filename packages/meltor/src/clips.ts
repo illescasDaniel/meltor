@@ -21,7 +21,7 @@ import { isStopping, Turns } from "./process.ts";
 import { type Rate, rate, short, toSeconds } from "./time.ts";
 
 /** Raise it when Meltor changes how finished clips look (codec, colour): every clip is then rendered again. */
-const RECIPE = 2;
+const RECIPE = 3;
 const KEEP_DAYS = 14;
 /** Left out of folders that are listed as inputs. */
 const SKIP = new Set(["node_modules", ".git", ".meltor"]);
