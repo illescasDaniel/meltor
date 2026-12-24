@@ -86,6 +86,7 @@ Only the drawing, without converting and checking, 4K60, two runs each:
 | Blender, Cycles, 2 million faces, 32 samples, 12 frames with its start | 52.6, 51.3 s | 38.6, 38.6 s |
 
 - Three.js: the cubes and the metal are bit-identical. In the ring 0 to 3 of 120 frames differ from run to run, in at most 395 pixels on thin edges (61 dB, PSNR of the worst frame).
+- Three.js, memory: 0.2.4 takes up to 9.5 GB for one 4K scene of 240 frames, now it is 3.0 GB, and 2.9 GB with 720 frames. Chrome keeps every frame that was sent until JavaScript's garbage is collected, which nothing makes it do; now the worker that sends them is replaced every 16 frames.
 - Remotion: the two browsers differ by 45 to 52 dB, because one hands over JPEGs. Both are about as far from a lossless picture (42 to 47 dB).
 - Cycles: as far from 0.2.4 as two runs of 0.2.4 from each other (60 dB).
 - Six scenes of a real video together, with converting and checking, take 79 s instead of 90 s: what is left is mostly the conversion to HLG and, for transparent scenes, writing ProRes.

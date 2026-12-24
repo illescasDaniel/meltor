@@ -25,9 +25,15 @@ export const RUNTIME = String.raw`(() => {
 
   // Frames leave through a worker: fetch copies them first, and here that would hold up the next frame. Their memory comes back.
   const code = 'onmessage = async ({ data: { url, pixels } }) => { const ok = await fetch(url, { method: "POST", body: pixels }).then((r) => r.ok, () => false); postMessage({ f: url, ok, pixels }, [pixels.buffer]); };';
-  const worker = new Worker(URL.createObjectURL(new Blob([code]))), free = [], answers = new Map();
-  worker.onmessage = ({ data: { f, ok, pixels } }) => { free.push(pixels); answers.get(f)(ok); answers.delete(f); };
-  const post = (f, pixels) => new Promise((done) => { const url = location.origin + "/frame/" + f; answers.set(url, done); worker.postMessage({ url, pixels }, [pixels.buffer]); })
+  // Chrome keeps every body it sent until the worker's garbage is collected, which may never happen: so each worker sends 16 frames and ends.
+  const source = URL.createObjectURL(new Blob([code])), free = [], answers = new Map();
+  let worker, room = 0;
+  const hire = () => {
+    const w = worker = new Worker(source);
+    let left = room = 16;
+    w.onmessage = ({ data: { f, ok, pixels } }) => { if (free.length < 4) free.push(pixels); answers.get(f)(ok); answers.delete(f); if (!--left) w.terminate(); };
+  };
+  const post = (f, pixels) => new Promise((done) => { const url = location.origin + "/frame/" + f; if (!room) hire(); room--; answers.set(url, done); worker.postMessage({ url, pixels }, [pixels.buffer]); })
     .then((ok) => { if (!ok) throw new Error("Meltor could not store the frame"); });
 
   window.meltor = {
