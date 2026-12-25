@@ -8,7 +8,7 @@ import { findEngine } from "../src/engine.ts";
 import { startMelt } from "../src/melt.ts";
 import { exec, which } from "../src/process.ts";
 import { changeFamilies, svgFonts, svgTextWarning } from "../src/svg-text.ts";
-import { type Element, element, elements, properties, property } from "../src/xml.ts";
+import { type Element, element, elements, escapeXml, properties, property, unescapeXml } from "../src/xml.ts";
 
 const svg = (inside: string, attributes = "") => `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"${attributes}>${inside}</svg>`;
 const project = (...files: string[]): Element => element("mlt", {}, files.map((f) => element("producer", {}, [property("resource", f), property("mlt_service", "qimage")])));
@@ -30,6 +30,24 @@ test("font families in an SVG file: attributes, style attributes, style sheets, 
     + `<text font-family="F3">font-family="text"</text><text style="fill:red;font-family: 'F4';x:y">a</text><text font-family="inherit">b</text>`, ` font-family="F5"`));
   const drawn = svg(`<font><font-face font-family="Mine"/></font><text font-family="Mine">a</text>`, ` font-family="serif"`);
   assert.equal(changeFamilies(drawn, () => "X"), drawn.replace(`"serif"`, `"X"`));
+});
+
+test("the shorthand font: is written out, and what comes after it still wins", () => {
+  const style = (css: string) => /<g style="(.*?)"/.exec(changeFamilies(svg(`<g style="${escapeXml(css)}"/>`), (list) => `<${list}>`))![1]!;
+  const parts = (s: string, v: string, w: string, size: string, family: string) => `font-style: ${s}; font-variant: ${v}; font-weight: ${w}; font-size: ${size}; font-family: '${family}'`;
+  for (const [css, expected] of [
+    ["font:60px serif", parts("normal", "normal", "normal", "60px", "<serif>")],
+    ["fill:red;font: italic small-caps 700 condensed 1.5em/1.2 'A B', \"C;D\", serif ;x:y", `fill:red;${parts("italic", "normal", "700", "1.5em", "<'A B', \"C;D\", serif>").replace("font-variant: normal", "font-variant: small-caps")};x:y`],
+    ["FONT: bold 12pt / 14pt'A'", parts("normal", "normal", "bold", "12pt", "<'A'>")],
+    ["font: oblique 10deg x-large Noto Sans", parts("oblique", "normal", "normal", "x-large", "<Noto Sans>")],
+    ["font: 80% serif; font-weight: 900; font-family: mono", `${parts("normal", "normal", "normal", "80%", "<serif>")}; font-weight: 900; font-family: '<mono>'`],
+    ["font: 9px a !important; x: y", "font-style: normal !important; font-variant: normal !important; font-weight: normal !important; font-size: 9px !important; font-family: '<a>'!important; x: y"],
+    ...["font: caption", "font: inherit", "font:60px", "font: bold serif", "font: 60 serif", "font: 700 serif", "font: wrong 60px serif", "font: var(--f)", "my-font: 60px serif"].map((s) => [s, s] as const),
+  ] as const) assert.equal(unescapeXml(style(css)), expected, css);
+  const sheet = (css: string) => changeFamilies(svg(`<style>${css}</style>`, " font-family='x'"), (list) => list);
+  assert.match(sheet(".a{font:bold 9px serif}.b{fill:red}"), /<style>\.a\{font-style: normal; .*font-weight: bold; font-size: 9px; font-family: ?serif\}\.b\{fill:red\}</);
+  assert.match(sheet("<![CDATA[.a > .b { font: 9px/2 \"A\", b }]]>"), /<!\[CDATA\[\.a > \.b \{ font-style.*font-size: 9px; font-family: "A", b ?\}\]\]>/);
+  assert.match(sheet(".a &gt; .b{font: 9px &quot;A&quot;, b}"), /\.a &gt; \.b\{font-style.*font-family: &quot;A&quot;, b\}/);
 });
 
 test("without fontconfig there is a warning, only for SVG files with text", async (t) => {

@@ -28,6 +28,6 @@ What was tested, with numbers: [evaluation.md](evaluation.md).
 - Manim clips are SDR and drawn on the processor. Tried with Manim 0.18.1, 0.19.0, 0.20.1 and 0.22.1; 0.30, an alpha now, is refused.
 - VHS needs an FFmpeg with x264 on `PATH`, which the engine's is not. Everything else uses the engine's.
 - SVG images are read by MLT itself: at the bottom of an HLG video they shift the colours of the layers above.
-- Text in an SVG image needs fontconfig (`fc-match`, `fc-list`) and a font on the system; without them there is a warning. The engine's Qt has no fontconfig, so a render reads a copy of the file with the fonts that Meltor chose (`svg-text.ts`). Qt ignores the CSS shorthand `font:`: write `font-family`, `font-size` and `font-weight`.
+- Text in an SVG image needs fontconfig (`fc-match`, `fc-list`) and a font on the system; without them there is a warning. The engine's Qt has no fontconfig, so a render reads a copy of the file with the fonts that Meltor chose (`svg-text.ts`).
 - Saturated colours in transparent clips are up to about 2.5 % off in an HLG video (pure red 670 instead of 689 of 1023).
 - Not tried: other NVIDIA cards than an RTX 4070 laptop, other distributions than CachyOS, a machine without systemd.

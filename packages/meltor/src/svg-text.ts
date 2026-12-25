@@ -1,6 +1,6 @@
 /**
  * Text in SVG files. The engine's Qt draws them and is built without fontconfig: it knows no font of the system, no
- * generic family such as sans-serif and no list of families, and draws a box for every letter. So for a render, Meltor
+ * generic family such as sans-serif, no list of families and no `font:` shorthand, and draws a box for every letter. So for a render, Meltor
  * asks the system's fontconfig: Qt gets a folder with just the fonts these files use (QT_QPA_FONTDIR), and a copy of each
  * file that names them. The project itself keeps the original files.
  */
@@ -43,22 +43,44 @@ export async function svgTextWarning(root: Element, folder: string): Promise<str
   return files.length ? noFonts(files) : undefined;
 }
 
-/** The file with every font-family changed by `change`, and one on the root element, for text that has none. */
+/** `font: italic bold 60px/1.2 serif` in its parts; Qt knows only those. What isn't given goes back to normal, as in CSS. */
+function expandFont(value: string): string | undefined {
+  const m = /^((?:[\w.-]+\s+)*?)([+]?(?:\d+\.?\d*|\.\d+)(?:%|(?!deg|grad|rad|turn)[a-z]+)|0|(?:xx?-)?(?:small|large)|xxx-large|medium|smaller|larger)(?:\s*\/\s*[\w.%+-]+)?\s*((?<=\s)[^\s\d].*|["'].*)$/is.exec(value.trim());
+  if (!m) return undefined; // caption, inherit, var(...), or a mistake
+  const is = { style: "normal", variant: "normal", weight: "normal" };
+  for (const word of m[1]!.toLowerCase().split(/\s+/).filter(Boolean)) {
+    if (/^(italic|oblique)$/.test(word)) is.style = word;
+    else if (word === "small-caps") is.variant = word;
+    else if (/^(bold|bolder|lighter|[1-9]\d{0,2}|1000)$/.test(word)) is.weight = word;
+    else if (!/^(normal|(ultra-|extra-|semi-)?(condensed|expanded)|-?[\d.]+(deg|grad|rad|turn))$/.test(word)) return undefined;
+  }
+  return `font-style: ${is.style}; font-variant: ${is.variant}; font-weight: ${is.weight}; font-size: ${m[2]}; font-family: ${m[3]!.trim()}`;
+}
+/** The value of a property in CSS, up to its end or `!important`. */
+const VALUE = /((?:"[^"]*"|'[^']*'|[^;}!"'])*)/.source;
+const expandFonts = (rules: string): string => rules.replace(new RegExp(`((?:^|[;{\\s/]))font\\s*:${VALUE}(!\\s*important)?`, "gi"), (all, before: string, value: string, important = "") => {
+  const parts = expandFont(value);
+  return parts === undefined ? all : before + (important ? parts.replaceAll(";", ` ${important};`) + ` ${important}` : parts);
+});
+
+/** The file with every `font:` written out, every font-family changed by `change`, and one on the root element, for text that has none. */
 export function changeFamilies(svg: string, change: (list: string) => string): string {
   // Fonts drawn in the SVG itself (<font-face>) are found by their name.
   const own = new Set([...svg.matchAll(/<(?:[\w-]+:)?font-face\s[^>]*?font-family\s*=\s*(["'])(.*?)\1/g)].map((m) => unescapeXml(m[2]!)));
-  const one = (list: string) => (!list.trim() || /^(inherit|initial|unset)$/i.test(list.trim()) || own.has(list.trim().replace(/^(["'])(.*)\1$/, "$2")) ? list : change(list.trim()));
-  const css = (rules: string, quote: string) => rules.replace(/((?:^|[;{\s/])font-family\s*:)((?:"[^"]*"|'[^']*'|[^;}!"'])*)/gi, (all, key: string, list: string) => {
+  const restore = (list: string, to: string) => (to === list.trim() ? list : to);
+  const one = (list: string) => (!list.trim() || /^(inherit|initial|unset)$/i.test(list.trim()) || own.has(list.trim().replace(/^(["'])(.*)\1$/, "$2")) ? list : restore(list, change(list.trim())));
+  const css = (rules: string, quote: string) => expandFonts(rules).replace(new RegExp(`((?:^|[;{\\s/])font-family\\s*:)${VALUE}`, "gi"), (all, key: string, list: string) => {
     const to = one(list);
     return to === list ? all : `${key} ${quote}${to}${quote}`;
   });
+  const sheet = (rules: string) => (rules.includes("&") && !rules.includes("<") ? escapeXml(css(unescapeXml(rules), '"')) : css(rules, '"'));
   const attributes = (tag: string) => tag.replace(/(\s)(font-family|style)(\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (_, space: string, name: string, is: string, a?: string, b?: string) => {
     const value = unescapeXml(a ?? b ?? "");
     return `${space}${name}${is}"${escapeXml(name === "style" ? css(value, "'") : one(value))}"`;
   });
   // Comments, style sheets, then tags with attributes.
   return svg.replace(/<!--[\s\S]*?-->|(<(?:[\w-]+:)?style\b[^>]*>)([\s\S]*?)(<\/(?:[\w-]+:)?style\s*>)|<[A-Za-z_][^\s/>]*(?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))+/g,
-    (all, open?: string, rules?: string, close?: string) => (open !== undefined ? `${open}${css(rules!, '"')}${close}` : all.startsWith("<!--") ? all : attributes(all)))
+    (all, open?: string, rules?: string, close?: string) => (open !== undefined ? open + sheet(rules!) + close : all.startsWith("<!--") ? all : attributes(all)))
     .replace(/<(?:[\w-]+:)?svg\b(?:[^>"'/]|"[^"]*"|'[^']*')*/, (tag) => (/\sfont-family\s*=/.test(tag) ? tag : `${tag.trimEnd()} font-family="${escapeXml(change("sans-serif"))}"`));
 }
 
