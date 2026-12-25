@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { type Clip, MeltorError, type PlanContext } from "@danielxir96/meltor";
 import { html } from "meltor-plugin-html";
 import { listen, type ModelName } from "./listen.ts";
-import { type Card, type Cut, cards, onTimeline, readWords, rename, srt, type Word, writeWords } from "./words.ts";
+import { type Card, type Cut, cards, changes, onTimeline, readWords, rename, srt, type Word, writeWords } from "./words.ts";
 
 export type { Card, Cut, Word } from "./words.ts";
 export { cards, srt } from "./words.ts";
@@ -60,10 +60,11 @@ export function captions(voice: string | readonly Cut[], options: CaptionOptions
     const most = options.words ?? rules.words[k];
     return { style: s, tall, position: position ?? (tall ? 0.64 : 0.93), size, ...(color ? { color } : {}), rules: { maxWords: most, maxChars: options.words ? most * 7 : rules.chars[k], pause: 0.6, linger: s === "box" ? 0.8 : 0.35 } };
   };
-  const page = (ctx?: PlanContext, words?: Word[]): Clip => {
-    const { rules, ...props } = ctx ? look(ctx) : { rules: undefined };
-    return html(own ? style : PAGE, { name, alpha: true, ...(own ? {} : { assets: [] }), props: { ...props, cards: words ? cards(words, rules!) : [] as Card[] } });
+  const page = (ctx?: PlanContext, shown: Card[] = [], times?: number[]): Clip => {
+    const { rules: _, ...props } = ctx ? look(ctx) : { rules: undefined };
+    return html(own ? style : PAGE, { name, alpha: true, ...(own ? {} : { assets: [] }), props: { ...props, cards: shown, ...(times ? { times } : {}) } });
   };
+  const made = (ctx: PlanContext): Card[] => cards(read(ctx), look(ctx).rules);
   const base = page();
 
   return {
@@ -91,8 +92,15 @@ export function captions(voice: string | readonly Cut[], options: CaptionOptions
       if (!frames) throw new MeltorError("captions() of a whole file need a duration in add()");
       return { width, height, frames, color: "sdr", alpha: true };
     },
-    render: (out, ctx) => page(ctx, read(ctx)).render(out, ctx),
-    still: (second, out, ctx) => page(ctx, read(ctx)).still!(second, out, ctx),
+    async render(out, ctx) {
+      const shown = made(ctx);
+      if (own) return page(ctx, shown).render(out, ctx); // it may move all the time
+      // The styles here change only with a word, about three times a second: draw each picture once.
+      const at = changes(shown, ctx.output.frames!, ctx.video.fps[0] / ctx.video.fps[1]);
+      await page(ctx, shown, at.map((f) => (f * ctx.video.fps[1]) / ctx.video.fps[0])).render(out, { ...ctx, output: { ...ctx.output, frames: at.length } });
+      return { holds: at.map((f, i) => (at[i + 1] ?? ctx.output.frames!) - f) };
+    },
+    still: (second, out, ctx) => page(ctx, made(ctx)).still!(second, out, ctx),
   };
 }
 

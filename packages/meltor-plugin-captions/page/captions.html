@@ -24,7 +24,7 @@
 <div id="place"><div id="card" dir="auto"></div></div>
 <script type="module">
   import "@fontsource-variable/archivo/wght.css";
-  const { cards, style, tall, position, size, color } = meltor.props;
+  const { cards, times, style, tall, position, size, color } = meltor.props;
   const place = document.getElementById("place"), card = document.getElementById("card"), root = document.documentElement;
   root.className = `${tall ? "tall" : "wide"} ${style}`;
   root.style.setProperty("--size", size);
@@ -53,7 +53,9 @@
   };
   await document.fonts.load('800 80px "Archivo Variable"');
   let from = 0;
-  meltor.onFrame((t) => {
+  meltor.onFrame((second, frame) => {
+    // `times`: one frame for each different picture. The small step keeps a frame that is exactly on a word on its side of it.
+    const t = (times ? times[frame] : second) + 1e-6;
     // Frames come in rising order, but a still can be anywhere.
     if (cards[from] && cards[from].start > t) from = 0;
     while (cards[from] && cards[from].end <= t) from++;

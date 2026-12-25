@@ -32,4 +32,9 @@ A plugin that gets updates can set `recipe: "my-countdown 1"` too: the version t
 
 Add `still(second, out, ctx)`, which writes one PNG, to make `--stills` quick. `@danielxir96/meltor/browser` has the parts for plugins that draw in a browser: bundling, the page, the check that the graphics card is used.
 
+Two more, for clips that are made from something slow or stand still:
+
+- `prepare(ctx, gpu)` makes files the clip needs, such as the words of a recording, before Meltor looks at its inputs. It is not called with `--check`.
+- `render` of a clip with `alpha` can write each different picture once and answer with `{ holds: [12, 30, ...] }`, the frames each one stays. At 4K60 in HLG, a second of transparent pictures otherwise costs several seconds of conversion.
+
 The five plugins in [packages](../packages) are complete examples; [the VHS one](../packages/meltor-plugin-vhs/src/index.ts) is the shortest.

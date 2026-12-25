@@ -67,8 +67,11 @@ export interface Clip {
   tiles?: boolean;
   /** The black areas in this clip are real picture: skip that check. */
   allowBlack?: boolean;
-  /** Write the whole clip to `out` (.mp4, or .mov with alpha). */
-  render(out: string, ctx: RenderContext): Promise<void>;
+  /**
+   * Write the whole clip to `out` (.mp4, or .mov with alpha). A clip with alpha that stands still most of the time can write each
+   * different picture once and answer with `holds`: for how many frames each of them stays. They add up to the clip's length.
+   */
+  render(out: string, ctx: RenderContext): Promise<{ holds: readonly number[] } | void>;
   /** Write one frame as a PNG to `out`, in the clip's own size. */
   still?(second: number, out: string, ctx: RenderContext): Promise<void>;
 }

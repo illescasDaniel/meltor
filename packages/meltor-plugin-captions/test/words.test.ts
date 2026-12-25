@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cards, onTimeline, readWords, rename, srt, type Word, writeWords } from "../src/words.ts";
+import { cards, changes, onTimeline, readWords, rename, srt, type Word, writeWords } from "../src/words.ts";
 
 const say = (text: string, start = 0, step = 0.4): Word[] => text.split(" ").map((t, i) => ({ text: t, start: start + i * step, end: start + i * step + step * 0.9 }));
 const texts = (ws: readonly Word[]): string => ws.map((w) => w.text).join(" ");
@@ -47,4 +47,10 @@ test("srt: numbers, times and two lines", () => {
   const s = srt([...say("Hello everyone, I'm Daniel.", 3599.5), ...say("This sentence is long enough that it has to go on two lines here.", 3605)]);
   assert.match(s, /^1\n00:59:59,500 --> 01:00:01,460\nHello everyone, I'm Daniel\.\n\n2\n01:00:05,000 --> /);
   assert.equal(s.trim().split("\n\n")[1]!.split("\n").length, 4);
+});
+
+test("changes: one frame for each different picture", () => {
+  const all = cards([{ text: "One", start: 0.5, end: 0.8 }, { text: "two.", start: 0.81, end: 1 }], { maxWords: 4, maxChars: 22, pause: 0.6, linger: 0.3 });
+  assert.deepEqual(changes(all, 60, 30), [0, 15, 25, Math.ceil(all[0]!.end * 30 - 1e-4)]);
+  assert.deepEqual(changes([], 60, 30), [0]);
 });

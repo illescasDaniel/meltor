@@ -1,0 +1,61 @@
+# meltor-plugin-captions
+
+Word-by-word captions for a [Meltor](https://www.npmjs.com/package/@danielxir96/meltor) video, from its voice. The words are heard on your computer: no account, no cloud.
+
+```bash
+npm install meltor-plugin-captions
+```
+
+```ts
+import { video } from "@danielxir96/meltor";
+import { captions } from "meltor-plugin-captions";
+
+export default video({ size: "4k" }, (v) => {
+  const cuts = [{ path: "./takes/hello.mov", from: 2.1, duration: 14 }, { path: "./takes/demo.mov", from: 0.8, duration: 31 }];
+  for (const c of cuts) v.track("camera").add(c.path, { from: c.from, duration: c.duration });
+  v.voice("voice", cuts);
+  v.track("captions").add(captions(cuts, { names: { "cloud code": "Claude Code" }, srt: "video.en.srt" }));
+});
+```
+
+`captions()` gets the same cuts as `v.voice()`, or one file that starts at second 0. Each recording is heard once and whole, so a cut can move without listening again, and a word that a cut leaves out is not shown.
+
+## Correct the words
+
+The words of `takes/hello.mov` are in `captions/hello.words.json`, one line for each phrase:
+
+```json
+[2.31, 2.52, "This"], [2.52, 2.61, "is"], [2.61, 2.98, "Melder."],
+```
+
+Correct a word there and render: only the captions are drawn again, nothing is heard again. A name that is wrong everywhere is shorter in `names`. To listen again, delete the file. Keep the folder in git: with it, another computer doesn't need the speech model.
+
+`--check` never listens. It says that the captions still have to be rendered.
+
+## Options
+
+| | |
+|---|---|
+| `style` | `"pop"`: few large words, the spoken one in colour (default in a vertical video). `"box"`: calm lines on a dark plate (default in a wide one). Or an `.html` file of your own |
+| `color`, `size`, `position` | of the spoken word; 1 = the style's size; 0 = top, 1 = bottom. In a vertical video the default stays clear of the buttons and texts of Shorts |
+| `words` | most words on screen at once |
+| `names` | heard → right |
+| `language` | `en`, `fr`, `de`, `it`, `es`, `pt`, `el`, `nl`, `pl`, `zh`, `ja`, `ko`, `vi` or `ar`. Say it if it isn't English |
+| `srt` | also write the captions to this file, for YouTube |
+| `folder` | of the word files (`captions`, next to the video file) |
+| `model` | `"large"` (default with a graphics card that has 3.5 GB free) or `"small"` (without) |
+
+A style of your own is a page of [meltor-plugin-html](../meltor-plugin-html/README.md) that gets `meltor.props.cards`: `[{ start, end, words: [{ text, start, end }] }]`, in seconds of the clip. [The built-in one](page/captions.html) is a good start.
+
+## The words alone
+
+```ts
+import { listen } from "meltor-plugin-captions/listen";
+const { words } = await listen(["takes/hello.mov"]);   // [[{ text, start, end }, ...]]
+```
+
+## The speech model
+
+[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (Apache-2.0), run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT) with Vulkan or on the processor; no Python. The first use downloads it into Meltor's data folder: 2.4 GB, or 0.5 GB for the small one.
+
+MIT. The font of the styles is [Archivo](https://github.com/Omnibus-Type/Archivo) (OFL-1.1).

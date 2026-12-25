@@ -118,3 +118,10 @@ export function srt(words: readonly Word[]): string {
     return `${i + 1}\n${time(c.start)} --> ${time(c.end)}\n${at ? `${all.slice(0, at).join(" ")}\n${all.slice(at).join(" ")}` : all.join(" ")}\n`;
   }).join("\n");
 }
+
+/** The frames on which the picture of these cards changes, the first one included. */
+export function changes(cards: readonly Card[], frames: number, fps: number): number[] {
+  // The page shows a word from the first frame that isn't before its start.
+  const frame = (t: number): number => Math.max(0, Math.ceil((t - 1e-6) * fps));
+  return [...new Set([0, ...cards.flatMap((c) => [c.start, c.end, ...c.words.map((w) => w.start)].map(frame))])].filter((f) => f < frames).sort((a, b) => a - b);
+}
