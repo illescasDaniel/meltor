@@ -54,6 +54,19 @@ class Wave(Scene):
         self.play(Create(wave), run_time=2)`,
   },
   {
+    package: "meltor-plugin-html", name: "HTML", clip: "page", color: "lilac",
+    text: "Plain HTML, CSS and JavaScript, no framework needed. CSS animations, timers and videos follow the film's clock, and each frame waits for its fonts and pictures. Here one CSS grid moves its tracks.",
+    file: "scenes/title.html", lang: "html",
+    code: `<meta name="meltor" content="duration=3, alpha">
+<style>
+  h1 { animation: rise 0.6s ease-out both }
+  @keyframes rise {
+    from { opacity: 0; translate: 0 80px }
+  }
+</style>
+<h1>Any page can be a clip</h1>`,
+  },
+  {
     package: "meltor-plugin-vhs", name: "VHS", clip: "check", color: "amber",
     text: "Terminal recordings from a script. The commands really run, and the clip is recorded again when the script changes.",
     file: "scenes/check.tape", lang: "tape",
