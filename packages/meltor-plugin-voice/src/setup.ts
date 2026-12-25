@@ -117,7 +117,7 @@ export async function remove({ yes = false, log = console.log }: { yes?: boolean
 }
 
 async function makeEnvironment(log: Log): Promise<void> {
-  const dir = home(), tools = join(dir, `uv-${UV.version}`), uv = join(tools, "uv"), packed = join(dir, UV.name), cache = join(dir, "cache");
+  const dir = home(), tools = join(dir, `uv-${UV.version}`), uv = join(tools, "uv"), packed = join(dir, UV.name), cache = join(dir, "cache"), tmp = join(dir, "tmp");
   if (!existsSync(uv)) {
     await download(UV.url, packed, UV, log);
     await rm(`${tools}.part`, { recursive: true, force: true });
@@ -126,8 +126,9 @@ async function makeEnvironment(log: Log): Promise<void> {
     await rename(`${tools}.part`, tools);
     await rm(packed);
   }
+  await mkdir(tmp, { recursive: true }); // on many systems /tmp is in RAM, too small for PyTorch
   const run = async (what: string, args: readonly string[]) => {
-    const p = start(uv, args, { stdio: ["ignore", "inherit", "inherit"], env: { UV_CACHE_DIR: cache, ...process.env, UV_PYTHON_INSTALL_DIR: join(dir, "python"), UV_NO_CONFIG: "1" } });
+    const p = start(uv, args, { stdio: ["ignore", "inherit", "inherit"], env: { UV_CACHE_DIR: cache, ...process.env, UV_PYTHON_INSTALL_DIR: join(dir, "python"), UV_NO_CONFIG: "1", TMPDIR: tmp } });
     const code = await new Promise<number>((done, fail) => { p.on("close", (c) => done(c ?? 1)); p.on("error", fail); });
     if (code) throw new MeltorError(`${what} failed. What was downloaded is kept: run the setup again to go on`);
   };
@@ -136,6 +137,7 @@ async function makeEnvironment(log: Log): Promise<void> {
   await run("installing the packages", ["pip", "install", "--python", python(), "--no-deps", "--require-hashes", "--only-binary", ":all:", "-r", REQUIREMENTS]);
   await must("trying the packages", python(), ["-c", "import torch, voxcpm, faster_whisper"]);
   await writeFile(mark(), wanted());
+  await rm(tmp, { recursive: true, force: true });
   await rm(cache, { recursive: true, force: true }); // the environment has its own links to the files
 }
 

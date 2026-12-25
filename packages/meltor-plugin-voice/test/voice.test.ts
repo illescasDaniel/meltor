@@ -1,8 +1,11 @@
 /** What can be checked without the model. */
 import assert from "node:assert/strict";
+import { chmod, mkdir, mkdtemp, readdir, rm, truncate, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
-import { isSoundClip } from "@danielxir96/meltor";
+import { isSoundClip, type PlanContext } from "@danielxir96/meltor";
 import { voice } from "../src/index.ts";
+import { LISTENER, SPEAKER } from "../src/setup.ts";
 
 const me = voice({ reference: "me.wav", transcript: "Hello there.", seed: 2 });
 
@@ -24,4 +27,28 @@ test("mistakes are explained", () => {
   assert.throws(() => voice({ reference: "me.wav", transcript: "" }), /transcript of me\.wav/);
   assert.throws(() => me.say(" ... "), /needs a text/);
   assert.throws(() => me.say("word ".repeat(61)), /61 words.*split it/);
+});
+
+test("a run that is stopped says so, and another failure shows its reason without the progress bars", async (t) => {
+  const work = join(import.meta.dirname, "../../../work"), before = { ...process.env };
+  await mkdir(work, { recursive: true });
+  const dir = await mkdtemp(join(work, "voice-test-")), python = join(dir, "python"), cache = join(dir, "cache");
+  t.after(async () => { process.env = before; await rm(dir, { recursive: true }); });
+  Object.assign(process.env, { MELTOR_HOME: dir, MELTOR_VOICE_PYTHON: python });
+  for (const m of [SPEAKER, LISTENER]) for (const f of m.files) { // empty files that only have the right size
+    const to = join(dir, "voice/models", `${m.folder}-${m.revision.slice(0, 8)}`, f.name);
+    await mkdir(join(to, ".."), { recursive: true });
+    await writeFile(to, "");
+    await truncate(to, f.size);
+  }
+  const clip = me.say("Hi."), done: unknown[] = [], logs: string[] = [];
+  const make = async (script: string) => {
+    await writeFile(python, `#!/bin/sh\necho '{"line": 0, "words": []}'\n${script}\n`);
+    await chmod(python, 0o755);
+    const ctx = { cache, resolve: (p: string) => p, log: (l: string) => logs.push(l) } as unknown as PlanContext;
+    return clip.maker.make([{ clip, out: join(dir, "x.wav"), done: async (words: unknown) => { done.push(words); } }] as unknown as Parameters<typeof clip.maker.make>[0], ctx);
+  };
+  await assert.rejects(make("kill -TERM $$"), { message: "stopped. The sentences that were finished are kept" });
+  await assert.rejects(make("printf '  0%%| | 0/40\\r 50%%| | 20/40\\nno memory left\\n' >&2; exit 1"), { message: "the voice could not be made:\n  no memory left" });
+  assert.deepEqual([done, await readdir(cache)], [[[], []], []]);
 });
