@@ -98,7 +98,7 @@ Put this into the `AGENTS.md` or `CLAUDE.md` of your project:
 ## Requirements
 
 - Linux x86-64 and an NVIDIA card that encodes AV1 (RTX 40 or newer), with its driver.
-- Node 22.18 or newer (it runs `.ts` files by itself). `tar` and `flock` (util-linux), which every distribution has.
+- Node 22.18 or newer (it runs `.ts` files by itself). `tar`, and `flock` and `setpriv` (util-linux), which every distribution has.
 - An X server, or XWayland under Wayland: the engine needs it for the graphics card.
 - With systemd, all renderers together get a memory limit, so a big video can't take the desktop down.
 
