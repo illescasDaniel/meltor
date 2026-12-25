@@ -18,14 +18,14 @@ export default video({ size: "1080p", fps: 30, title: "A video that speaks" }, (
     return { end: now, at: (words: string) => start + t.at(words) };
   };
 
-  scene("assets/title.svg", her.say("This voice was never recorded. It is a clone, made from a few seconds of sound."));
+  scene("assets/title.png", her.say("This voice was never recorded. It is a clone, made from a few seconds of sound."));
 
-  const count = scene("assets/empty.svg", her.say("The pictures wait for the words: a circle, a square, and a triangle."));
+  const count = scene("assets/empty.png", her.say("The pictures wait for the words: a circle, a square, and a triangle."));
   for (const [i, shape] of ["circle", "square", "triangle"].entries()) {
     const start = count.at(shape);
     (i ? v.track(shape) : over).add(`assets/${shape}.svg`, { start, duration: count.end - start, fade: { in: 0.15 } });
   }
 
-  scene("assets/change.svg", her.say("Change one sentence, and Meltor speaks only that sentence again."));
-  scene("assets/end.svg", her.say("And please tell people when a voice is made by a computer, like this one.", { pause: 0.8 }));
+  scene("assets/change.png", her.say("Change one sentence, and Meltor speaks only that sentence again."));
+  scene("assets/end.png", her.say("And please tell people when a voice is made by a computer, like this one.", { pause: 0.8 }));
 });
