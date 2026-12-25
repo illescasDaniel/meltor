@@ -5,6 +5,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
 import { describeLevels, encodeSound, type Levels, levels, mux, planSound, type SoundPlan, type SoundSettings, startMix } from "./mix.ts";
+import { pictureId, pictureTag } from "./picture.ts";
 import { must } from "./process.ts";
 import { type ProjectInfo, readProject, renderCopy, windowFrames } from "./render.ts";
 import { finish, loudness, partOf, traits } from "./verify.ts";
@@ -91,22 +92,25 @@ export async function checkReplacement(old: string, out: string): Promise<void> 
 
 /**
  * Writes `out`: the picture of `old`, a finished render of this project, with the project's sound as it is now. The picture, its
- * HDR metadata and an attached SDR table are copied. It stops when the number of frames differs; other changes of the
- * picture it can't see. `out` is checked like a render and gets its name at the end; a file with that name is replaced.
+ * HDR metadata and an attached SDR table are copied. It stops when `old` was rendered from another picture: other scenes, files,
+ * places or times. `out` is checked like a render and gets its name at the end; a file with that name is replaced.
+ * `picture`: the same project with the names of all its clips, where `mlt` is one made for its sound.
  */
-export async function replaceSound(engine: Engine, mlt: string, old: string, out: string, settings: SoundSettings, work: string, log: Log): Promise<void> {
+export async function replaceSound(engine: Engine, mlt: string, old: string, out: string, settings: SoundSettings, work: string, log: Log, picture?: Element): Promise<void> {
   await checkReplacement(old, out);
-  const was = await traits(engine, old);
+  const was = await traits(engine, old), now = await pictureId(engine, picture ?? (await readProject(mlt)).root, dirname(resolve(mlt)), settings.frames);
   await withMix(engine, mlt, settings, work, (info, frames) => {
     if (was.frames !== frames) throw new MeltorError(`${basename(old)} has ${was.frames} frames and the project ${frames}${settings.frames ? " in this range" : ""}, so its picture is another one. Render the video again`);
     if (info.hlg !== (was.transfer !== "sdr")) throw new MeltorError(`${basename(old)} is ${was.transfer === "sdr" ? "SDR and the project is HLG" : "HDR and the project is SDR"}. Render the video again`);
+    if (was.picture === undefined) log(`warning: ${basename(old)} doesn't say what its picture was made from (Meltor 0.2.6 or older), so a change of the picture would not be noticed`);
+    else if (was.picture !== now) throw new MeltorError(`the picture of ${basename(old)} is not the one the video has now: ${settings.frames ? "it is another range, or " : ""}a scene, a file, a filter or a time was changed. A new sentence also moves the pictures that follow it. Render the video again: finished clips are used again`);
     if (was.others.length) log(`warning: not copied from ${basename(old)}: ${was.others.join(", ")}`);
   }, async (wav, plan, _, frames) => {
     const l = levels(await loudness(engine, wav), plan), opus = join(dirname(wav), "sound.mka");
     log(describeLevels(l));
     await encodeSound(engine, wav, opus, l, plan.abitrate, log);
     await finish(engine, out, async (part) => {
-      await mux(engine, old, opus, part, frames, [], true);
+      await mux(engine, old, opus, part, frames, was.picture ? pictureTag(part, was.picture) : [], true);
       return { transfer: was.transfer, frames, lut: was.lut, metadata: was.metadata, limit: plan.peak };
     }, log);
   });

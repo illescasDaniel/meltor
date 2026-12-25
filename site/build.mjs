@@ -70,10 +70,20 @@ const peaks = JSON.parse(read("site/public/media/peaks.json")), wave = `M0 50 ${
 const rows = [...tracks.filter((t) => t.kind === "video").reverse(), ...tracks.filter((t) => t.kind !== "video")];
 const timeline = rows.map((t) => `<div class="track"><span class="track-name">${t.name}</span><div class="lane">${clips.map((c, i) => [c, i]).filter(([c]) => c.track === t.name).map(([c, i]) =>
   `<button type="button" class="clip" data-clip="${i}" data-start="${c.start}" data-end="${c.end}" style="--c:var(--${c.color});left:${((c.start / total) * 100).toFixed(3)}%;width:${(((c.end - c.start) / total) * 100).toFixed(3)}%" aria-label="${c.name}, ${c.kind}, from second ${c.start} to ${c.end}">${c.color === "sound" ? `<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d="${wave}"/></svg>` : `<span>${c.name}</span>`}</button>`).join("")}</div></div>`).join("\n");
-const legend = plugins.map((p) => `<li style="--c:var(--${p.color})">${p.name}</li>`).join("");
+const legend = plugins.filter((p) => clips.some((c) => c.kind === p.name)).map((p) => `<li style="--c:var(--${p.color})">${p.name}</li>`).join("");
+
+const loop = (p) => `<video class="loop" muted loop playsinline preload="none" poster="media/${p.clip}.webp" width="1280" height="720" aria-label="A clip made with ${p.name}"><source src="media/${p.clip}-av1.mp4" type='video/mp4; codecs="av01.0.08M.10"'><source src="media/${p.clip}.mp4" type="video/mp4"></video>`;
+/** Sentences with a button each. Their words, and a picture after the last one, show up when they are said. */
+const speech = () => {
+  const samples = JSON.parse(read("site/voice/samples.json"));
+  return `<div class="speech"><ol>${samples.map((s, i) => `
+    <li><button type="button" class="round" data-speak="media/${s.file}" aria-label="Play sentence ${i + 1}">${ICON}</button><p>${s.words.map(([w, at], k) => { const word = `<span data-at="${at}">${escape(w)}</span>`; return i === samples.length - 1 && k === s.words.length - 1 ? `<b>${word} <img data-at="${at}" src="icon.svg" alt="" width="64" height="64"></b>` : word; }).join(" ")}</p></li>`).join("")}
+  </ol><p class="made">AI-made speech in Daniel’s voice, with Daniel’s permission. Daniel is the author of Meltor.</p></div>`;
+};
+const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l12.5-7.5z"/><path class="i-pause" d="M6 6h12v12H6z"/></svg>';
 
 const pluginRows = plugins.map((p) => `<article class="plugin" style="--c:var(--${p.color})">
-  <video class="loop" muted loop playsinline preload="none" poster="media/${p.clip}.webp" width="1280" height="720" aria-label="A clip made with ${p.name}"><source src="media/${p.clip}-av1.mp4" type='video/mp4; codecs="av01.0.08M.10"'><source src="media/${p.clip}.mp4" type="video/mp4"></video>
+  ${p.sound ? speech() : loop(p)}
   <div class="plugin-text"><h3>${p.name}</h3><p>${escape(p.text)}</p>
   <pre class="code" tabindex="0" aria-label="${p.file}"><code>${highlight(p.code, p.lang)}</code></pre>
   <p class="more"><a href="https://www.npmjs.com/package/${p.package}">${p.package}</a></p></div>
@@ -97,7 +107,7 @@ writeFileSync(join(OUT, "llms.txt"), [absolute(readme, ""), ...["reference.md", 
 console.log(`_site: ${clips.length} clips, ${total} s`);
 
 if (process.argv.includes("--serve")) {
-  const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".mp4": "video/mp4", ".webp": "image/webp", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
+  const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".mp4": "video/mp4", ".m4a": "audio/mp4", ".webp": "image/webp", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
   createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, "http://x").pathname), f = join(OUT, path.endsWith("/") ? `${path}index.html` : path); // join() keeps ".." inside _site
     if (!f.startsWith(OUT) || !existsSync(f) || !statSync(f).isFile()) { res.writeHead(404).end("not found"); return; }

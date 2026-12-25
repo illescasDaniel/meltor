@@ -1,9 +1,9 @@
 /** The library: `video(settings, build)` describes a video. Nothing is read or rendered until the `meltor` command does it. */
-import { type Clip, type Color, isClip, type VideoFormat } from "./clip.ts";
+import { type Clip, type Color, isClip, isSoundClip, type SoundClip, type SoundTiming, type VideoFormat, type Word } from "./clip.ts";
 import { MeltorError } from "./errors.ts";
 import type { Filter, Rect } from "./filters.ts";
 import type { VoiceOptions } from "./project.ts";
-import { rate, type Rate, toSeconds } from "./time.ts";
+import { rate, type Rate, toFrames, toSeconds } from "./time.ts";
 
 const SIZES = { "4k": [3840, 2160], "1440p": [2560, 1440], "1080p": [1920, 1080], "720p": [1280, 720] } as const;
 
@@ -33,7 +33,7 @@ export interface AddOptions {
   volume?: number;
   /**
    * Keep the source's sound. Default: yes for media files, except when an audio track or voice() uses the same file.
-   * Clips from plugins have no sound.
+   * Clips from plugins with a picture have no sound.
    */
   audio?: boolean;
   /** MLT filters, applied after `rect` and before `fade`. Colour first, then `rect`, corners and shadow. See `filters`. */
@@ -47,21 +47,33 @@ export interface AddOptions {
 }
 
 export interface VoiceCut {
-  path: string;
+  /** A file, or a clip from a plugin that is only sound. */
+  path: string | SoundClip;
   /** Second on the timeline. Default: right after the cut before. */
   start?: number;
-  duration: number;
+  /** A file needs one. Default for a clip from a plugin: all of it. */
+  duration?: number;
   /** First second read from the source. Default 0. */
   from?: number;
 }
 
-export interface Placement { track: string; index: number; source: string | Clip; options: AddOptions }
+/** When a sound clip is over and when its words are said, in seconds from its start. */
+export interface Timing {
+  duration: number;
+  /** false: the clip is not made yet, and these times are a guess. */
+  exact: boolean;
+  words: readonly Word[];
+  /** The second in which a word or some words that follow each other start. `nth`: 2 for the second time they are said. */
+  at(words: string, nth?: number): number;
+}
+
+export interface Placement { track: string; index: number; source: string | Clip | SoundClip; options: AddOptions }
 export interface VoicePlacement { name: string; cuts: readonly VoiceCut[]; options: VoiceOptions }
 export interface TrackPlan { name: string; kind: "video" | "audio" | "voice"; items: Placement[]; voice?: VoicePlacement }
 
 export interface Track {
   /** Add a media file or a clip from a plugin. Returns the track. */
-  add(source: string | Clip, options?: AddOptions): Track;
+  add(source: string | Clip | SoundClip, options?: AddOptions): Track;
 }
 
 export interface Builder {
@@ -74,6 +86,11 @@ export interface Builder {
   audio(name: string): Track;
   /** A voice made of cuts from one or more files, with noise reduction and a short crossfade on every cut. */
   voice(name: string, cuts: readonly VoiceCut[], options?: VoiceOptions): void;
+  /**
+   * How long a sound clip from a plugin lasts and when its words are said, to place pictures by it. The build function runs
+   * once more when the clip is made, so it must do the same each time; `--check` goes by a guess until then.
+   */
+  timing(clip: SoundClip): Timing;
   /** Gain on the whole mix in dB. The render sets the loudness by itself, so this is rarely needed. */
   gain(db: number): void;
   /** Seconds of a whole number of frames, for exact cuts and keyframes. */
@@ -85,6 +102,8 @@ export class Video {
   readonly title: string | undefined;
   readonly tracks: TrackPlan[] = [];
   gain = 0;
+  /** Clips whose timing() was asked for. */
+  readonly timed = new Set<SoundClip>();
 
   constructor(settings: VideoSettings) {
     const { size = "1080p", fps = 60, color = "sdr", title } = settings;
@@ -100,14 +119,16 @@ export class Video {
 
 export type Build = (v: Builder) => void | Promise<void>;
 
+/** What is known about the sound clips that are made. */
+export type Known = (clip: SoundClip) => SoundTiming | undefined;
 /** What a video file exports by default: call `load()` to get the finished description. */
-export interface VideoFile { load(): Promise<Video> }
+export interface VideoFile { load(known?: Known): Promise<Video> }
 
 export function video(settings: VideoSettings, build: Build): VideoFile {
   return {
-    async load() {
+    async load(known = () => undefined) {
       const v = new Video(settings);
-      await build(builder(v));
+      await build(builder(v, known));
       if (!v.tracks.some((t) => t.items.length || t.voice)) throw new MeltorError("the video is empty: add something to a track");
       return v;
     },
@@ -117,7 +138,7 @@ export const isVideoFile = (x: unknown): x is VideoFile => typeof x === "object"
 
 const OPTIONS = new Set<string>(["start", "duration", "from", "rect", "fade", "volume", "audio", "filters", "color", "hold"] satisfies (keyof AddOptions)[]);
 
-function builder(v: Video): Builder {
+function builder(v: Video, known: Known): Builder {
   const { width, height, fps } = v.format;
   const track = (name: string, kind: "video" | "audio"): Track => {
     let plan = v.tracks.find((t) => t.name === name);
@@ -126,8 +147,9 @@ function builder(v: Video): Builder {
     const self: Track = {
       add(source, options = {}) {
         const where = `track "${name}", clip ${plan.items.length + 1}`;
-        if (typeof source !== "string" && !isClip(source)) throw new MeltorError(`${where}: add() takes a file path or a clip from a plugin, not ${typeof source}`);
-        if (typeof source !== "string" && kind === "audio") throw new MeltorError(`${where}: clips from plugins have no sound; add "${source.name}" to a video track`);
+        if (typeof source !== "string" && !isClip(source) && !isSoundClip(source)) throw new MeltorError(`${where}: add() takes a file path or a clip from a plugin, not ${typeof source}`);
+        if (isSoundClip(source) && kind === "video") throw new MeltorError(`${where}: "${source.name}" is only sound. Use v.audio("...") for it`);
+        if (isClip(source) && kind === "audio") throw new MeltorError(`${where}: clips from plugins have no sound; add "${source.name}" to a video track`);
         for (const k of Object.keys(options)) if (!OPTIONS.has(k)) throw new MeltorError(`${where}: unknown option "${k}". Options: ${[...OPTIONS].join(", ")}`);
         for (const k of ["start", "duration", "from"] as const) seconds(options[k], `${where}: ${k}`, k === "duration");
         plan.items.push({ track: name, index: plan.items.length, source, options });
@@ -144,16 +166,38 @@ function builder(v: Video): Builder {
       if (v.tracks.some((t) => t.name === name)) throw new MeltorError(`track "${name}" exists already; a voice needs its own name`);
       if (!cuts.length) throw new MeltorError(`voice "${name}" has no cuts`);
       cuts.forEach((c, i) => {
-        if (typeof c.path !== "string") throw new MeltorError(`voice "${name}", cut ${i + 1}: path is missing`);
+        if (typeof c.path !== "string" && !isSoundClip(c.path)) throw new MeltorError(`voice "${name}", cut ${i + 1}: path is missing`);
         seconds(c.start, `voice "${name}", cut ${i + 1}: start`);
         seconds(c.from, `voice "${name}", cut ${i + 1}: from`);
-        if (c.duration === undefined) throw new MeltorError(`voice "${name}", cut ${i + 1} (${c.path}): duration is missing`);
+        if (c.duration === undefined && typeof c.path === "string") throw new MeltorError(`voice "${name}", cut ${i + 1} (${c.path}): duration is missing`);
         seconds(c.duration, `voice "${name}", cut ${i + 1}: duration`, true);
       });
       v.tracks.push({ name, kind: "voice", items: [], voice: { name, cuts, options } });
     },
+    timing(clip) {
+      if (!isSoundClip(clip)) throw new MeltorError("timing() takes a sound clip from a plugin");
+      v.timed.add(clip);
+      const found = known(clip), t = found ?? clip.estimate;
+      // Whole frames, as on the timeline: otherwise clips that are placed one after another would overlap by one.
+      return timing(clip, { ...t, duration: toSeconds(toFrames(t.duration, fps), fps) }, !!found);
+    },
     gain(db) { v.gain = db; },
     seconds: (frames) => toSeconds(frames, fps),
+  };
+}
+
+const plain = (s: string): string[] => s.toLowerCase().replace(/['’]/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+export function timing(clip: Pick<SoundClip, "name">, { duration, words = [] }: SoundTiming, exact: boolean): Timing {
+  // One word of the text can be two here: "4K60-ready".
+  const all = words.flatMap((w) => plain(w.text).map((text) => ({ text, start: w.start })));
+  return {
+    duration, exact, words,
+    at(text, nth = 1) {
+      const wanted = plain(text), found = wanted.length ? all.filter((_, i) => wanted.every((w, k) => all[i + k]?.text === w)) : [];
+      if (!found[nth - 1]) throw new MeltorError(`clip "${clip.name}": ${words.length ? `"${text}" is not said${nth > 1 ? ` ${nth} times` : ""} in it` : "its plugin gives no times of words"}`);
+      return found[nth - 1]!.start;
+    },
   };
 }
 

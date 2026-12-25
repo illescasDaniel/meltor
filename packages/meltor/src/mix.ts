@@ -105,8 +105,8 @@ export async function encodeSound(engine: Engine, wav: string, opus: string, l: 
  * otherwise waits for the sound only until the picture is 10 s ahead, and copying an attachment makes it run ahead. The sound
  * then lands behind the whole picture, and players go silent.
  */
-export async function mux(engine: Engine, picture: string, opus: string, out: string, frames: number, attach: readonly string[] = [], keepAttachments = false): Promise<void> {
+export async function mux(engine: Engine, picture: string, opus: string, out: string, frames: number, extra: readonly string[] = [], keepAttachments = false): Promise<void> {
   // The number of frames, not -shortest: that drops the last frame when the sound is a fraction of one shorter.
   await must("putting picture and sound together", engine.ffmpeg, ["-v", "error", "-nostdin", "-i", picture, "-i", opus, "-map", "0:v:0", "-map", "1:a:0", ...(keepAttachments ? ["-map", "0:t?"] : []), "-frames:v", String(frames),
-    "-c", "copy", "-max_interleave_delta", "0", ...attach, ...(extname(out).toLowerCase() === ".mkv" ? [] : ["-movflags", "+faststart"]), out]);
+    "-c", "copy", "-max_interleave_delta", "0", ...extra, ...(extname(out).toLowerCase() === ".mkv" ? [] : ["-movflags", "+faststart"]), out]);
 }

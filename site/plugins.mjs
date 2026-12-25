@@ -1,6 +1,7 @@
 /**
  * The plugins on the page, in order. To show a new one: add it here, use it in film/video.ts, render the film and run
  * encode.sh. `color` also marks its clips on the timeline.
+ * One that makes only sound (`sound`) is not in the film. It gets sentences to play, which voice/make.ts speaks.
  */
 export const plugins = [
   {
@@ -75,5 +76,20 @@ Set TypingSpeed 28ms
 Type "meltor video.ts --check"
 Enter
 Sleep 5s`,
+  },
+  {
+    package: "meltor-plugin-voice", name: "Voice", sound: true, color: "leaf",
+    text: "A narrator from a recording of about 15 seconds: your own voice, or one you have permission to use. It runs on your graphics card, so no recording leaves your computer. Every sentence is transcribed to check that all of it was said.",
+    file: "video.ts",
+    code: `const me = voice({
+  reference: "me.wav",
+  transcript: "What I say in it.",
+});
+const line = me.say("Prices fell in May.");
+
+v.audio("voice").add(line);
+v.track("main").add(chart, {
+  start: v.timing(line).at("fell"),
+});`,
   },
 ];
