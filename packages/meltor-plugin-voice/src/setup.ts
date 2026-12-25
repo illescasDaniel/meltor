@@ -94,7 +94,7 @@ export async function setup({ yes = false, log = console.log }: { yes?: boolean;
     for (const m of models) log(`  ${m.what}: ${GB(size(m))}${left(m) < size(m) ? `, ${GB(left(m))} of it still to download` : ""}`);
     log(`In all ${GB(rest + (env ? ENV.download : 0))} to download and ${GB(need)} on disk; ${GB(free)} are free. Remove it with: npx meltor-plugin-voice remove`);
     log("Clone only your own voice, or one you have permission for, and say that the speech is made by AI. The model's authors forbid impersonation, fraud and disinformation.");
-    if (free < need + 1e9) throw new MeltorError(`not enough space: ${GB(need + 1e9)} have to be free (1 GB to spare). Free some, or set MELTOR_HOME to a folder on another disk, also when you render`);
+    if (free < need + 1e9) throw new MeltorError(`not enough space: ${GB(need + 1e9)} have to be free (1 GB to spare). Free some, or set MELTOR_HOME to a folder on another disk, always, and run npx meltor setup there too`);
     if (!await ask("Download and install it?", yes, log)) return;
     if (env) await makeEnvironment(log);
     for (const m of models) for (const f of m.files) await download(`https://huggingface.co/${m.repo}/resolve/${m.revision}/${f.name}`, join(own(m), f.name), f, log);

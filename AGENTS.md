@@ -13,8 +13,9 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
 - `packages/meltor-plugin-{remotion,threejs,vhs}/` one function each.
 - `packages/meltor-plugin-blender/` `render.ts` starts Blender with `python/meltor_blender.py` and, for a TypeScript scene, a Node process (`runner.ts`) whose `bpy` (`bridge.ts`) is a proxy that waits for Blender over two FIFOs. `src/bpy.ts` is generated: `scripts/bpy-types.py` says how. Its tests need Blender. Files that use Blender's API (`bpy`), scenes too, are GPL-2.0-or-later and say so in their first line; the rest is MIT ([why](docs/legal.md#blender)).
 - `packages/meltor-plugin-manim/` `render.ts` starts `manim render python/meltor_manim.py`: once to learn a scene's length and files, then in several processes that take turns to write raw frames into one FIFO. The script replaces methods of Manim's Cairo renderer (0.18 to 0.22; 0.30 is built differently). Its tests need Manim (`MELTOR_MANIM`).
+- `packages/meltor-plugin-voice/` narration as sound clips (`SoundClip` in `clip.ts`). `setup.ts` and `cli.ts`: the plugin's own `setup` and `remove` (uv, Python, packages, models, all at fixed versions with sha256; `scripts/requirements.py` writes the list of packages). `python/meltor_voice.py` speaks all missing sentences in one run, and `listen` checks each one and finds the times of its words. Its tests need no model.
 - `docs/` options, plugins, tests; `assets/` pictures of the README; `scripts/npm-docs.mjs` copies the README and the documentation into the npm package.
-- `examples/demo/` all plugins but Manim in one video, with generated media (`node make-media.ts`); `examples/manim/` Manim scenes, opaque and transparent.
+- `examples/demo/` all plugins but Manim in one video, with generated media (`node make-media.ts`); `examples/manim/` Manim scenes, opaque and transparent; `examples/voice/` a video that speaks, in a made-up voice.
 - `site/` the website, https://illescasdaniel.github.io/meltor/: `index.html` and `public/` by hand, `plugins.mjs` the plugins it shows, `film/` the film on it (made with Meltor), `build.mjs` puts it together in `_site/`.
 
 ## Work on it
@@ -45,7 +46,8 @@ npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a c
 ```
 
 - The code panel, the timeline and `llms.txt` are made from `site/film/video.ts` and the documentation, so in `video.ts` every `.add(` stays on a line of its own, with a duration.
-- A new plugin: an entry in `site/plugins.mjs`, a shot in the film, a loop in `site/encode.sh`.
+- A new plugin: an entry in `site/plugins.mjs`, a shot in the film, a loop in `site/encode.sh`. One that makes only sound isn't in the film: `site/voice/` has its sentences, and `MELTOR_VOICE_REFERENCE=<recording> node site/voice/make.ts` speaks them again after a change.
+- The voice on the page is Daniel's, who agreed to it for the page only. Never commit the recording, and never use that voice in tests, examples or packages.
 - The encoded files in `site/public/media/` are in git, because CI has no graphics card. Each new film adds about their size to the repository: render when the film changes, not for every try.
 - `.github/workflows/pages.yml` publishes it from `main`.
 
@@ -56,6 +58,7 @@ npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a c
 - `autoclose` on every playlist of the copy that is rendered, never in the project itself (it breaks Shotcut).
 - MLT's `mlt-xml.dtd` has a mistake (`<!ELEMENT properties property >`), which `parseDtd` accepts.
 - Mux with `-max_interleave_delta 0` and with sound that is encoded already (`mux` in `mix.ts`). Without it, copying an attachment (`-map 0:t`) writes all the sound behind the picture: players go silent, while loudness and length are right. ffprobe hides it in an MP4 unless it gets `-interleaved_read 0`.
+- A render writes a hash of what its picture was made from into the file (`picture.ts`), and `--replace-sound` compares it. A new property that changes the sound only has to be left out there, or it stops for nothing.
 - `alimiter` puts the sound 2 ms late unless it gets `latency=true`.
 - `av1_nvenc` writes no HDR metadata into the stream, so `finishAv1` puts it into the finished one. The container needs its own copy, which comes from the boxes of an MP4: a raw AV1 stream doesn't hand it on.
 - HDR10 is one encode: melt starts from a copy of the engine's folder with another `ycbcr_conversion_effect.frag` (`pq.ts`). Every frame must leave movit exactly once, so filters and transitions that are not known there send the project the long way, over an HLG file.
