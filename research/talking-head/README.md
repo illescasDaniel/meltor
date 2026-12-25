@@ -39,7 +39,7 @@ Licences were read in the repositories and model cards. That is not legal advice
 
 ## What made it fit
 
-- **The 30 blocks of TBDub wait in RAM** as int8 and cross to the card one ahead of their use. int8 (6.6 GB instead of 12.6) gives the same picture as bfloat16: 50 dB apart, the same scores and speed, and 9 GB less RAM (11.4 instead of 20.6, for 12 s).
+- **The 30 blocks of TBDub wait in RAM** as int8 and cross to the card one ahead of their use. int8 (6.6 GB instead of 12.6) gives the same picture as bfloat16: 50 dB apart, the same scores and speed, and 9 GB less RAM (11.4 instead of 20.6, for 12 s). bfloat16 is therefore too much for this computer, whose jobs stay under 18 GB.
 - **Large 3D convolutions run in strips** (`strips.py`): the same numbers bit for bit in the Wan VAE, without a work space of 3.4 GB.
 - **A small VAE** (TAEHV, MIT) in place of Wan's: encoding and decoding 12 s of video went from 158 to about 4 s, the whole run from 272 to 108 s, with the same lip sync and a face a little less sharp (0.48 of the real one, from 0.54).
 - Two more steps, or twice the weight on the sound, double the time and hardly help (4.4 and 3.9, from 3.8).
