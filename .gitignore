@@ -10,6 +10,7 @@ examples/*/out/
 examples/*/*.mp4
 examples/*/*.mkv
 packages/meltor/README.md
+packages/meltor/docs/
 _site/
 site/film/media/
 site/film/*.mp4

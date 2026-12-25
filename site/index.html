@@ -119,8 +119,9 @@ rendering clip "check" (changed: scenes/check.tape)
 rendering 2280 frames (38 s), SDR
 picture: 10 pieces of up to 480 frames, 3 at a time
 picture: 48 s (47.0 fps)
-sound: -14.9 LUFS, gain +0.90 dB
-<strong>checked: 3840x2160 av1, 2280 frames, SDR; loudness -14.2 LUFS, peak -0.8 dBFS</strong>
+sound: -14.9 LUFS, peak -1 dBFS, gain +0.90 dB, then peak -0.1 dBFS; the limiter keeps it to -1 dBFS
+sound: peak -0.9 dBFS as Opus, so the limiter goes down to -1.2 dBFS
+<strong>checked: 3840x2160 av1, 2280 frames, SDR; picture and sound at most 0.00 s apart in the file; loudness -14.2 LUFS, peak -1.0 dBFS</strong>
 <strong>done: video.mp4</strong></code></pre>
     </li>
   </ol>

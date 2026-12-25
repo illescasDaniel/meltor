@@ -22,6 +22,7 @@ export const dataDir = (): string =>
 export const engineDir = (): string => join(dataDir(), "engine", `melty-${MELTY.version}-linux-x86_64`);
 export const browserDir = (): string => join(dataDir(), "browser", BROWSER.version);
 
+/** The installed melty: the paths of its programs. */
 export class Engine {
   readonly dir: string;
   constructor(dir: string) { this.dir = dir; }

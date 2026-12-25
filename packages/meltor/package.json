@@ -18,7 +18,7 @@
     "./browser": { "types": "./dist/browser/index.d.ts", "default": "./dist/browser/index.js" },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "!dist/.tsbuildinfo"],
-  "scripts": { "prepack": "node ../../scripts/npm-readme.mjs" },
+  "files": ["dist", "docs", "!dist/.tsbuildinfo"],
+  "scripts": { "prepack": "node ../../scripts/npm-docs.mjs" },
   "dependencies": { "esbuild": "^0.28.2", "yaml": "^2.9.1" }
 }

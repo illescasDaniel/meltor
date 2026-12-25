@@ -119,6 +119,15 @@ test("a file that is only a step on the way is always encoded, others that fit a
   assert.deepEqual((await run(one(lossless))).why, ["current"]);
 });
 
+test("a converted part with sound has a name of its own, so that one from before its sound was exact is not used", { skip }, async () => {
+  const work = await mkdtemp(join(dir, "names-")), format = { width: 320, height: 180, fps: [30, 1] as const, color: "sdr" as const };
+  const clips = new Clips({ engine: engine!, dir, work, video: format, log: () => {} }), part = (sound: boolean, dry = false) => clips.media(join(dir, "sound.mp4"), { color: "sdr", alpha: true, fps: 30 }, 5, 10, lock, dry, sound);
+  const without = await part(false);
+  assert.equal(await part(true, true), undefined);
+  assert.notEqual(await part(true), without);
+  assert.equal(await part(false, true), without);
+});
+
 test("unused clips: older versions and leftovers, not what the video uses", { skip }, async (t) => {
   await fresh(t);
   const build: Build = (v) => { v.track("a").add(pattern({ output: { width: 320, height: 180, frames: 30, color: "hlg" } })); v.track("b").add("glass.png", { duration: 1 }); }, hlg = { color: "hlg" as const };
