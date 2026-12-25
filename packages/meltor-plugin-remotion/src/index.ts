@@ -6,7 +6,7 @@ import { availableParallelism } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type Clip, findBrowser, MeltorError, type PlanContext, rate, type RenderContext } from "@danielxir96/meltor";
-import { isSoftware, requireGpu, sceneCache, SceneFile, type SceneMeta, type SceneOptions } from "@danielxir96/meltor/browser";
+import { type GraphicsMemory, isSoftware, requireGpu, sceneCache, SceneFile, type SceneMeta, type SceneOptions, withGraphicsMemory } from "@danielxir96/meltor/browser";
 
 export type { SceneMeta };
 
@@ -114,6 +114,11 @@ const fewerThreads = ({ type, args }: { type: string; args: string[] }): string[
 };
 
 async function draw(scene: SceneFile, ctx: RenderContext, out: string, { second, tabs = 1 }: { second?: number; tabs?: number }): Promise<void> {
+  const { width, height } = ctx.output;
+  await withGraphicsMemory({ width, height, pages: tabs, still: second !== undefined, log: ctx.log }, (n, memory) => drawWith(scene, ctx, out, { second, tabs: n }, memory));
+}
+
+async function drawWith(scene: SceneFile, ctx: RenderContext, out: string, { second, tabs }: { second: number | undefined; tabs: number }, memory: GraphicsMemory): Promise<void> {
   const { output } = ctx, [n, d] = rate(output.fps), fps = n / d, frames = output.frames!, still = second !== undefined, browserExecutable = ctx.browser();
   if (!still) await requireGpu(browserExecutable);
   const load = async <T>(name: string): Promise<T> => { const m = await import(pathToFileURL(locate(name, scene, ctx)).href) as T & { default?: T }; return "default" in m && m.default && Object.keys(m).length <= 2 ? m.default : m; };
@@ -148,6 +153,7 @@ registerRoot(() => React.createElement(Composition, { id: "scene", component: sc
 
     let renderer = "", lost = false;
     const { cancel, cancelSignal } = makeCancelSignal();
+    memory.onLow(cancel);
     const onBrowserLog = ({ text, type }: { text: string; type: string }) => {
       if (text.startsWith("[meltor gl] ")) renderer ||= text.slice(12);
       // Only a loss that the scene didn't ask for is restored: React Three Fiber gives up its context when a <Canvas> leaves.
@@ -174,6 +180,7 @@ registerRoot(() => React.createElement(Composition, { id: "scene", component: sc
         onProgress: ({ progress }) => { if (progress - shown >= 0.25 && progress < 1) ctx.log(`${Math.round((shown = Math.floor(progress * 4) / 4) * 100)} %`); },
       });
       await rendered.catch((e: unknown) => { if (!lost) throw e; });
+      await memory.settle();
       if (lost) throw new MeltorError("the graphics card ran out of memory and the 3D picture was lost. Close other programs that use it, or draw with fewer `tabs`");
     } finally { await browser.close({ silent: true }); }
   } finally { await rm(dir, { recursive: true, force: true }); }
