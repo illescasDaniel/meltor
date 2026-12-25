@@ -44,13 +44,16 @@ export interface VoiceOptions {
   denoise?: number;
   /** Frames of overlap at each cut, half on each side, where the sources have that much spare material. Default 4. */
   crossfade?: number;
+  /** Frames of the fade at the start of the first cut and at the end of the last one. Default 4 and 8. */
   fadeIn?: number;
   fadeOut?: number;
+  /** MLT filters for every cut, after the noise reduction. */
   filters?: readonly Filter[];
 }
 
 export interface ProjectOptions { width: number; height: number; fps: Rate; hlg: boolean; title?: string }
 
+/** Writes an .mlt project, in whole frames. video() is easier; this is for programs that make projects themselves. */
 export class Project {
   readonly width: number;
   readonly height: number;

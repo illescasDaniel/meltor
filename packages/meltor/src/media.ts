@@ -85,6 +85,19 @@ export function fits({ source, video }: Conversion): boolean {
   return source.color === video.color && !source.matrix && !source.alpha && close(rate(source.fps), video.fps, 1e-6);
 }
 
+/**
+ * FFmpeg's options for the sound of a file from second `from` on, by its timestamps: it starts at that moment, with silence where
+ * the file has no sound yet. A seek alone is not that exact. It goes to a key frame of the picture, and the sound that belongs
+ * there can lie before it in an MKV; Opus drops its first samples after a seek too. Samples, and melt, take what is
+ * left as if nothing were missing, so all of it would be early. So this reads from a second before, more than sound and
+ * picture are apart in a good file, and cuts by the timestamps.
+ */
+export function soundFrom(from: number): { seek: string[]; filter: string } {
+  const seek = Math.max(0, from - 1);
+  // `first_pts` fills what is missing at the start with silence.
+  return { seek: seek ? ["-ss", String(seek)] : [], filter: `aresample=async=1:first_pts=0,atrim=start=${from - seek},asetpts=PTS-STARTPTS` };
+}
+
 /** Rewrite a clip in the video's colour space and frame rate. Rates within 0.2 % (60 and 59.94) keep every frame. */
 /** For transparent 4K: with one thread per core of a big processor FFmpeg holds 7 GB of frames, with 16 it is as fast and holds 5. */
 const THREADS = ["-threads", String(Math.min(16, availableParallelism()))];
@@ -97,8 +110,9 @@ export async function convert(engine: Engine, input: string, out: string, c: Con
   const color = source.alpha ? [...(hlg ? [same ? HLG_ALPHA_IN + MOVIT_ALPHA : `${TO_HLG_ALPHA},${MOVIT_ALPHA}`] : []), RGBA].join(",")
     : !same ? TO_HLG : hlg ? "null" : "scale=out_color_matrix=bt709:out_range=tv";
   const codec = source.alpha ? PNG(hlg) : HEVC(hlg);
-  const part = c.part && { in: ["-ss", String(c.part.from)], out: ["-map", "0:a:0?", "-c:a", "pcm_s24le", "-frames:v", String(c.part.frames), "-t", String((c.part.frames * d) / n)] };
-  await must(`converting ${input}`, engine.ffmpeg, ["-v", "error", "-y", ...(part?.in ?? []), ...(source.alpha ? THREADS : []), "-i", input,
+  const sound = c.part && soundFrom(c.part.from); // the file once more, because the picture needs another seek
+  const part = c.part && { in: ["-ss", String(c.part.from)], sound: [...sound!.seek, "-vn", "-i", input], out: ["-map", "1:a:0?", "-af", sound!.filter, "-c:a", "pcm_s24le", "-frames:v", String(c.part.frames), "-t", String((c.part.frames * d) / n)] };
+  await must(`converting ${input}`, engine.ffmpeg, ["-v", "error", "-y", ...(part?.in ?? []), ...(source.alpha ? THREADS : []), "-i", input, ...(part?.sound ?? []),
     "-filter_complex", `[0:v:0]${source.matrix ? `setparams=colorspace=${source.matrix},` : ""}${time},${color}[v]`, "-map", "[v]", "-r", `${n}/${d}`, ...codec, ...(source.alpha ? THREADS : []), ...(part?.out ?? ["-an"]), out]);
 }
 

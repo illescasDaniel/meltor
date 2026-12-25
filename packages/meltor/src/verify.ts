@@ -1,16 +1,21 @@
 /**
  * Checks on a finished file that the project can't tell: HDR tags and metadata, the attached SDR table, the number of
- * frames, the sound's length and loudness, whether sound is where it should be, and the look next to other files.
+ * frames, the sound's length, loudness and place in the file, whether sound is where it should be, and the look next to other files.
  */
-import { mkdtemp, open, readFile, rm } from "node:fs/promises";
+import { mkdtemp, open, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
+import { createInterface } from "node:readline";
 import type { Engine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { LUT_MIME, lutSize, PQ_CODECS, streamMetadata, topBoxes } from "./hdr10.ts";
-import { exec, must } from "./process.ts";
+import { soundFrom } from "./media.ts";
+import { exec, lastLines, must, start } from "./process.ts";
 
 export type Transfer = "sdr" | "hlg" | "pq";
+const MASTERING = "Mastering display metadata";
+/** Seconds that picture and sound may be apart in a file. */
+const MAX_GAP = 1;
 const TRANSFERS = { hlg: { tag: "arib-std-b67", code: 18 }, pq: { tag: "smpte2084", code: 16 } } as const;
 
 interface Stream {
@@ -30,11 +35,42 @@ export interface Expected {
   metadata?: boolean | undefined;
 }
 
-/** What was found, for people to read, and everything that is wrong. */
-export async function verify(engine: Engine, file: string, expected: Expected = {}): Promise<{ found: string[]; problems: string[] }> {
+const transferOf = (v: Stream): Transfer => (v.color_transfer === TRANSFERS.pq.tag ? "pq" : v.color_transfer === TRANSFERS.hlg.tag ? "hlg" : "sdr");
+const sideData = (v: Stream, type: string) => v.side_data_list?.find((s) => s.side_data_type === type);
+const isTable = (s: Stream): boolean => s.codec_type === "attachment" && s.tags?.["mimetype"] === LUT_MIME;
+
+/** What a finished file is, to expect the same of a copy with other sound. `others`: streams that such a copy leaves out. */
+export async function traits(engine: Engine, file: string): Promise<{ transfer: Transfer; frames: number; lut: boolean; metadata: boolean; others: string[] }> {
+  const all = await streams(engine, file), v = all.find((s) => s.codec_type === "video"), sound = all.find((s) => s.codec_type === "audio");
+  if (!v) throw new MeltorError(`${file} has no picture`);
+  return {
+    transfer: transferOf(v), frames: Number(v.nb_read_packets), lut: all.some(isTable), metadata: !!sideData(v, MASTERING),
+    others: all.filter((s) => s !== v && s !== sound && s.codec_type !== "attachment").map((s) => `${s.codec_type} stream ${s.index}`),
+  };
+}
+
+/** The temporary name of a file that is being made. It stays when the file is not right. */
+export const partOf = (out: string): string => { const ext = extname(out); return join(dirname(out), `.${basename(out, ext)}.part${ext}`); };
+
+/**
+ * Has `make` write a file under a temporary name next to `out`, and checks it. It gets its name only when it is finished and
+ * right. `make` returns what to expect of it, and the limit for its peak: going over that is only a warning.
+ */
+export async function finish(engine: Engine, out: string, make: (part: string) => Promise<Expected & { limit: number | null }>, log: (line: string) => void): Promise<void> {
+  const part = partOf(out);
+  await rm(part, { force: true });
+  const { limit, ...expected } = await make(part), { found, problems, peak } = await verify(engine, part, expected);
+  log(`checked: ${found.join("; ")}`);
+  if (problems.length) throw new MeltorError(`the finished file is not right, so it was left as ${part}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+  if (limit !== null && peak !== undefined && peak > limit) log(`warning: the finished sound peaks at ${peak.toFixed(1)} dBFS, above --peak ${limit}: encoding it as Opus raised it`);
+  await rename(part, out);
+}
+
+/** What was found, for people to read, and everything that is wrong. `peak`: the sound's true peak in dBFS, if there is sound. */
+export async function verify(engine: Engine, file: string, expected: Expected = {}): Promise<{ found: string[]; problems: string[]; peak?: number }> {
   const all = await streams(engine, file), v = all.find((s) => s.codec_type === "video"), found: string[] = [], problems: string[] = [];
   if (!v) return { found, problems: ["no video stream"] };
-  const transfer = expected.transfer ?? (v.color_transfer === TRANSFERS.pq.tag ? "pq" : v.color_transfer === TRANSFERS.hlg.tag ? "hlg" : "sdr");
+  const transfer = expected.transfer ?? transferOf(v);
   found.push(`${v.width}x${v.height} ${v.codec_name}, ${v.nb_read_packets} frames, ${{ sdr: "SDR", hlg: "HLG", pq: "HDR10" }[transfer]}`);
   if (!v.pix_fmt?.includes("10")) problems.push(`the picture is ${v.pix_fmt}, not 10-bit`);
   if (transfer !== "sdr") {
@@ -49,19 +85,24 @@ export async function verify(engine: Engine, file: string, expected: Expected = 
   if (expected.frames !== undefined && Number(v.nb_read_packets) !== expected.frames) problems.push(`${v.nb_read_packets} frames, not ${expected.frames}`);
   if (transfer === "pq") await checkHdr10(engine, file, all, v, expected, found, problems);
   const sound = await length(engine, file, "a:0");
+  let top: number | undefined;
   if (sound === undefined) problems.push("no sound");
   else {
     const picture = await length(engine, file, "v:0");
     if (sound && picture && Math.abs(sound - picture) > 0.25) problems.push(`the sound is ${sound.toFixed(2)} s long, the picture ${picture.toFixed(2)} s`);
+    const { gap, at } = await interleaving(engine, file);
+    if (gap > MAX_GAP) problems.push(`picture and sound are ${gap.toFixed(1)} s apart in the file (at ${at.toFixed(1)} s), so players go silent: put them together again`);
+    else found.push(`picture and sound at most ${gap.toFixed(2)} s apart in the file`);
     const { lufs, peak } = await loudness(engine, file);
     found.push(`loudness ${lufs.toFixed(1)} LUFS, peak ${peak.toFixed(1)} dBFS`);
+    top = peak;
   }
-  return { found, problems };
+  return { found, problems, ...(top === undefined ? {} : { peak: top }) };
 }
 
 async function checkHdr10(engine: Engine, file: string, all: Stream[], v: Stream, { lut, metadata = true }: Expected, found: string[], problems: string[]): Promise<void> {
   // ffprobe shows the container's copy only; the one in the video stream is looked for separately.
-  const side = (type: string) => v.side_data_list?.find((s) => s.side_data_type === type), mastering = side("Mastering display metadata"), light = side("Content light level metadata");
+  const mastering = sideData(v, MASTERING), light = sideData(v, "Content light level metadata");
   if (mastering?.max_luminance) { const [a, b] = mastering.max_luminance.split("/").map(Number); found.push(`mastering peak ${a! / (b || 1)} nits`); }
   if (light) found.push(`MaxCLL ${light.max_content}, MaxFALL ${light.max_average}`);
   if (metadata) {
@@ -75,7 +116,7 @@ async function checkHdr10(engine: Engine, file: string, all: Stream[], v: Stream
       else found.push("HDR metadata in the video stream");
     }
   }
-  const cube = all.find((s) => s.codec_type === "attachment" && s.tags?.["mimetype"] === LUT_MIME);
+  const cube = all.find(isTable);
   if (cube) {
     try { found.push(`SDR table ${cube.tags?.["filename"]} (${lutSize(await attachment(engine, file, cube.index))} points)`); } catch (e) { problems.push(`the attached SDR table is broken: ${message(e)}`); }
   } else if (lut) problems.push("no SDR table attached");
@@ -115,7 +156,29 @@ async function length(engine: Engine, file: string, stream: string): Promise<num
   return lines.length ? lines.reduce((n, l) => n + (parseFloat(l) || 0), 0) : undefined;
 }
 
-/** Integrated loudness and true peak. */
+/**
+ * How far apart picture and sound of the same moment are stored in a file, in seconds, and at which second that is worst.
+ * Players read from start to end: with all the sound behind the picture they go silent, although nothing is missing.
+ * The gap is 0 for a file that has only one of them.
+ */
+export async function interleaving(engine: Engine, file: string): Promise<{ gap: number; at: number }> {
+  // Without this option FFmpeg reads the packets of an MP4 by time, not in the order of the file. Other formats ignore it.
+  const p = start(engine.ffprobe, ["-v", "error", "-interleaved_read", "0", "-show_entries", "packet=codec_type,pts_time", "-of", "csv=p=0", file], { stdio: ["ignore", "pipe", "pipe"] });
+  const closed = new Promise<number>((done) => { p.on("close", (c) => done(c ?? 1)); p.on("error", () => done(1)); }), last = { video: -Infinity, audio: -Infinity };
+  let err = "", gap = 0, at = 0;
+  p.stderr!.on("data", (d) => { err += d; });
+  for await (const line of createInterface({ input: p.stdout! })) {
+    const [kind, time] = line.split(","), t = parseFloat(time ?? "");
+    if ((kind !== "video" && kind !== "audio") || Number.isNaN(t)) continue;
+    const late = last[kind === "video" ? "audio" : "video"] - t;
+    if (late > gap) [gap, at] = [late, t];
+    last[kind] = Math.max(last[kind], t);
+  }
+  if (await closed) throw new MeltorError(`reading ${file} failed:\n${lastLines(err)}`);
+  return { gap, at };
+}
+
+/** Integrated loudness (LUFS) and true peak (dBFS) of a file's first sound stream. Silence is -70 LUFS with a peak of -Infinity. */
 export async function loudness(engine: Engine, file: string): Promise<{ lufs: number; peak: number }> {
   const { stderr } = await must(`measuring the loudness of ${file}`, engine.ffmpeg, ["-nostdin", "-nostats", "-i", file, "-map", "0:a:0", "-af", "ebur128=peak=true", "-f", "null", "-"]);
   const summary = stderr.slice(stderr.lastIndexOf("Summary:")), number = (re: RegExp) => { const s = re.exec(summary)?.[1]; return s === "-inf" ? -Infinity : Number(s ?? NaN); };
@@ -128,8 +191,11 @@ export async function loudness(engine: Engine, file: string): Promise<{ lufs: nu
 
 const SAMPLE_RATE = 8000;
 
+/** The sound from second `from` on: index 0 is that moment, also when the file has no sound there. */
 async function samples(engine: Engine, file: string, from = 0, seconds?: number): Promise<Float32Array> {
-  const { stdout } = await must(`reading the sound of ${file}`, engine.ffmpeg, ["-v", "error", "-nostdin", "-ss", String(from), "-i", file, ...(seconds ? ["-t", String(seconds)] : []), "-map", "0:a:0", "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "f32le", "-"]);
+  const { seek, filter } = soundFrom(from);
+  const { stdout } = await must(`reading the sound of ${file}`, engine.ffmpeg, ["-v", "error", "-nostdin", ...seek, "-i", file, "-map", "0:a:0", "-af", filter, ...(seconds ? ["-t", String(seconds)] : []),
+    "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "f32le", "-"]);
   return new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + (stdout.length & ~3)));
 }
 
