@@ -1,6 +1,6 @@
 # Status (2026-12-25)
 
-Version 0.2.6 (not published yet): Manim plugin 0.1.0. A plugin can say that its file is only a step on the way (`intermediate`), and Meltor then encodes the clip that it keeps.
+Version 0.2.6 (2026-12-25): the Manim plugin 0.1.0, for maths and explainer scenes in Python. The sound's peaks are limited to -1 dBFS (`--peak`). `meltor sound` measures the sound without a render, and `--replace-sound` gives a finished file the sound as it is now, with its picture copied. The sound of a cut is exact, also from an MKV. `meltor docs` shows the documentation of the installed version, offline. A plugin can say that its file is only a step on the way (`intermediate`), and Meltor then encodes the clip that it keeps.
 
 Version 0.2.5 (2026-12-25): transparent clips take a fraction of the space (1.7 GB instead of 9.6 in a real video), with the same picture. Very detailed scenes and videos keep their quality: NVENC held them to 40 Mbit/s. Scenes are drawn faster: Three.js about twice as fast and with a third of the memory, Remotion up to twice, with Remotion's own browser, which is installed by itself, Cycles up to 1.35 times. Every clip is rendered once more. Plugins: Remotion and Three.js 0.1.3, Blender 0.1.2.
 
@@ -15,7 +15,7 @@ Version 0.2.2 (2026-12-23): scenes are drawn faster, two at a time, while finish
 - [x] Publish to npm.
 - [x] HDR10 in one encode, on the graphics card. YouTube makes the right SDR version from it.
 - [x] Blender plugin (`meltor-plugin-blender`).
-- [x] Manim plugin (`meltor-plugin-manim`), not published yet.
+- [x] Manim plugin (`meltor-plugin-manim`).
 - [x] Use it in real videos: a long 4K60 HDR10 one and three vertical Shorts.
 - [x] Draw scenes faster.
 - [x] Render without copying frames through the RAM.
