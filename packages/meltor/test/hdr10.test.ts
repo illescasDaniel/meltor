@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { after, before, test } from "node:test";
 import { type Engine, findEngine } from "../src/engine.ts";
 import { addMetadata, av1MetadataTypes, defaultLut, finishAv1, frameLight, hevcSeiTypes, insertObus, lightLevel, lutSize, metadataBoxes, metadataObus, parseMetadata, pqToNits } from "../src/hdr10.ts";
+import { convert, countFrames, probe } from "../src/media.ts";
 import { must } from "../src/process.ts";
 import { checkDtd, checkValue, parseDtd } from "../src/validate.ts";
 import { findIn, soundSource, verify } from "../src/verify.ts";
@@ -122,6 +123,26 @@ test("sound is found to the millisecond in every kind of file, at any second", {
     assert.ok(Math.abs(a.time - (at - late)) < 0.0005 && a.likeness > 0.95, `${file} at ${at}: ${a.time}, ${a.likeness}`);
     assert.ok(Math.abs(b.time - at) < 0.0005, `${file} as the source, at ${at}: ${b.time}`);
   }
+});
+
+test("the sound of a converted part starts at its first frame, wherever a seek lands", { skip }, async () => {
+  const src = await make("part.wav", ["-f", "lavfi", "-i", "anoisesrc=d=5:seed=9:r=48000:a=0.1", "-ac", "2"]), picture = await make("part-picture.mp4", ["-f", "lavfi", "-i", "testsrc2=s=320x192:r=30:d=5,format=yuv420p", "-c:v", "libsvtav1", "-preset", "12", "-g", "30"]);
+  // As a picture with transparency, whose conversion needs no graphics card.
+  const video = { width: 320, height: 192, fps: [30, 1] as const, color: "sdr" as const }, source = { color: "sdr" as const, alpha: true, fps: 30 };
+  const cut = (file: string, from: number) => convert(engine!, file, join(dir, "part.mov"), { source, video, part: { from, frames: 30 } });
+  const files: [name: string, late: number, video: string, audio: string][] = [["opus.mkv", 0, "copy", "libopus"], ["aac.mkv", 0, "copy", "aac"], ["opus.mp4", 0, "copy", "libopus"], ["pcm.mov", 0, "png", "pcm_s24le"], ["late.mkv", 0.5, "copy", "libopus"], ["late.mov", 0.5, "png", "pcm_s24le"]];
+  for (const [name, late, v, a] of files) {
+    const file = await make(`part-${name}`, ["-i", picture, "-itsoffset", String(late), "-i", src, "-map", "0:v", "-map", "1:a", "-c:v", v, "-c:a", a, "-b:a", "256k"]);
+    for (const from of [0, 0.5, 2, 71 / 30, 4]) {
+      await cut(file, from);
+      // The samples without their timestamps, as melt takes them.
+      const heard = await make("heard.wav", ["-i", join(dir, "part.mov"), "-map", "0:a"]), at = Math.max(0.1, late - from + 0.1), { time, likeness } = await soundSource(engine!, src, heard, at, 0.35);
+      assert.ok(Math.abs(time - (from + at - late)) < 0.0005 && likeness > 0.8, `${name} from ${from}: ${((time - from - at + late) * 1000).toFixed(1)} ms, ${likeness}`);
+      assert.equal(await countFrames(engine!, join(dir, "part.mov")), 30);
+    }
+  }
+  await cut(picture, 2);
+  assert.deepEqual([(await probe(engine!, join(dir, "part.mov"))).audio, await countFrames(engine!, join(dir, "part.mov"))], [false, 30]);
 });
 
 test("property values are checked by type, also in keyframes", () => {

@@ -287,9 +287,10 @@ export class Clips {
   }
 
   /** Convert one part of a media file of the user's to the video's colour, once. */
-  async media(path: string, source: Conversion["source"], from: number, frames: number, lock: () => Promise<Lock>, dry = false): Promise<string | undefined> {
+  async media(path: string, source: Conversion["source"], from: number, frames: number, lock: () => Promise<Lock>, dry = false, sound = false): Promise<string | undefined> {
     const { engine, video, log } = this.#o;
-    const key = sha(JSON.stringify([RECIPE, await this.#hash(path), source, video, from, frames])).slice(0, 16);
+    // The last one: files with sound that were converted before Meltor cut it by its timestamps are converted again.
+    const key = sha(JSON.stringify([RECIPE, await this.#hash(path), source, video, from, frames, ...(sound ? ["sound 2"] : [])])).slice(0, 16);
     const base = join(this.#dir, `${basename(path).replace(/[^\w.-]+/g, "-")}-${key}`), out = `${base}.mov`, record = `${base}.json`;
     this.#media.add(base);
     const old = await readRecord(record);
