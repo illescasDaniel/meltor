@@ -69,7 +69,7 @@ Meltor writes AV1 video and Opus sound, formats that were made to be used withou
 
 - **Meltor and its plugins are MIT**, except the files that use Blender's API. There is no warranty.
 - **melty** (MLT, movit, Qt, FFmpeg) is GPL. Meltor downloads it and runs it as a separate program. None of its code is here.
-- **The browser** that draws the scenes, `chrome-headless-shell`, is downloaded from Google and comes with its own licence file.
+- **The browser** that draws the scenes, `chrome-headless-shell`, is downloaded from Google and comes with its own licence file. For Remotion scenes, Remotion downloads its own build of it from its servers.
 - **Remotion** is installed by the user. None of its code is here.
 - **Blender** is installed by the user. None of its code is here, and the types in `bpy.ts` hold names and signatures but not Blender's descriptions. The files that use Blender's API are under the licence that Blender asks for, GPL-2.0-or-later: the plugin's script that runs inside Blender (`python/meltor_blender.py`), the one that writes the types (`scripts/bpy-types.py`) and two scenes, `wave.ts` in the demo and `glass.ts` in the website's film. The plugin's TypeScript code runs outside Blender, as a separate program, and is MIT. That is our reading: Blender's pages don't describe this case.
 

@@ -1,4 +1,5 @@
 /** Remotion scenes as clips, Three.js inside Remotion included. Remotion itself is the user's own install. */
+import { spawn } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
@@ -34,7 +35,7 @@ function locate(name: string, scene: SceneFile, ctx: PlanContext): string {
 
 /**
  * Remotion's own build of the same browser gives it the pixels as they are, without a JPEG or PNG in between: twice as fast.
- * It is used if it is installed. One that the user chose (--browser, MELTOR_BROWSER) wins.
+ * The project's copy if it has one, or else one for all projects, downloaded once. One that the user chose (--browser, MELTOR_BROWSER) wins.
  */
 async function withFastBrowser<C extends PlanContext>(scene: SceneFile, ctx: C): Promise<C> {
   const given = ctx.browser();
@@ -44,13 +45,39 @@ async function withFastBrowser<C extends PlanContext>(scene: SceneFile, ctx: C):
   // Not in Remotion's public interface: if it moves, Meltor's browser draws.
   if (!found) installed.set(file, found = import(pathToFileURL(join(dirname(file), "get-local-browser-executable.js")).href).then((m) => {
     const own = (m.getLocalBrowserExecutable ?? m.default.getLocalBrowserExecutable)({ preferredBrowserExecutable: null, logLevel: "error", indent: false, chromeMode: "headless-shell" }) as string;
-    return /\d-remotion-v\d/.test(own) ? own : undefined; // the others are Google's build, like Meltor's
-  }).catch(() => undefined)); // not installed, or a Remotion that has no such build
+    return OWN.test(own) ? own : undefined;
+  }).catch(() => undefined).then((own) => own ?? download(file, join(dirname(given), "../../remotion"), (l) => ctx.log(l))));
   const own = await found;
   return own ? Object.create(ctx, { browser: { value: () => own } }) as C : ctx;
 }
 /** Asked once: Remotion looks from the folder of the process, which its bundler changes later. */
 const installed = new Map<string, Promise<string | undefined>>();
+/** In the path of Remotion's build. The others are Google's, like Meltor's. */
+const OWN = /\d-remotion-v\d/;
+
+/** Remotion installs into the folder it runs in, so it runs in one of its own. It answers with the browser, or with nothing if it has no build for this system. */
+const ENSURE = `const { dirname, join } = require("node:path"), renderer = process.argv[1], options = { chromeMode: "headless-shell", version: null };
+const { getRevisionInfo } = require(join(dirname(renderer), "browser/BrowserFetcher.js")), { executablePath, local } = getRevisionInfo(options);
+if (${OWN}.test(executablePath)) (async () => {
+  if (!local) { console.error("start"); await require(renderer).ensureBrowser({ chromeMode: "headless-shell", logLevel: "error", onBrowserDownload: () => ({ version: null, onProgress() {} }) }); }
+  console.log(getRevisionInfo(options).executablePath);
+})().catch((e) => { console.error("failed " + e.message.split("\\n")[0]); process.exitCode = 1; });`;
+
+async function download(renderer: string, dir: string, log: (line: string) => void): Promise<string | undefined> {
+  try {
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "package.json"), "{}\n"); // Remotion looks for the nearest one
+  } catch { return undefined; }
+  const p = spawn(process.execPath, ["-e", ENSURE, renderer], { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "", err = "";
+  p.stdout.on("data", (d) => { out += d; });
+  p.stderr.on("data", (d) => { if (!err && String(d).startsWith("start")) log("downloading Remotion's own browser, once (about 250 MB): it draws about twice as fast"); err += d; });
+  const code = await new Promise<number | null>((done) => { p.on("close", done); p.on("error", () => done(1)); });
+  if (!code) return out.trim() || undefined;
+  const why = /^failed (.*)$/m.exec(err)?.[1];
+  if (why) log(`Remotion's own browser could not be installed (${why}). Meltor's draws, slower`);
+  return undefined;
+}
 
 /**
  * A Remotion scene: a .tsx file whose default export is the component. Length and size come from `duration` in add(), or
