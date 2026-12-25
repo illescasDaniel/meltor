@@ -7,7 +7,7 @@ import { after, before, test, type TestContext } from "node:test";
 import type { Clip } from "../src/clip.ts";
 import { Clips, type Job } from "../src/clips.ts";
 import { type Engine, findEngine } from "../src/engine.ts";
-import { convert, probe } from "../src/media.ts";
+import { convert, fits, probe } from "../src/media.ts";
 import { exec, must } from "../src/process.ts";
 import type { Project } from "../src/project.ts";
 import { Timeline } from "../src/timeline.ts";
@@ -16,7 +16,9 @@ import { type Build, video } from "../src/video.ts";
 let engine: Engine | undefined, dir = "", renders: string[] = [];
 try { engine = findEngine(); } catch { /* the tests below are skipped */ }
 const skip = engine ? false : "the engine is not installed (meltor setup)";
-const lock = async () => ({ release: async () => {} });
+let locks = 0;
+const lock = async () => { locks++; return { release: async () => {} }; };
+const nvenc = async () => !(await exec(engine!.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=s=320x240", "-frames:v", "1", "-c:v", "hevc_nvenc", "-f", "null", "-"])).code;
 
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), "meltor-test-"));
@@ -93,12 +95,28 @@ test("a transparent clip is stored as PNG with the very pixels MLT would read fr
 });
 
 test("a converted clip of a detailed picture is not held to the bitrate of NVENC's level", { skip }, async (t) => {
-  if ((await exec(engine!.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=s=320x240", "-frames:v", "1", "-c:v", "hevc_nvenc", "-f", "null", "-"])).code) return t.skip("no NVENC");
+  if (!(await nvenc())) return t.skip("no NVENC");
   const noise = join(dir, "noise.mkv"), out = join(dir, "noise.mp4");
   await must("noise", engine!.ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "color=gray:s=640x360:r=60:d=1,noise=alls=80:allf=t", "-c:v", "ffv1", noise]);
   await convert(engine!, noise, out, { source: { color: "sdr", alpha: false, fps: [60, 1] }, video: { width: 640, height: 360, fps: [60, 1], color: "hlg" } });
   // One second. The level of this size allows a few Mbit; this noise takes far more.
   assert.ok((await stat(out)).size > 3e6, `${(await stat(out)).size} bytes`);
+});
+
+test("a file that is only a step on the way is always encoded, others that fit are kept", { skip }, async (t) => {
+  const video = { width: 320, height: 180, fps: [30, 1] as [number, number], color: "sdr" as const }, source = { color: "sdr" as const, fps: 30 };
+  assert.deepEqual([fits({ source, video }), fits({ source: { ...source, intermediate: false }, video }), fits({ source: { ...source, intermediate: true }, video })], [true, true, false]);
+  await fresh(t);
+  locks = 0;
+  const kept = (await run(one())).jobs[0]!;
+  assert.deepEqual([(await probe(engine!, kept.file)).video!.codec, locks], ["mpeg4", 0]);
+  if (!(await nvenc())) return t.skip("no NVENC");
+  const lossless = pattern({ name: "lossless", output: { width: 320, height: 180, frames: 30, color: "sdr", intermediate: true },
+    render: async (out) => { await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30", "-frames:v", "30", "-c:v", "ffv1", ...TAGS, "-f", "matroska", out]); } });
+  const { jobs } = await run(one(lossless)), got = (await probe(engine!, jobs[0]!.file)).video!;
+  assert.deepEqual([got.codec, got.matrix, jobs[0]!.done!.frames, locks], ["hevc", "bt709", 30, 1]);
+  assert.ok(!(await readdir(join(dir, ".meltor/clips"))).some((f) => /\.(raw|part)\./.test(f)));
+  assert.deepEqual((await run(one(lossless))).why, ["current"]);
 });
 
 test("a converted part with sound has a name of its own, so that one from before its sound was exact is not used", { skip }, async () => {

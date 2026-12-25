@@ -41,6 +41,19 @@ export default ({ bpy }) => {
 };`,
   },
   {
+    package: "meltor-plugin-manim", name: "Manim", clip: "circles", color: "chalk",
+    text: "Maths and diagrams that move, in Python: scenes with Manim, which you install yourself. Here 60 circles, one on the edge of the other, draw a line.",
+    file: "scenes/wave.py", lang: "py",
+    code: `from manim import *
+
+class Wave(Scene):
+    def construct(self):
+        axes = Axes([0, 9], [-2, 2])
+        wave = axes.plot(np.sin, color=ORANGE)
+        self.play(Create(axes), run_time=1)
+        self.play(Create(wave), run_time=2)`,
+  },
+  {
     package: "meltor-plugin-vhs", name: "VHS", clip: "check", color: "amber",
     text: "Terminal recordings from a script. The commands really run, and the clip is recorded again when the script changes.",
     file: "scenes/check.tape", lang: "tape",
