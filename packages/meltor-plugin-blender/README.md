@@ -76,7 +76,7 @@ The length, frame rate, engine and look are the file's; the size is the video's.
 |---|---|
 | `duration`, `width`, `height` | default: the timeline's length (a `.blend`: its own) and the video's size |
 | `alpha` | transparent background |
-| `engine`, `samples` | `"eevee"` (default, fast) or `"cycles"` (path tracing) |
+| `engine`, `samples` | `"eevee"` (fast) or `"cycles"` (path tracing), and samples per pixel; default: EEVEE and Blender's samples (a `.blend`: its own) |
 | `props` | values for the scene |
 | `inputs` | more files and folders that decide the picture |
 | `name`, `publicDir`, `assets`, `alias` | the same as in [meltor-plugin-remotion](https://www.npmjs.com/package/meltor-plugin-remotion) |
