@@ -11,6 +11,7 @@ jobs:
   test:
     name: tests (Node ${{ matrix.node }})
     runs-on: ubuntu-latest   # Linux only; no graphics card, so nothing here renders on one
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -24,4 +25,5 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run meltor -- setup   # the tests use the engine's ffmpeg
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0   # Chrome's sandbox needs it
       - run: npm test

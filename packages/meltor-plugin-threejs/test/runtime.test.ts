@@ -23,7 +23,7 @@ const SCENES = {
 
 /** The frames as they arrive, or nothing if this machine has no WebGL. */
 async function draw(kind: keyof typeof SCENES, status = 204): Promise<{ got: Map<string, Buffer>; workers: { alive: number; all: number } } | undefined> {
-  const got = new Map<string, Buffer>(), scene = SCENES[kind];
+  const got = new Map<string, Buffer>(), scene = SCENES[kind], browser = await Browser.launch(executable!);
   const server = createServer(async (req, res) => {
     if (req.method !== "POST") { res.writeHead(200, { "content-type": req.url === "/scene.js" ? "text/javascript" : "text/html" }).end(req.url === "/scene.js" ? scene : "<!doctype html><body>"); return; }
     const chunks: Buffer[] = [];
@@ -32,7 +32,6 @@ async function draw(kind: keyof typeof SCENES, status = 204): Promise<{ got: Map
     res.writeHead(status).end();
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const browser = await Browser.launch(executable!);
   try {
     const page = await browser.page({ width, height, log() {} });
     await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
