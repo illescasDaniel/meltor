@@ -67,7 +67,7 @@ export async function pictureId(engine: Engine, root: Element, folder: string, f
 
 /** Filters and transitions that only change sound ("filter volume"), as MLT describes them. */
 async function soundServices(engine: Engine): Promise<Set<string>> {
-  const files = (await readdir(engine.share, { recursive: true })).filter((f) => /^[^/]+\/(filter|transition)_[^/]+\.yml$/.test(f)), found = new Set<string>();
+  const files = (await readdir(engine.share, { recursive: true }).catch(() => [] as string[])).filter((f) => /^[^/]+\/(filter|transition)_[^/]+\.yml$/.test(f)), found = new Set<string>();
   await Promise.all(files.map(async (f) => {
     const text = await readFile(join(engine.share, f), "utf8"), tags = /^tags:\s*\n((?:\s*-.*\n)+)/m.exec(text)?.[1] ?? "", name = /^identifier:\s*["']?([^"'\s#]+)/m.exec(text)?.[1];
     if (/Audio/.test(tags) && !/Video/.test(tags)) found.add(`${/^type:\s*(\w+)/m.exec(text)?.[1]} ${name}`);
