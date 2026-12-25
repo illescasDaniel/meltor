@@ -1,6 +1,6 @@
 {
   "name": "meltor-plugin-blender",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Meltor plugin: Blender scenes written in TypeScript or Python, and .blend files, as video clips",
   "keywords": ["meltor", "meltor-plugin", "blender", "bpy", "3d", "eevee", "cycles", "video", "animation"],
   "license": "MIT AND GPL-2.0-or-later",

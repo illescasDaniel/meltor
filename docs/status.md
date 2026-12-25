@@ -1,4 +1,6 @@
-# Status (2026-12-24)
+# Status (2026-12-25)
+
+Version 0.2.5 (2026-12-25): transparent clips take a fraction of the space (1.7 GB instead of 9.6 in a real video), with the same picture. Very detailed scenes and videos keep their quality: NVENC held them to 40 Mbit/s. Scenes are drawn faster: Three.js about twice as fast and with a third of the memory, Remotion up to twice, with Remotion's own browser, which is installed by itself, Cycles up to 1.35 times. Every clip is rendered once more. Plugins: Remotion and Three.js 0.1.3, Blender 0.1.2.
 
 Version 0.2.4 (2026-12-24): a scene that is on the timeline with different lengths is drawn once, unless its picture depends on the length. A render with `--force` that is stopped or fails keeps the clip that was finished before.
 

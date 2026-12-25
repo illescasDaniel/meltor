@@ -78,7 +78,7 @@ test("if not, Remotion installs it once for all projects", async () => {
 
 test("Meltor's browser draws if that fails, or if Remotion has no build of its own", async () => {
   said.length = 0;
-  const offline = await project("offline", stub("3.4-remotion-v3", `throw new Error("no connection\\nmore")`));
+  const offline = await project("offline", stub("3.4-remotion-v3", `try { return Promise.reject(new Error("no connection: \\nmore")); } finally { await new Promise((r) => setTimeout(r, 20)); }`));
   assert.ok((await inputs(offline)).includes(meltors));
   assert.match(said.join("\n"), /could not be installed \(no connection\)/);
   said.length = 0;

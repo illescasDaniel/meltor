@@ -73,11 +73,11 @@ They found what the first six don't show:
 
 The first table is from before Three.js scenes were drawn alone. In it, the Three.js scenes are bit-identical in all runs. Scenes with text differ a little from run to run, also when each is drawn alone (54 dB or more, PSNR of the worst frame).
 
-## Drawing one scene (after 0.2.4, 2026-12-24)
+## Drawing one scene (0.2.5, 2026-12-24)
 
 Only the drawing, without converting and checking, 4K60, two runs each:
 
-| | 0.2.4 | After |
+| | 0.2.4 | 0.2.5 |
 |---|---|---|
 | Three.js, the ring of the demo, 240 frames | 14.5, 14.1 s | 9.4, 9.1 s |
 | Three.js, the cubes of the website's film, 240 frames | 23.2, 23.0 s | 10.3, 10.4 s |
@@ -91,7 +91,7 @@ Only the drawing, without converting and checking, 4K60, two runs each:
 - Cycles: as far from 0.2.4 as two runs of 0.2.4 from each other (60 dB).
 - Six scenes of a real video together, with converting and checking, take 76 and 74 s instead of 93 and 101 s, measured before transparent clips became PNG. What is left is mostly converting them. They still need up to 10.6 GB of RAM.
 
-## Transparent clips as PNG (after 0.2.4, 2026-12-24)
+## Transparent clips as PNG (0.2.5, 2026-12-24)
 
 MLT gives movit every clip with transparency as RGBA of 8 bits, also a ProRes 4444. So Meltor stores just that, without loss, as PNG in a `.mov`.
 
@@ -107,7 +107,7 @@ MLT gives movit every clip with transparency as RGBA of 8 bits, also a ProRes 44
 - An SDR video now converts its transparent clips too: about a minute more for 45 s in 4K60. Before, the plugin's file was used as it was.
 - Not tried: opening such a project in Shotcut's window.
 
-## The bitrate limit of NVENC (after 0.2.4, 2026-12-24)
+## The bitrate limit of NVENC (0.2.5, 2026-12-24)
 
 Without a maximum of its own, NVENC keeps to the one of the video's level, whatever quality is asked for: 40 Mbit/s for HEVC in 4K60. Now it is 800 Mbit/s.
 

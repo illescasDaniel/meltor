@@ -34,7 +34,7 @@ The scene is passed as a path, not as an import. Its default export is the compo
 
 For Three.js, also `npm install three @react-three/fiber @remotion/three` and use `<ThreeCanvas>`. Scenes must be drawn on the graphics card; the plugin stops if the browser falls back to software.
 
-**The browser**: Remotion has its own build of the browser, which hands over the pixels without packing them into JPEGs: about twice as fast. The plugin uses it by itself, and has Remotion download it the first time (about 250 MB, once for all projects). Without a connection Meltor's browser draws, and the scenes are rendered once more when Remotion's is there, because it may draw them a little differently. To use another browser, set `--browser` or `MELTOR_BROWSER`.
+**The browser**: Remotion has its own build of the browser, which hands over the pixels without packing them into JPEGs: about twice as fast. The plugin uses it by itself, and has Remotion download it the first time (108 MB, 243 MB on the disk, once for all projects). Without a connection Meltor's browser draws, and the scenes are rendered once more when Remotion's is there, because it may draw them a little differently. To use another browser, set `--browser` or `MELTOR_BROWSER`.
 
 ## Licence
 

@@ -58,10 +58,11 @@ const OWN = /\d-remotion-v\d/;
 /** Remotion installs into the folder it runs in, so it runs in one of its own. It answers with the browser, or with nothing if it has no build for this system. */
 const ENSURE = `const { dirname, join } = require("node:path"), renderer = process.argv[1], options = { chromeMode: "headless-shell", version: null };
 const { getRevisionInfo } = require(join(dirname(renderer), "browser/BrowserFetcher.js")), { executablePath, local } = getRevisionInfo(options);
+process.on("unhandledRejection", () => {}); // a failed download has one too many, which would end this before the answer
 if (${OWN}.test(executablePath)) (async () => {
   if (!local) { console.error("start"); await require(renderer).ensureBrowser({ chromeMode: "headless-shell", logLevel: "error", onBrowserDownload: () => ({ version: null, onProgress() {} }) }); }
   console.log(getRevisionInfo(options).executablePath);
-})().catch((e) => { console.error("failed " + e.message.split("\\n")[0]); process.exitCode = 1; });`;
+})().catch((e) => { console.error("failed " + e.message.split("\\n")[0].replace(/[: ]+$/, "")); process.exitCode = 1; });`;
 
 async function download(renderer: string, dir: string, log: (line: string) => void): Promise<string | undefined> {
   try {
@@ -71,7 +72,7 @@ async function download(renderer: string, dir: string, log: (line: string) => vo
   const p = spawn(process.execPath, ["-e", ENSURE, renderer], { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
   let out = "", err = "";
   p.stdout.on("data", (d) => { out += d; });
-  p.stderr.on("data", (d) => { if (!err && String(d).startsWith("start")) log("downloading Remotion's own browser, once (about 250 MB): it draws about twice as fast"); err += d; });
+  p.stderr.on("data", (d) => { if (!err && String(d).startsWith("start")) log("downloading Remotion's own browser, once (108 MB, 243 MB on the disk): it draws about twice as fast"); err += d; });
   const code = await new Promise<number | null>((done) => { p.on("close", done); p.on("error", () => done(1)); });
   if (!code) return out.trim() || undefined;
   const why = /^failed (.*)$/m.exec(err)?.[1];
