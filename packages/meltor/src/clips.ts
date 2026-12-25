@@ -61,6 +61,9 @@ export interface Job {
   why: string;
 }
 
+/** Make nothing. "names": converted files count as made, to know what the picture is made from. */
+export type Dry = boolean | "names";
+
 export interface ClipsOptions {
   engine: Engine;
   dir: string;
@@ -202,6 +205,9 @@ export class Clips {
     return job.output = out;
   }
 
+  /** Where the finished clip is, or will be. */
+  fileOf(job: Job, output: ClipOutput): string { return job.done ? job.file : this.#base(job) + extension(output); }
+
   #jobContext(job: Job): PlanContext { return this.context(job.clip, job.frames, () => { job.byLength = true; }); }
   /** What render() and still() get. */
   renderContext(job: Job, output: RenderContext["output"]): RenderContext { return Object.assign(this.#jobContext(job), { output }); }
@@ -335,7 +341,7 @@ export class Clips {
   }
 
   /** Convert one part of a media file of the user's to the video's colour, once. */
-  async media(path: string, source: Conversion["source"], from: number, frames: number, lock: () => Promise<Lock>, dry = false, sound = false): Promise<string | undefined> {
+  async media(path: string, source: Conversion["source"], from: number, frames: number, lock: () => Promise<Lock>, dry: Dry = false, sound = false): Promise<string | undefined> {
     const { engine, video, log } = this.#o;
     // The last one: files with sound that were converted before Meltor cut it by its timestamps are converted again.
     const key = sha(JSON.stringify([RECIPE, await this.#hash(path), source, video, from, frames, ...(sound ? ["sound 2"] : [])])).slice(0, 16);
@@ -343,7 +349,7 @@ export class Clips {
     this.#media.add(base);
     const old = await readRecord(record);
     if (old && (await stat(out).then((s) => s.size, () => -1)) === old.size) { await touch(record); return out; }
-    if (dry) return undefined;
+    if (dry) return dry === "names" ? out : undefined;
     await mkdir(this.#dir, { recursive: true });
     await lock();
     log(`converting ${relative(this.#o.dir, path)} (${source.color.toUpperCase()}, ${frames === 1 ? "one frame" : `${short(toSeconds(frames, video.fps))} s`}) for the ${video.color.toUpperCase()} video`);

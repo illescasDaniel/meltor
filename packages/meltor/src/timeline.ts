@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { extname, resolve } from "node:path";
 import { type Clip, type ClipOutput, isSoundClip, type SoundClip, soundId } from "./clip.ts";
-import type { Clips, Job, SoundJob } from "./clips.ts";
+import type { Clips, Dry, Job, SoundJob } from "./clips.ts";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
 import { fade, type Filter, graphicsWhite, rect, volume } from "./filters.ts";
@@ -25,7 +25,7 @@ export interface Still {
   /** A file with the frame `at` of a clip that is not rendered; undefined if it can't give one. */
   picture(job: Job, output: ClipOutput, at: number): Promise<string | undefined>;
 }
-interface BuildOptions { lock: () => Promise<Lock>; dry?: boolean; still?: Still }
+interface BuildOptions { lock: () => Promise<Lock>; dry?: Dry; still?: Still }
 interface Span { start: number; from: number; frames: number }
 
 export class Timeline {
@@ -140,7 +140,7 @@ export class Timeline {
           const k = still ? frameOf(still, at) : undefined, other = k === undefined ? undefined : await still!.picture(job, output, k);
           if (other) return { path: other, from: 0, sourceFrames: 1 };
           if (!dry) throw new MeltorError(`clip "${clip.name}" (${clip.file}) is not rendered`);
-          return { path: `${clip.name}-not-rendered.mp4`, from: at.from };
+          return { path: this.#clips.fileOf(job, output), from: at.from, ...(frames === undefined ? {} : { sourceFrames: frames }) };
         },
       };
     }
@@ -155,7 +155,7 @@ export class Timeline {
     if (v!.transfer === "smpte2084") throw new MeltorError(`${this.#where(p)} (${name}): it is HDR10 (PQ). Convert it to HLG first, or set color: "as-is" to use it without any conversion`);
     if (v!.image) {
       const source = { color: "sdr" as const, alpha: v!.alpha || !videoSize(v!.width, v!.height), fps };
-      return { name, image: true, qimage, audio: false, frames: Infinity, place: async (_, { lock, dry, still }) => ({ path: (await this.#clips.media(path, source, 0, 1, lock, dry && !still)) ?? path, from: 0, sourceFrames: 1 }) };
+      return { name, image: true, qimage, audio: false, frames: Infinity, place: async (_, { lock, dry, still }) => ({ path: (await this.#clips.media(path, source, 0, 1, lock, !still && dry)) ?? path, from: 0, sourceFrames: 1 }) };
     }
     const source = { color: v!.transfer === "arib-std-b67" ? "hlg" as const : "sdr" as const, alpha: v!.alpha, fps: v!.fps, ...(v!.matrix === "unknown" ? { matrix: v!.height < 720 ? "smpte170m" as const : "bt709" as const } : {}) };
     if (source.color === "hlg" && !hlg) throw new MeltorError(`${this.#where(p)} (${name}): it is HLG but the video is SDR. Set color: "hlg" in video(), or color: "as-is" on the clip`);
@@ -165,7 +165,7 @@ export class Timeline {
       place: async (at, { lock, dry, still }) => {
         if (!convert) return { path, from: at.from, sourceFrames: length };
         const k = still && frameOf(still, at), [from, frames] = k === undefined ? [at.from, Math.min(at.frames, Math.max(1, length - at.from))] : [Math.min(k, length - 1), 1];
-        const converted = await this.#clips.media(path, source, from, frames, lock, dry && k === undefined, info.audio);
+        const converted = await this.#clips.media(path, source, from, frames, lock, k === undefined && dry, info.audio);
         // Not converted yet: the file itself, from the same second, so that its sound is right.
         return converted ? { path: converted, from: 0, sourceFrames: frames } : { path, from: at.from, sourceFrames: length };
       },

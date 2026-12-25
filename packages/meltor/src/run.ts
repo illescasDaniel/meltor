@@ -20,6 +20,7 @@ import { validate } from "./validate.ts";
 import { finish, toneMap } from "./verify.ts";
 import { isVideoFile, type Video, type VideoFile } from "./video.ts";
 import { readLut } from "./hdr10.ts";
+import { type Element, parseXml } from "./xml.ts";
 
 export interface RunOptions {
   out?: string;
@@ -256,7 +257,7 @@ export class Run {
    * The project for its sound only. Plugin clips with a picture have no sound, so they are not rendered, and media files that are not
    * converted for the picture yet are read as they are.
    */
-  async #forSound<T>(use: (mlt: string, settings: RenderSettings) => Promise<T>): Promise<T> {
+  async #forSound<T>(use: (mlt: string, settings: RenderSettings, picture: () => Promise<Element>) => Promise<T>): Promise<T> {
     let timeline: Timeline, project: Project;
     try { ({ timeline } = await this.#open(true)); } finally { await this.#free(); }
     try { project = await timeline.build({ lock: this.#gpu, dry: true }); } catch (e) {
@@ -265,7 +266,7 @@ export class Run {
     const mlt = await this.#write(project, join(this.work, `${this.name}.sound.mlt`));
     try {
       await this.#validate(mlt);
-      return await use(mlt, await withRange(mlt, this.#o.render ?? {}, this.#o.range));
+      return await use(mlt, await withRange(mlt, this.#o.render ?? {}, this.#o.range), async () => parseXml((await timeline.build({ lock: this.#gpu, dry: "names" })).toXml()));
     } finally { await rm(mlt, { force: true }); }
   }
 
@@ -277,7 +278,7 @@ export class Run {
   /** Write the picture of `old`, a finished render of this video, with the sound the video has now. Returns the new file. */
   async replaceSound(old: string): Promise<string> {
     const from = resolve(old), out = await replacementFile(this.file, from, this.#o);
-    await this.#forSound((mlt, settings) => replaceSound(this.engine, mlt, from, out, settings, this.work, this.log));
+    await this.#forSound(async (mlt, settings, picture) => replaceSound(this.engine, mlt, from, out, settings, this.work, this.log, await picture()));
     this.log(`done: ${out}`);
     return out;
   }
