@@ -106,6 +106,24 @@ test("sound is found where it comes from", { skip }, async () => {
   for (const at of [0, 65000, 198000]) assert.equal(findIn(x, x.slice(at, at + 2000)).lag, at);
 });
 
+test("sound is found to the millisecond in every kind of file, at any second", { skip }, async () => {
+  const src = await make("sync.wav", ["-f", "lavfi", "-i", "anoisesrc=d=5:seed=8:r=48000:a=0.1", "-ac", "2"]), opus = await make("sync.mka", ["-i", src, "-c:a", "libopus", "-b:a", "320k"]);
+  // A key frame every second: a seek in an MKV goes there, and the sound that belongs to it lies before it.
+  const picture = await make("sync-picture.mp4", ["-f", "lavfi", "-i", "testsrc2=s=320x192:r=30:d=5,format=yuv420p10le", "-c:v", "libsvtav1", "-preset", "12", "-g", "30"]), files: [file: string, late: number][] = [];
+  for (const ext of ["mkv", "mp4"]) {
+    const both = ["-i", picture, "-i", opus, "-map", "0:v", "-map", "1:a", "-c", "copy"];
+    files.push([await make(`sync.${ext}`, both), 0], [await make(`sync-once.${ext}`, ["-i", picture, "-i", src, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "libopus"]), 0]);
+    files.push([await make(`sync-late.${ext}`, both.toSpliced(2, 0, "-itsoffset", "0.5")), 0.5]); // its sound starts later than its picture
+  }
+  files.push([await make("sync.mov", ["-i", src, "-c:a", "pcm_s24le"]), 0], [src, 0]);
+  for (const [file, late] of files) for (const at of [0, 0.004, 0.7, 1, 2, 2.013, 3, 4.4]) {
+    if (at < late) continue;
+    const a = await soundSource(engine!, src, file, at, 0.5), b = await soundSource(engine!, file, src, at - late, 0.5); // also as the source
+    assert.ok(Math.abs(a.time - (at - late)) < 0.0005 && a.likeness > 0.95, `${file} at ${at}: ${a.time}, ${a.likeness}`);
+    assert.ok(Math.abs(b.time - at) < 0.0005, `${file} as the source, at ${at}: ${b.time}`);
+  }
+});
+
 test("property values are checked by type, also in keyframes", () => {
   const bad = (type: string, v: string, o = {}) => { const r = checkValue({ type, ...o }, v); return [r.errors.length, r.warnings.length]; };
   assert.deepEqual([bad("float", "0=1;30|=x"), bad("float", "0=1;30|=0.5"), bad("float", "5", { maximum: 2 }), bad("integer", "true"), bad("boolean", "2"), bad("rect", "0 0 10"), bad("rect", "0=0 0 10 10 1;9=1 1 9 9 1"),

@@ -190,8 +190,19 @@ export async function loudness(engine: Engine, file: string): Promise<{ lufs: nu
 
 const SAMPLE_RATE = 8000;
 
+/** Seconds read before the place that is wanted: more than sound and its picture are apart in a good file. */
+const LEAD = MAX_GAP;
+
+/**
+ * The sound from second `from` on, by its timestamps: index 0 is that moment, also when the file has no sound there. A seek
+ * alone is not that exact. It goes to a key frame of the picture, and the sound that belongs there can lie before it in an MKV;
+ * Opus drops its first samples after a seek too. Raw samples have no timestamps, so what is missing would shift the rest.
+ */
 async function samples(engine: Engine, file: string, from = 0, seconds?: number): Promise<Float32Array> {
-  const { stdout } = await must(`reading the sound of ${file}`, engine.ffmpeg, ["-v", "error", "-nostdin", "-ss", String(from), "-i", file, ...(seconds ? ["-t", String(seconds)] : []), "-map", "0:a:0", "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "f32le", "-"]);
+  const seek = Math.max(0, from - LEAD), start = from - seek;
+  // `first_pts` fills what is missing at the start with silence. Without a seek nothing is.
+  const { stdout } = await must(`reading the sound of ${file}`, engine.ffmpeg, ["-v", "error", "-nostdin", ...(seek ? ["-ss", String(seek)] : []), "-i", file, "-map", "0:a:0",
+    "-af", `aresample=async=1:first_pts=0,atrim=start=${start}${seconds ? `:duration=${seconds}` : ""},asetpts=PTS-STARTPTS`, "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "f32le", "-"]);
   return new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + (stdout.length & ~3)));
 }
 
