@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
+import type { SoundReport } from "./sound.ts";
 
 const NODE = [22, 18] as const, HELP = `meltor: videos as code
 
@@ -9,8 +10,11 @@ const NODE = [22, 18] as const, HELP = `meltor: videos as code
   meltor <video.ts> --check             find errors and list what would run
   meltor <video.ts> --clean             list finished clips it no longer uses; with --delete, delete them
   meltor <project.mlt>                  render an MLT/Shotcut project
+  meltor <video.ts|project.mlt> --replace-sound <file> --out <new file>
+                                        the picture of a finished render, copied, with the sound as it is now
   meltor setup                          install the video engine and the browser (fixed versions)
 
+  meltor sound <video.ts|project.mlt>   mix only the sound: loudness, peaks and the loudest moments; no file
   meltor verify <file>                  check a finished file: HDR tags and metadata, frames, sound
       [--project <file.mlt>] [--transfer hlg|pq|sdr] [--sdr-lut] [--hdr-metadata none]
   meltor sync <source> <file> <seconds> where in <source> the file's sound at that moment comes from
@@ -22,6 +26,8 @@ Output
   --overwrite              replace the output file
   --cq <n>                 quality, lower is better (default 18, HDR10 24)
   --lufs <n>               loudness (default -14), "off" to leave it alone
+  --peak <dBFS>            limit the sound's peaks where they would go higher (default -1), "off" for no limit;
+                           with --lufs off there is none unless you give one
   --range <from>,<to>      render only this part, in seconds
   --mlt <file>             render the clips and write only the Shotcut/MLT project
 
@@ -49,6 +55,9 @@ Programs
   MELTOR_GPU_LOCK=<file>   the lock file GPU jobs take (default: in $XDG_RUNTIME_DIR; "none": no lock)
 `;
 
+/** Options that go with `meltor sound`, and the ones --replace-sound takes besides. The others are about the picture. */
+const SOUND_OPTIONS = new Set(["lufs", "peak", "range", "work", "engine", "memory-max", "decoder-threads"]), REPLACE_OPTIONS = new Set(["replace-sound", "out", "overwrite", "abitrate"]);
+
 async function main(argv: string[]): Promise<number> {
   const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
   if (major < NODE[0] || (major === NODE[0] && minor < NODE[1])) {
@@ -58,15 +67,17 @@ async function main(argv: string[]): Promise<number> {
   const { MeltorError, message } = await import("./errors.ts");
   try {
     // --force takes an optional value, which parseArgs doesn't know.
-    const args = argv.map((a, i) => (a === "--force" && (argv[i + 1] === undefined || argv[i + 1]!.startsWith("-") || /\.[cm]?[jt]s$/.test(argv[i + 1]!)) ? "--force="
-      : a === "--sdr-lut" && argv[0] === "verify" ? "--sdr-lut=default" : a)); // for `verify` it has no value
+    // Nor does it take a negative number (--peak -1) without "=".
+    const joined = argv.flatMap((a, i) => ((a === "--lufs" || a === "--peak") && /^-[\d.]/.test(argv[i + 1] ?? "") ? [`${a}=${argv[i + 1]}`] : (argv[i - 1] === "--lufs" || argv[i - 1] === "--peak") && /^-[\d.]/.test(a) ? [] : [a]));
+    const args = joined.map((a, i) => (a === "--force" && (joined[i + 1] === undefined || joined[i + 1]!.startsWith("-") || /\.[cm]?[jt]s$/.test(joined[i + 1]!)) ? "--force="
+      : a === "--sdr-lut" && joined[0] === "verify" ? "--sdr-lut=default" : a)); // for `verify` it has no value
     const { values: o, positionals } = parseArgs({
       args, allowPositionals: true, options: {
         help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" }, out: { type: "string", short: "o" }, overwrite: { type: "boolean" },
         preset: { type: "string" }, stills: { type: "string" }, check: { type: "boolean" }, clean: { type: "boolean" }, delete: { type: "boolean" }, cq: { type: "string" }, lufs: { type: "string" }, mlt: { type: "string" },
         range: { type: "string" }, transfer: { type: "string" }, "sdr-lut": { type: "string" }, "hdr-metadata": { type: "string" }, vcodec: { type: "string" },
         "hlg-vcodec": { type: "string" }, "hlg-cq": { type: "string" }, abitrate: { type: "string" }, jobs: { type: "string" }, scenes: { type: "string" }, "memory-max": { type: "string" },
-        "decoder-threads": { type: "string" }, "stall-seconds": { type: "string" }, retries: { type: "string" }, project: { type: "string" }, expect: { type: "string" },
+        "decoder-threads": { type: "string" }, peak: { type: "string" }, "replace-sound": { type: "string" }, "stall-seconds": { type: "string" }, retries: { type: "string" }, project: { type: "string" }, expect: { type: "string" },
         force: { type: "string" }, work: { type: "string" }, engine: { type: "string" }, browser: { type: "string" },
       },
     });
@@ -75,6 +86,7 @@ async function main(argv: string[]): Promise<number> {
     const [first, ...rest] = positionals as [string, ...string[]], log = (l: string) => console.log(l);
     const number = (name: string, v: string): number => { if (!v.trim() || !Number.isFinite(Number(v))) throw new MeltorError(`--${name} ${v}: expected a number`); return Number(v); };
     const optional = (name: "cq" | "hlg-cq" | "jobs" | "scenes" | "decoder-threads" | "stall-seconds" | "retries" | "expect"): number | undefined => (o[name] === undefined ? undefined : number(name, o[name]));
+    const orOff = (name: "lufs" | "peak"): number | null | undefined => (o[name] === undefined ? undefined : o[name] === "off" ? null : number(name, o[name]));
     if (first === "verify" || first === "sync" || first === "compare") {
       const { findEngine } = await import("./engine.ts"), { compare, soundSource, verify } = await import("./verify.ts"), engine = findEngine(o.engine);
       if (first === "verify") {
@@ -98,7 +110,13 @@ async function main(argv: string[]): Promise<number> {
       log(rest[1]!);
       return 0;
     }
-    if (rest.length) throw new MeltorError(`one video file at a time (got ${positionals.join(", ")})`);
+    const sound = first === "sound", input = sound ? rest.shift() : first;
+    if (!input) throw new MeltorError("meltor sound <video.ts | project.mlt>");
+    if (rest.length) throw new MeltorError(`one video file at a time (got ${[input, ...rest].join(", ")})`);
+    if (sound || o["replace-sound"] !== undefined) {
+      const wrong = Object.keys(o).filter((k) => !SOUND_OPTIONS.has(k) && (sound || !REPLACE_OPTIONS.has(k)));
+      if (wrong.length) throw new MeltorError(`${wrong.map((k) => `--${k}`).join(", ")}: not for ${sound ? "meltor sound, which only measures" : "--replace-sound, which copies the picture as it is"}`);
+    }
     if (first === "setup") {
       const { setupBrowser, setupEngine } = await import("./setup.ts");
       await setupEngine(console.log);
@@ -106,7 +124,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     if (o.preset !== undefined && o.preset !== "youtube") throw new MeltorError(`--preset ${o.preset}: the only preset is youtube`);
-    const { checkProject, outputFile, renderProject, Run } = await import("./run.ts"), { YOUTUBE } = await import("./render.ts");
+    const { checkProject, outputFile, renderProject, replacementFile, Run, withRange } = await import("./run.ts"), { describeReport, measureSound, replaceSound } = await import("./sound.ts"), { YOUTUBE } = await import("./render.ts");
     const range = o.range?.split(",").map((s) => number("range", s));
     if (range && !(range.length === 2 && range[0]! >= 0 && range[1]! > range[0]!)) throw new MeltorError(`--range ${o.range}: expected two moments in seconds, such as 10,20`);
     const scenes = optional("scenes");
@@ -116,26 +134,36 @@ async function main(argv: string[]): Promise<number> {
       ...(o.force === undefined ? {} : { force: o.force ? o.force.split(",") : true as const }), overwrite: !!o.overwrite, scenes, capMemory: true, ...(range ? { range: [range[0]!, range[1]!] as const } : {}),
       render: {
         ...(o.preset ? YOUTUBE : {}), ...(o.transfer ? { transfer: o.transfer as "hlg" | "pq" } : {}), ...(o["sdr-lut"] ? { sdrLut: o["sdr-lut"] } : {}), hdrMetadata: o["hdr-metadata"], vcodec: o.vcodec, cq: optional("cq"),
-        hlgVcodec: o["hlg-vcodec"], hlgCq: optional("hlg-cq"), abitrate: o.abitrate, lufs: o.lufs === undefined ? undefined : o.lufs === "off" ? null : number("lufs", o.lufs), jobs: optional("jobs"),
+        hlgVcodec: o["hlg-vcodec"], hlgCq: optional("hlg-cq"), abitrate: o.abitrate, lufs: orOff("lufs"), peak: orOff("peak"), jobs: optional("jobs"),
         memoryMax: o["memory-max"], decoderThreads: optional("decoder-threads"), stallSeconds: optional("stall-seconds"), retries: optional("retries"),
       },
     };
     if (o.delete && !o.clean) throw new MeltorError("--delete goes with --clean");
     if (o.clean && (o.check || o.stills !== undefined || o.mlt || o.force !== undefined)) throw new MeltorError("--clean goes with --delete and --work only");
-    if (/\.mlt$/i.test(first)) {
+    const old = o["replace-sound"], print = (r: SoundReport) => { for (const l of describeReport(r)) log(l); };
+    if (/\.mlt$/i.test(input)) {
       if (o.clean) throw new MeltorError("--clean is for video files, not for an .mlt project");
       const [{ findEngine }, { gpuLock }, path] = [await import("./engine.ts"), await import("./lock.ts"), await import("node:path")], engine = findEngine(o.engine);
       if (o.stills !== undefined || o.mlt || o.force !== undefined) throw new MeltorError("--stills, --mlt and --force are for video files, not for an .mlt project");
-      const file = path.resolve(first);
+      const file = path.resolve(input), work = o.work ? path.resolve(o.work) : path.join(path.dirname(file), ".meltor");
       await checkProject(engine, file, log);
       if (o.check) { log("no errors"); return 0; }
+      if (sound) { print(await measureSound(engine, file, await withRange(file, options.render, options.range), work)); return 0; }
+      if (old !== undefined) {
+        const from = path.resolve(old), out = await replacementFile(file, from, options);
+        await replaceSound(engine, file, from, out, await withRange(file, options.render, options.range), work, log);
+        log(`done: ${out}`);
+        return 0;
+      }
       const out = outputFile(file, options), lock = await gpuLock(log);
-      try { await renderProject(engine, file, out, path.join(o.work ? path.resolve(o.work) : path.join(path.dirname(file), ".meltor"), "render", path.basename(file, ".mlt")), options.render, options.range, log); } finally { await lock.release(); }
+      try { await renderProject(engine, file, out, path.join(work, "render", path.basename(file, ".mlt")), options.render, options.range, log); } finally { await lock.release(); }
       log(`done: ${out}`);
       return 0;
     }
-    const run = new Run(first, options);
-    if (o.clean) await run.clean(!!o.delete);
+    const run = new Run(input, options);
+    if (sound) print(await run.sound());
+    else if (old !== undefined) await run.replaceSound(old);
+    else if (o.clean) await run.clean(!!o.delete);
     else if (o.check) await run.check();
     else if (o.stills !== undefined) await run.stills(o.stills.split(/[\s,]+/).filter(Boolean).map((s) => number("stills", s)));
     else if (o.mlt) await run.project(o.mlt);

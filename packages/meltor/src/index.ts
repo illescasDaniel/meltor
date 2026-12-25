@@ -12,5 +12,7 @@ export { rate, type Rate } from "./time.ts";
 export { Project } from "./project.ts";
 export { loadVideo, Run, type RunOptions } from "./run.ts";
 export { render, type RenderSettings, YOUTUBE } from "./render.ts";
+export type { Levels, SoundSettings } from "./mix.ts";
+export { measureSound, type Moment, replaceSound, type SoundReport } from "./sound.ts";
 export { type Report, validate } from "./validate.ts";
-export { compare, type Expected, soundSource, verify } from "./verify.ts";
+export { compare, type Expected, interleaving, loudness, soundSource, verify } from "./verify.ts";

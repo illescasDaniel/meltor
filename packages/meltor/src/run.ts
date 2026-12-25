@@ -13,10 +13,11 @@ import { capSelf, defaultMemoryMax } from "./melt.ts";
 import { must } from "./process.ts";
 import type { Project } from "./project.ts";
 import { planRender, readProject, render, type RenderSettings } from "./render.ts";
+import { checkReplacement, measureSound, replaceSound, type SoundReport } from "./sound.ts";
 import { roundEven, short, toFrames } from "./time.ts";
 import { type Still, Timeline, UnknownLength } from "./timeline.ts";
 import { validate } from "./validate.ts";
-import { toneMap, verify } from "./verify.ts";
+import { finish, toneMap } from "./verify.ts";
 import { isVideoFile, type Video } from "./video.ts";
 import { readLut } from "./hdr10.ts";
 
@@ -62,19 +63,27 @@ export async function checkProject(engine: Engine, mlt: string, log: Log): Promi
   if (errors.length) throw new MeltorError(`${basename(mlt)} has errors:\n${errors.map((e) => `  ${e}`).join("\n")}`);
 }
 
+/** The settings with a range in seconds as frames of the project. */
+export async function withRange(mlt: string, settings: RenderSettings, range: RunOptions["range"]): Promise<RenderSettings> {
+  if (!range) return settings;
+  const { frames, fps } = (await readProject(mlt)).info;
+  return { ...settings, frames: [roundEven(range[0] * fps), Math.min(frames, roundEven(range[1] * fps)) - 1] };
+}
+
 /** Render a checked project and check the result. The file gets its name only when it is finished and right. */
 export async function renderProject(engine: Engine, mlt: string, out: string, work: string, settings: RenderSettings, range: RunOptions["range"], log: Log): Promise<void> {
-  const ext = extname(out), part = join(dirname(out), `.${basename(out, ext)}.part${ext}`);
-  if (range) {
-    const { frames, fps } = (await readProject(mlt)).info;
-    settings = { ...settings, frames: [roundEven(range[0] * fps), Math.min(frames, roundEven(range[1] * fps)) - 1] };
-  }
-  await rm(part, { force: true });
-  const done = await render(engine, mlt, part, settings, work, log);
-  const { found, problems } = await verify(engine, part, { transfer: done.pq ? "pq" : done.info.hlg ? "hlg" : "sdr", frames: done.total, lut: !!done.lut, metadata: !!done.metadata });
-  log(`checked: ${found.join("; ")}`);
-  if (problems.length) throw new MeltorError(`the finished file is not right, so it was left as ${part}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
-  await rename(part, out);
+  const ranged = await withRange(mlt, settings, range);
+  await finish(engine, out, async (part) => {
+    const done = await render(engine, mlt, part, ranged, work, log);
+    return { transfer: done.pq ? "pq" : done.info.hlg ? "hlg" : "sdr", frames: done.total, lut: !!done.lut, metadata: !!done.metadata, limit: done.peak };
+  }, log);
+}
+
+/** The file for the picture of `old` with new sound. Its default name ends like the old one's. */
+export async function replacementFile(input: string, old: string, o: Pick<RunOptions, "out" | "overwrite">): Promise<string> {
+  const out = resolve(o.out ?? join(dirname(input), basename(input).replace(/\.\w+$/, "") + extname(old)));
+  await checkReplacement(old, out);
+  return outputFile(input, { ...o, out });
 }
 
 /** The output file; an error if it is there already. */
@@ -206,6 +215,36 @@ export class Run {
       await this.#gpu();
       await renderProject(this.engine, mlt, out, join(this.work, "render", this.name), settings, this.#o.range, this.log);
     } finally { await this.#free(); }
+    this.log(`done: ${out}`);
+    return out;
+  }
+
+  /**
+   * The project for its sound only. Plugin clips have no sound, so they are not rendered, and media files that are not
+   * converted for the picture yet are read as they are.
+   */
+  async #forSound<T>(use: (mlt: string, settings: RenderSettings) => Promise<T>): Promise<T> {
+    const { timeline } = await this.#open();
+    let project: Project;
+    try { project = await timeline.build({ lock: this.#gpu, dry: true }); } catch (e) {
+      throw e instanceof UnknownLength ? new MeltorError(`${message(e)}. Until then the sound after it has no place: render it first, or give it a duration`) : e;
+    }
+    const mlt = await this.#write(project, join(this.work, `${this.name}.sound.mlt`));
+    try {
+      await this.#validate(mlt);
+      return await use(mlt, await withRange(mlt, this.#o.render ?? {}, this.#o.range));
+    } finally { await rm(mlt, { force: true }); }
+  }
+
+  /** Mix only the sound and measure it. Renders no picture and no clip. */
+  sound(): Promise<SoundReport> {
+    return this.#forSound((mlt, settings) => measureSound(this.engine, mlt, settings, this.work));
+  }
+
+  /** Write the picture of `old`, a finished render of this video, with the sound the video has now. Returns the new file. */
+  async replaceSound(old: string): Promise<string> {
+    const from = resolve(old), out = await replacementFile(this.file, from, this.#o);
+    await this.#forSound((mlt, settings) => replaceSound(this.engine, mlt, from, out, settings, this.work, this.log));
     this.log(`done: ${out}`);
     return out;
   }

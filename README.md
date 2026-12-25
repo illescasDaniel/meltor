@@ -30,6 +30,7 @@ export default video({ size: "4k", fps: 60, color: "hlg" }, (v) => {
 ```bash
 meltor video.ts --check              # find mistakes, list what would run
 meltor video.ts --stills 2,8.5       # look at two frames, without a full render
+meltor sound video.ts                # loudness, peaks and the loudest moments, without a render
 meltor video.ts                      # render: video.mp4
 meltor video.ts --preset youtube     # HDR10 with an SDR look for normal screens: video.mkv
 ```
@@ -42,12 +43,13 @@ meltor video.ts --preset youtube     # HDR10 with an SDR look for normal screens
 
 <p align="center"><img src="assets/workflow.svg" alt="From video.ts to the finished file, in five steps; the text below says the same"></p>
 
-`video.ts` names media files, scenes and times → plugins render the clips that changed → Meltor writes an MLT project and checks it → picture (on the graphics card, in pieces) and sound (to -14 LUFS) are rendered at the same time → they are joined, and the file is checked.
+`video.ts` names media files, scenes and times → plugins render the clips that changed → Meltor writes an MLT project and checks it → picture (on the graphics card, in pieces) and sound (to -14 LUFS, peaks to -1 dBFS) are rendered at the same time → they are joined, and the file is checked.
 
 - **Clips from code.** Plugins turn [Remotion](https://www.npmjs.com/package/meltor-plugin-remotion) scenes, plain [Three.js](https://www.npmjs.com/package/meltor-plugin-threejs) scenes, [Blender](packages/meltor-plugin-blender) scenes in TypeScript and [VHS](https://www.npmjs.com/package/meltor-plugin-vhs) terminal recordings into clips. A plugin is one function, so [writing your own](docs/plugins.md) is easy.
 - **Only what changed is rendered.** A clip renders again when its code, an imported file, an asset, its options or a package it uses changes. An outdated or half-written clip is never used.
 - **HDR done right.** 10-bit HLG or SDR in, AV1 out. SDR scenes, images and footage are converted for an HLG video, transparency included.
-- **It checks its work.** Frame count, colour tags, HDR metadata, loudness, and black blocks that a browser sometimes leaves in a scene. Errors name the clip, the file and the second.
+- **It checks its work.** Frame count, colour tags, HDR metadata, loudness and peaks, and black blocks that a browser sometimes leaves in a scene. Errors name the clip, the file and the second.
+- **New sound without a new render.** `meltor video.ts --replace-sound video.mkv --out new.mkv` copies the finished picture and mixes only the [sound](docs/reference.md#sound) again.
 - **It finishes.** Several renderers share the work and the memory. One that crashes, hangs or loses the encoder is stopped and runs again, only for its part of the video.
 - **Its own engine.** Meltor renders with [melty](https://github.com/illescasDaniel/melty), our own fork of melt, the engine that Shotcut uses. It is optimised for fast renders: rounded corners and shadows, for example, stay on the graphics card.
 - **Not a dead end.** The project is an ordinary `.mlt` file with the layout [Shotcut](https://shotcut.org) uses, so you can go on there.

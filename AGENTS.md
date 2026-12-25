@@ -7,7 +7,7 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
 - `packages/meltor/src/`
   - `video.ts` what users write → `timeline.ts` seconds, sources, colour → `project.ts` the `.mlt` in frames (`filters.ts`, `xml.ts`).
   - `clip.ts` the plugin interface; `clips.ts` change detection, rendering and checking clips; `media.ts` ffprobe/ffmpeg work and colour conversion.
-  - `render.ts` the final render: copies for melt, pieces, the watchdog, loudness, mux; `melt.ts` starting melt and its memory; `shadows.ts` shadows on the GPU; `pq.ts` HDR10 straight from melt; `hdr10.ts` light level, metadata, the SDR table; `validate.ts` checks a project; `verify.ts` checks a file.
+  - `render.ts` the final render: copies for melt, pieces, the watchdog; `mix.ts` the mix, gain, peak limit, Opus and mux, for the render and for `sound.ts` (`meltor sound`, `--replace-sound`); `melt.ts` starting melt and its memory; `shadows.ts` shadows on the GPU; `pq.ts` HDR10 straight from melt; `hdr10.ts` light level, metadata, the SDR table; `validate.ts` checks a project; `verify.ts` checks a file.
   - `run.ts` what the command does with a video file; `cli.ts` its options; `setup.ts`/`engine.ts` the fixed engine and browser; `lock.ts` the GPU lock.
   - `browser/` shared by the plugins that draw scenes (`@danielxir96/meltor/browser`): bundling, Chrome over its debugging pipe, the graphics-card check, `SceneFile`.
 - `packages/meltor-plugin-{remotion,threejs,vhs}/` one function each.
@@ -53,6 +53,8 @@ npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a c
 - Before melty v0.3.0, melt goes on printing frames after an NVENC error and never ends, so the watchdog reads its log. `--engine` can be an older one.
 - `autoclose` on every playlist of the copy that is rendered, never in the project itself (it breaks Shotcut).
 - MLT's `mlt-xml.dtd` has a mistake (`<!ELEMENT properties property >`), which `parseDtd` accepts.
+- Mux with `-max_interleave_delta 0` and with sound that is encoded already (`mux` in `mix.ts`). Without it, copying an attachment (`-map 0:t`) writes all the sound behind the picture: players go silent, while loudness and length are right. ffprobe hides it in an MP4 unless it gets `-interleaved_read 0`.
+- `alimiter` puts the sound 2 ms late unless it gets `latency=true`.
 - `av1_nvenc` writes no HDR metadata into the stream, so `finishAv1` puts it into the finished one. The container needs its own copy, which comes from the boxes of an MP4: a raw AV1 stream doesn't hand it on.
 - HDR10 is one encode: melt starts from a copy of the engine's folder with another `ycbcr_conversion_effect.frag` (`pq.ts`). Every frame must leave movit exactly once, so filters and transitions that are not known there send the project the long way, over an HLG file.
 - `movit.flip` twice changes nothing on a clip, but on the tractor it shifts the colours of a plain clip.
