@@ -76,7 +76,7 @@ const loop = (p) => `<video class="loop" muted loop playsinline preload="none" p
 const speech = () => {
   const samples = JSON.parse(read("site/voice/samples.json"));
   return `<div class="speech"><ol>${samples.map((s, i) => `
-    <li><button type="button" class="round" data-speak="media/${s.file}" aria-label="Play sentence ${i + 1}">${ICON}</button><p>${s.words.map(([w, at]) => `<span data-at="${at}">${escape(w)}</span>`).join(" ")}${i === samples.length - 1 ? `&nbsp;<img data-at="${s.words.at(-1)[1]}" src="icon.svg" alt="" width="64" height="64">` : ""}</p></li>`).join("")}
+    <li><button type="button" class="round" data-speak="media/${s.file}" aria-label="Play sentence ${i + 1}">${ICON}</button><p>${s.words.map(([w, at], k) => { const word = `<span data-at="${at}">${escape(w)}</span>`; return i === samples.length - 1 && k === s.words.length - 1 ? `<b>${word} <img data-at="${at}" src="icon.svg" alt="" width="64" height="64"></b>` : word; }).join(" ")}</p></li>`).join("")}
   </ol><p class="made">AI-made speech in Daniel’s voice, with Daniel’s permission. Daniel is the author of Meltor.</p></div>`;
 };
 const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l12.5-7.5z"/><path class="i-pause" d="M6 6h12v12H6z"/></svg>';

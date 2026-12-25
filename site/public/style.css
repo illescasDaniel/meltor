@@ -119,7 +119,8 @@ i.c { color: #8CA3AE; } i.s { color: #FFC46B; } i.k { color: #3FD9C8; } i.n { co
 .speech span { transition: opacity 0.12s; }
 .speech img { display: inline-block; width: 1.5em; height: 1.5em; vertical-align: -0.4em; transition: transform 0.25s cubic-bezier(0.2, 1.8, 0.5, 1); }
 .speaking span:not(.said) { opacity: 0.32; }
-.speaking img:not(.said) { transform: scale(0); }
+.speech b { white-space: nowrap; }
+.speaking img:not(.said) { transform: scale(0); transition: none; }
 .made { font-size: 1rem; color: #B9C8D1; }
 .more { font-weight: 700; }
 .own { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.72fr); gap: clamp(1.5rem, 3vw, 3rem); margin-top: clamp(3rem, 6vw, 5.5rem); }
