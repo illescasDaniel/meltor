@@ -253,7 +253,7 @@ export class Clips {
       });
       const pictures = await countFrames(engine, raw), got = holds ? holds.reduce((a, b) => a + b, 0) : pictures;
       if (pictures < 1) throw new MeltorError("the plugin wrote no readable video");
-      if (holds && (!output.alpha || holds.length !== pictures || holds.some((h) => !(Number.isInteger(h) && h > 0)))) throw new MeltorError(`holds: ${holds.length} numbers for ${pictures} pictures; it takes a clip with alpha and one whole number above 0 for each`);
+      if (holds && (!output.alpha || Math.abs(rateOf(output.fps) / rateOf(video.fps) - 1) >= 0.002 || holds.length !== pictures || holds.some((h) => !(Number.isInteger(h) && h > 0)))) throw new MeltorError(`holds: ${holds.length} numbers for ${pictures} pictures; it takes a clip with alpha in the video's frame rate, and one whole number above 0 for each`);
       if (output.frames !== undefined && got !== output.frames) throw new MeltorError(`the plugin wrote ${got} frames instead of ${output.frames}`);
       const seen = `${got} frames in ${took.toFixed(0)} s (${holds ? `${pictures} different pictures` : `${(got / took).toFixed(1)} fps`})`;
       // A file that doesn't say its YUV matrix was most likely made by an ffmpeg command from RGB, which uses BT.601.

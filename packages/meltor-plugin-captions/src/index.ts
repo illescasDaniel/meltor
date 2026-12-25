@@ -97,7 +97,7 @@ export function captions(voice: string | readonly Cut[], options: CaptionOptions
       if (own) return page(ctx, shown).render(out, ctx); // it may move all the time
       // The styles here change only with a word, about three times a second: draw each picture once.
       const at = changes(shown, ctx.output.frames!, ctx.video.fps[0] / ctx.video.fps[1]);
-      await page(ctx, shown, at.map((f) => (f * ctx.video.fps[1]) / ctx.video.fps[0])).render(out, { ...ctx, output: { ...ctx.output, frames: at.length } });
+      await page(ctx, shown, at.map((f) => (f * ctx.video.fps[1]) / ctx.video.fps[0])).render(out, Object.create(ctx, { output: { value: { ...ctx.output, frames: at.length } } }) as typeof ctx); // a copy would read ctx.frames, and then the length counts
       return { holds: at.map((f, i) => (at[i + 1] ?? ctx.output.frames!) - f) };
     },
     still: (second, out, ctx) => page(ctx, made(ctx)).still!(second, out, ctx),
