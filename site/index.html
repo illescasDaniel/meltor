@@ -44,7 +44,7 @@
 <main>
 <section class="studio" id="film" aria-label="The film and its source">
   <div class="stage">
-    <video id="player" muted loop playsinline preload="metadata" poster="media/poster.webp" width="1920" height="1080" aria-label="A 42-second film made with Meltor: a melting play button, big words, a landscape of cubes, a glass play button in a rain of balls, turning circles that draw a melting play button, a page whose tiles change their sizes, a grid of dots, a terminal, then all of them at once">
+    <video id="player" muted loop playsinline preload="metadata" poster="media/poster.webp" width="1920" height="1080" aria-label="A {{total}}-second film made with Meltor: a melting play button, big words, a landscape of cubes, a glass play button in a rain of balls, turning circles that draw a melting play button, a page whose tiles change their sizes, a crossed-out microphone above a line of code, rings that spread with every spoken word, a grid of dots, a terminal, then all of them at once">
       <source src="media/film-av1.mp4" type='video/mp4; codecs="av01.0.09M.10, mp4a.40.2"'>
       <source src="media/film.mp4" type="video/mp4">
     </video>
@@ -65,7 +65,7 @@
       <div class="scrub"><div class="playhead" id="playhead"></div><input type="range" id="seek" min="0" max="{{total}}" step="0.05" value="0" aria-label="Position in the film, in seconds"></div>
     </div>
   </div>
-  <p class="caption">An AI agent wrote this film: the edit, the scenes and the music. Meltor rendered it in 4K at 60 frames per second. Pick a clip or a line of code to jump to its shot.</p>
+  <p class="caption">An AI agent wrote this film: the edit, the scenes and the music. The voice in it is made by AI too, a clone of Daniel’s, with Daniel’s permission. Meltor rendered it in 4K at 60 frames per second. Pick a clip or a line of code to jump to its shot.</p>
 </section>
 
 <section class="plugins" id="plugins">
