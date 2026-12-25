@@ -3,7 +3,7 @@ import os, sys, time
 from common import ROOT, run
 from faster_whisper import WhisperModel, BatchedInferencePipeline
 NAMES = os.environ.get("SPEECH_NAMES", "OpenAI, Claude, ChatGPT, Codex, Cursor, Gemini, Opus, Sonnet, Astra, Mistral, DeepSeek, TikTok, GitHub, Micron, AMD, HDMI.")
-MODELS = {"medium.en": "medium.en", "turbo": str(ROOT / "models/fw-turbo"), "large-v3": str(ROOT / "models/fw-large-v3")}
+MODELS = {"medium.en": "medium.en", "small": "small", "turbo": str(ROOT / "models/fw-turbo"), "large-v3": str(ROOT / "models/fw-large-v3")}
 last = m = None
 for spec in sys.argv[2:]:
     system, *opts = spec.split(";")
