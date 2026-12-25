@@ -70,9 +70,9 @@ const maker: SoundMaker = {
       const job = join(dir, "job.json"), lines = parts.map((p) => { const line = p.clip.options as Line; return { ...line, reference: ctx.resolve(line.reference), out: p.out }; });
       await writeFile(job, JSON.stringify({ model, listener, lines }));
       const p = start(python, [SCRIPT, job], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", HF_HUB_OFFLINE: "1" } });
-      let err = "", failed: string | undefined;
+      let err = "", failed: string | undefined, stopped = false;
       p.stderr!.on("data", (d) => { err = (err + d).slice(-8000); });
-      const closed = new Promise<number>((done, fail) => { p.on("close", (c) => done(c ?? 1)); p.on("error", fail); });
+      const closed = new Promise<number>((done, fail) => { p.on("close", (c, signal) => { stopped = signal === "SIGTERM" || signal === "SIGINT"; done(c ?? 1); }); p.on("error", fail); });
       closed.catch(() => {});
       for await (const text of createInterface({ input: p.stdout! })) {
         if (!text.startsWith("{")) continue; // a library's own message
@@ -85,7 +85,9 @@ const maker: SoundMaker = {
           if (said.warning) ctx.log(`warning: "${part.clip.name}": ${said.warning}`);
         }
       }
-      if (await closed || failed) throw new MeltorError(failed ?? `the voice could not be made:\n${err.trim().split(/[\n\r]+/).slice(-12).map((l) => `  ${l}`).join("\n")}`);
+      const code = await closed;
+      if (stopped) throw new MeltorError("stopped. The sentences that were finished are kept");
+      if (code || failed) throw new MeltorError(failed ?? `the voice could not be made:\n${err.trim().split(/[\n\r]+/).filter((l) => !/\d+%\|/.test(l)).slice(-12).map((l) => `  ${l}`).join("\n")}`);
     } finally { await rm(dir, { recursive: true, force: true }); }
   },
 };
