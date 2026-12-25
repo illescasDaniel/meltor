@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Captions</title>
+<style>
+  html, body { margin: 0; height: 100% }
+  body { font-family: "Archivo Variable", "Noto Sans", system-ui, sans-serif; color: #fff }
+  #place { position: absolute; left: 0; right: 0; display: flex; justify-content: center }
+  .tall #place { padding: 0 192px }              /* the buttons of Shorts take 192 pixels on the right, and its texts the lowest 672 */
+  .wide #place { padding: 0 200px }
+  #card { text-align: center; text-wrap: balance; overflow-wrap: anywhere }
+
+  .pop #card { font-weight: 850; font-size: calc(84px * var(--size)); line-height: 1.08; letter-spacing: -.01em;
+    paint-order: stroke fill; -webkit-text-stroke: calc(15px * var(--size)) #0b0b0f; filter: drop-shadow(0 6px 10px #0007) }
+  .wide.pop #card { font-size: calc(84px * var(--size)) }
+  .pop .word { display: inline-block; white-space: pre }
+  .pop .now { color: var(--color, #ffd60a) }
+
+  .box #card { font-weight: 600; font-size: calc(46px * var(--size)); line-height: 1.36; padding: .28em .62em .32em; border-radius: .42em; background: #101218d9 }
+  .tall.box #card { font-size: calc(54px * var(--size)) }
+  .box .word { color: #ffffff8c }
+  .box .said { color: #fff }
+  .box .now { color: var(--color, #fff) }
+</style>
+<div id="place"><div id="card" dir="auto"></div></div>
+<script type="module">
+  import "@fontsource-variable/archivo/wght.css";
+  const { cards, style, tall, position, size, color } = meltor.props;
+  const place = document.getElementById("place"), card = document.getElementById("card"), root = document.documentElement;
+  root.className = `${tall ? "tall" : "wide"} ${style}`;
+  root.style.setProperty("--size", size);
+  if (color) root.style.setProperty("--color", color);
+  // 0 puts the card at the top edge, 1 at the bottom one, and it grows away from the edge it is close to.
+  place.style.top = `${position * 100}%`;
+  place.style.transform = `translateY(${-position * 100}%)`;
+
+  // Languages that write without spaces come as one word each, and stay without spaces.
+  const close = /[\u3040-\u30ff\u3400-\u9fff]/;
+  let shown = -1, spans = [], state = "";
+  const show = (i) => {
+    shown = i;
+    state = "";
+    card.replaceChildren();
+    place.style.visibility = i < 0 ? "hidden" : "visible";
+    if (i < 0) return;
+    spans = cards[i].words.map((w, k, all) => {
+      const s = document.createElement("span");
+      s.className = "word";
+      s.textContent = w.text;
+      card.append(s);
+      if (k < all.length - 1 && !(close.test(w.text) && close.test(all[k + 1].text))) card.append(" ");
+      return s;
+    });
+  };
+  await document.fonts.load('800 80px "Archivo Variable"');
+  let from = 0;
+  meltor.onFrame((t) => {
+    // Frames come in rising order, but a still can be anywhere.
+    if (cards[from] && cards[from].start > t) from = 0;
+    while (cards[from] && cards[from].end <= t) from++;
+    const c = cards[from], i = c && c.start <= t ? from : -1;
+    if (i !== shown) show(i);
+    if (i < 0) return;
+    let now = -1;
+    c.words.forEach((w, k) => { if (w.start <= t) now = k; });
+    const next = String(now);
+    if (next === state) return;
+    state = next;
+    spans.forEach((s, k) => { s.className = `word${k < now ? " said" : k === now ? " said now" : ""}`; });
+  });
+</script>

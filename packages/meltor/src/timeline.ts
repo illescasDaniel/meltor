@@ -44,7 +44,7 @@ export class Timeline {
   #where = (p: Placement): string => `track "${p.track}", clip ${p.index + 1}${p.options.start === undefined ? "" : ` at ${short(p.options.start)} s`}`;
 
   /** Find and read every source, and see which plugin clips need a render. */
-  async open(): Promise<void> {
+  async open(prepare?: () => Promise<Lock>): Promise<void> {
     const uses = new Map<string, string[]>(), placements = new Map<Clip, Placement[]>();
     const use = (path: string, where: string) => uses.set(this.#path(path), [...(uses.get(this.#path(path)) ?? []), where]);
     for (const t of this.video.tracks) {
@@ -60,7 +60,9 @@ export class Timeline {
     const { fps } = this.video.format;
     for (const [clip, all] of placements) {
       const ends = all.map((p) => (p.options.duration === undefined ? undefined : toFrames(p.options.from ?? 0, fps) + this.#frames(p.options.start ?? 0, p.options.duration)));
-      this.jobs.set(clip, await this.#clips.plan(clip, ends.includes(undefined) ? undefined : Math.max(...(ends as number[]))));
+      const frames = ends.includes(undefined) ? undefined : Math.max(...(ends as number[]));
+      if (prepare) await this.#clips.prepare(clip, frames, prepare);
+      this.jobs.set(clip, await this.#clips.plan(clip, frames));
     }
   }
 

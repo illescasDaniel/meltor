@@ -115,14 +115,15 @@ export class Run {
   #gpu = (): Promise<Lock> => (this.#lock ??= gpuLock(this.log));
   async #free(): Promise<void> { const l = this.#lock; this.#lock = undefined; if (l) await (await l).release(); }
 
-  async #open(): Promise<{ timeline: Timeline; clips: Clips; jobs: Job[] }> {
+  /** `prepare`: clips may first make files they need, such as the words of a recording. */
+  async #open(prepare = false): Promise<{ timeline: Timeline; clips: Clips; jobs: Job[] }> {
     const video = await loadVideo(this.file), { width, height, fps, color } = video.format;
     await mkdir(this.work, { recursive: true });
     if (!existsSync(join(this.work, ".gitignore"))) await writeFile(join(this.work, ".gitignore"), "*\n");
     this.log(`${basename(this.file)}: ${width}x${height}, ${short(fps[0] / fps[1])} fps, ${color.toUpperCase()}`);
     const clips = new Clips({ engine: this.engine, dir: dirname(this.file), work: this.work, video: video.format, log: this.log, scenes: this.#o.scenes, memoryMax: this.#o.render?.memoryMax, ...(this.#o.browser ? { browser: this.#o.browser } : {}) });
     const timeline = new Timeline(video, dirname(this.file), this.engine, clips);
-    await timeline.open();
+    await timeline.open(prepare ? this.#gpu : undefined);
     const jobs = [...timeline.jobs.values()];
     const names = this.#o.force;
     if (Array.isArray(names)) for (const n of names) if (!jobs.some((j) => j.clip.name === n)) throw new MeltorError(`--force ${n}: no such clip. Clips: ${[...new Set(jobs.map((j) => j.clip.name))].join(", ") || "none"}`);
@@ -190,7 +191,7 @@ export class Run {
   /** Render the clips that need it and write the project. Returns its path. */
   async project(to = join(this.work, `${this.name}.mlt`), before?: (video: Video) => void): Promise<{ mlt: string; project: Project }> {
     try {
-      const { timeline, clips, jobs } = await this.#open();
+      const { timeline, clips, jobs } = await this.#open(true);
       before?.(timeline.video);
       const current = jobs.filter((j) => j.done && !this.#forced(j.clip.name));
       if (jobs.length) this.log(`${current.length} of ${jobs.length} clips are current`);
@@ -252,7 +253,7 @@ export class Run {
 
   /** PNGs of the finished picture at some seconds. Clips that are not rendered give one frame instead of a full render. */
   async stills(seconds: readonly number[]): Promise<string[]> {
-    const { timeline, clips, jobs } = await this.#open(), { fps, color } = timeline.video.format;
+    const { timeline, clips, jobs } = await this.#open(true).catch(async (e: unknown) => { await this.#free(); throw e; }), { fps, color } = timeline.video.format;
     const dir = join(this.work, "stills"), files: string[] = [];
     await mkdir(dir, { recursive: true });
     for (const j of jobs) if (!j.done && !j.clip.still) this.log(`  clip "${j.clip.name}" can't give single frames: it is missing from the stills until it is rendered (${j.why})`);

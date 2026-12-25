@@ -50,6 +50,11 @@ export interface Clip {
   file: string;
   /** Everything besides files that changes the picture (plugin options, props). Must survive JSON. */
   options?: unknown;
+  /**
+   * Make files that the clip needs before Meltor looks at its inputs, such as the words of a recording. Called before a render and
+   * stills, not with --check, and each time: return at once if there is nothing to do. `gpu()` waits for the graphics card.
+   */
+  prepare?(ctx: PlanContext, gpu: () => Promise<void>): Promise<void>;
   /** Every file or folder that decides if the clip must render again. Absolute paths, or relative to the video file. */
   inputs(ctx: PlanContext): Promise<string[]> | string[];
   /** Size, length and colour of what render() writes. Asked only when the clip has to be rendered. */

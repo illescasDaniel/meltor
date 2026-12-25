@@ -209,6 +209,21 @@ test("a render that fails or is interrupted never counts as finished", { skip },
   await assert.rejects(run(one(pattern({ render: () => Promise.reject(new Error("still broken")) }))), /still broken/); // and not the old clip
 });
 
+test("a clip can make its inputs before Meltor looks at them, but not when it only checks", { skip }, async () => {
+  let made = 0, locked = 0;
+  const clip = pattern({ inputs: () => ["made.txt"], prepare: async (ctx, gpu) => { made++; await gpu(); await writeFile(ctx.resolve("made.txt"), "words"); } });
+  const open = async (prepare: boolean): Promise<Timeline> => {
+    const v = await video({ size: [320, 180], fps: 30 }, (b) => { b.track("a").add(clip); }).load(), clips = new Clips({ engine: engine!, dir, work: join(dir, "work-prepare"), video: v.format, log: () => {} });
+    const timeline = new Timeline(v, dir, engine!, clips);
+    await timeline.open(prepare ? async () => { locked++; return lock(); } : undefined);
+    return timeline;
+  };
+  await assert.rejects(open(false), /made\.txt, which does not exist/);
+  assert.deepEqual([made, locked], [0, 0]);
+  const inputs = [...(await open(true)).jobs.values()][0]!.inputs;
+  assert.deepEqual([made, locked, Object.keys(inputs).map((f) => basename(f))], [1, 1, ["made.txt"]]);
+});
+
 test("an input that changes during the render is an error", { skip }, async (t) => {
   await fresh(t);
   const edited = pattern({ render: async (out, ctx) => { await pattern().render(out, ctx); await appendFile(join(dir, "scene.txt"), "!"); } });

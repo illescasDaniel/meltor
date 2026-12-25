@@ -99,6 +99,10 @@ export class Clips {
     };
   }
 
+  async prepare(clip: Clip, frames: number | undefined, lock: () => Promise<Lock>): Promise<void> {
+    if (clip.prepare) await named(clip, () => clip.prepare!(this.context(clip, frames), async () => { await lock(); }));
+  }
+
   /** Hash the clip's inputs and look for a finished file. */
   async plan(clip: Clip, frames?: number): Promise<Job> {
     const { video, dir } = this.#o, ctx = this.context(clip, frames);
