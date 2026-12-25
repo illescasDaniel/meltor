@@ -95,13 +95,13 @@ export const countdown = (from: number): Clip => ({
     <li>
       <div class="say"><h3>Write</h3><p>Files, scenes and seconds. No frame numbers, no project file to edit by hand, and types that catch a wrong option.</p></div>
 <pre data-lang="ts">
-v.track("c").add(cubes, { start: 33, duration: 5 });
+v.track("c").add(cubes, { start: 41, duration: 5 });
 </pre>
     </li>
     <li>
       <div class="say"><h3>Check</h3><p>Errors come before the render, in a second or two. They name the clip, the file and the moment, and say how to fix it.</p></div>
       <pre class="code out" tabindex="0"><code><b>meltor video.ts --check</b>
-<em>error: track "c", clip 1 at 33 s (cubes): it needs 5 s of source, which is 4 s long. Shorten it, or set hold: true to stay on the last frame</em></code></pre>
+<em>error: track "c", clip 1 at 41 s (cubes): it needs 5 s of source, which is 4 s long. Shorten it, or set hold: true to stay on the last frame</em></code></pre>
     </li>
     <li>
       <div class="say"><h3>Look</h3><p>Single frames as pictures, without a full render. The agent sees the title that runs off the screen and fixes it before you do.</p></div>
@@ -113,15 +113,15 @@ v.track("c").add(cubes, { start: 33, duration: 5 });
     <li>
       <div class="say"><h3>Render</h3><p>Only clips that changed are rendered again. The finished file is checked too: frame count, colours and loudness.</p></div>
       <pre class="code out" tabindex="0"><code><b>meltor video.ts --overwrite</b>
-8 of 9 clips are current
+12 of 13 clips are current
 rendering clip "check" (changed: scenes/check.tape)
-  check: 338 frames in 15 s (21.9 fps)
-rendering 2280 frames (38 s), SDR
-picture: 10 pieces of up to 480 frames, 3 at a time
-picture: 48 s (47.0 fps)
-sound: -14.9 LUFS, peak -1 dBFS, gain +0.90 dB, then peak -0.1 dBFS; the limiter keeps it to -1 dBFS
-sound: peak -0.9 dBFS as Opus, so the limiter goes down to -1.2 dBFS
-<strong>checked: 3840x2160 av1, 2280 frames, SDR; picture and sound at most 0.00 s apart in the file; loudness -14.2 LUFS, peak -1.0 dBFS</strong>
+  check: 334 frames in 15 s (22.9 fps)
+rendering 3000 frames (50 s), SDR
+picture: 10 pieces of up to 600 frames, 3 at a time
+picture: 57 s (52.6 fps)
+sound: -15 LUFS, peak -1.2 dBFS, gain +1.00 dB, then peak -0.2 dBFS; the limiter keeps it to -1 dBFS
+sound: peak -0.5 dBFS as Opus, so the limiter goes down to -1.6 dBFS
+<strong>checked: 3840x2160 av1, 3000 frames, SDR; picture and sound at most 0.00 s apart in the file; loudness -14.2 LUFS, peak -1.1 dBFS</strong>
 <strong>done: video.mp4</strong></code></pre>
     </li>
   </ol>
