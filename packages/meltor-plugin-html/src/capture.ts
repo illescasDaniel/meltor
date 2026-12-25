@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { rm } from "node:fs/promises";
 import { MeltorError, rate, type RenderContext } from "@danielxir96/meltor";
-import { Browser, isSoftware, type Page, requireGpu, sceneCache, type SceneFile } from "@danielxir96/meltor/browser";
+import { Browser, type GraphicsMemory, isSoftware, type Page, requireGpu, sceneCache, type SceneFile, withGraphicsMemory } from "@danielxir96/meltor/browser";
 import { address } from "./page.ts";
 import { type PageServer, serve } from "./server.ts";
 
@@ -10,7 +10,12 @@ export interface CaptureOptions { out: string; second?: number; tabs: number; sc
 interface Started { renderer: string; format: string }
 
 /** Draw the page and write it: all of it as a video, or the frame at `second` as a PNG. */
-export async function capture(scene: SceneFile, ctx: RenderContext, { out, second, tabs, scale = Math.min(ctx.video.width, ctx.video.height) / 1080 }: CaptureOptions): Promise<void> {
+export async function capture(scene: SceneFile, ctx: RenderContext, options: CaptureOptions): Promise<void> {
+  const { width, height } = ctx.output, still = options.second !== undefined;
+  await withGraphicsMemory({ width, height, pages: options.tabs, still, log: ctx.log }, (tabs, memory) => draw(scene, ctx, { ...options, tabs }, memory));
+}
+
+async function draw(scene: SceneFile, ctx: RenderContext, { out, second, tabs, scale = Math.min(ctx.video.width, ctx.video.height) / 1080 }: CaptureOptions, memory: GraphicsMemory): Promise<void> {
   const { output, engine } = ctx, { width, height, alpha } = output, [n, d] = rate(output.fps), executable = ctx.browser(), still = second !== undefined;
   const frames = output.frames!, first = still ? Math.min(frames - 1, Math.max(0, Math.round((second * n) / d))) : 0, count = still ? 1 : frames;
   if (!still) await requireGpu(executable);
@@ -38,17 +43,19 @@ export async function capture(scene: SceneFile, ctx: RenderContext, { out, secon
         const mine = Array.from({ length: Math.min(step, first + count - f) }, (_, i) => f + i).filter((x) => (x - first) % opened.length === tab);
         await page.evaluate(`meltor.draw(${JSON.stringify(mine)})`);
         from.check();
+        memory.check();
         const before = Math.floor((done / count) * 4), now = Math.floor(((done += mine.length) / count) * 4);
         if (now > before && now < 4) ctx.log(`${now * 25} %`);
       }
     }));
+    await memory.settle();
     await to.end(count);
     if (errors.length) ctx.log(`the page printed errors: ${await server.original(errors[0]!)}`);
   } catch (e) {
     const text = e instanceof Error ? e.message : String(e), why = await server?.original(text) ?? text, said = errors.find((x) => !text.includes(x.split("\n")[0]!));
     throw new MeltorError([why, ...(server?.missing() ?? []).filter((m) => !why.includes(m)), ...(encoder?.said ? [`FFmpeg: ${encoder.said}`] : []), ...(said ? [`the page also said: ${await server!.original(said)}`] : [])].join("\n"));
   } finally {
-    encoder?.kill();
+    await encoder?.kill();
     await browser?.close();
     server?.close();
     await rm(dir, { recursive: true, force: true });
@@ -68,7 +75,7 @@ export function codec({ output, video }: Pick<RenderContext, "output" | "video">
 }
 
 /** FFmpeg, and the frames for it: they come from several tabs, and each waits for its turn. */
-class Encoder {
+export class Encoder {
   readonly #child;
   readonly #closed: Promise<number>;
   readonly #waiting = new Map<number, { pixels: Buffer[]; done(): void }>();
@@ -115,5 +122,6 @@ class Encoder {
     if (await this.#closed) throw new MeltorError("encoding failed");
     if (this.#next !== count) throw new MeltorError(`${this.#next} of ${count} frames arrived`);
   }
-  kill(): void { if (!this.#gone) this.#child.kill(); }
+  /** Not with SIGTERM: FFmpeg would wait for the rest of the frame first, for ever, and keep its place in the graphics card's encoder. */
+  async kill(): Promise<void> { if (!this.#gone) this.#child.kill("SIGKILL"); await this.#closed; }
 }

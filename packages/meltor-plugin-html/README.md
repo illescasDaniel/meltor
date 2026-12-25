@@ -84,6 +84,10 @@ An error in a script, a promise that nobody catches and a file that is missing s
 
 Fonts: `system-ui` is another font on another computer. For the same picture everywhere, put a font file next to the page and use `@font-face`.
 
+## Graphics memory
+
+A 4K title takes about 1 GB of graphics memory, a 4K page full of effects (`backdrop-filter`, blur, blend modes) up to 3 GB. When it runs short, Chrome leaves out effects without an error. So Meltor watches it: the clip is drawn with fewer tabs, once more, or not at all, with a message that says how much is free and needed.
+
 ## In another plugin
 
 `html()` returns a [clip](../../docs/plugins.md) like any other, so a plugin can draw with it. Props that are known only when the clip renders, such as the words of a recording, go into a second `html()`:

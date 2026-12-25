@@ -7,13 +7,18 @@ import { SourceMap } from "node:module";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MeltorError, rate, type RenderContext } from "@danielxir96/meltor";
-import { Browser, bundleScene, isSoftware, requireGpu, sceneCache, type SceneFile } from "@danielxir96/meltor/browser";
+import { Browser, bundleScene, type GraphicsMemory, isSoftware, requireGpu, sceneCache, type SceneFile, withGraphicsMemory } from "@danielxir96/meltor/browser";
 import { RUNTIME } from "./runtime.ts";
 
 const TYPES: Record<string, string> = { ".js": "text/javascript", ".html": "text/html", ".json": "application/json", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".mp4": "video/mp4" };
 
 /** Draw the scene and write it: all of it as a video, or the frame at `second` as a PNG. */
-export async function capture(scene: SceneFile, ctx: RenderContext, { out, second }: { out: string; second?: number }): Promise<void> {
+export async function capture(scene: SceneFile, ctx: RenderContext, options: { out: string; second?: number }): Promise<void> {
+  const { width, height } = ctx.output;
+  await withGraphicsMemory({ width, height, still: options.second !== undefined, log: ctx.log }, (_, memory) => draw(scene, ctx, options, memory));
+}
+
+async function draw(scene: SceneFile, ctx: RenderContext, { out, second }: { out: string; second?: number }, memory: GraphicsMemory): Promise<void> {
   const { output, engine } = ctx, { width, height, alpha } = output, [n, d] = rate(output.fps), executable = ctx.browser(), still = second !== undefined;
   const frames = output.frames!, first = still ? Math.min(frames - 1, Math.max(0, Math.round((second * n) / d))) : 0, count = still ? 1 : frames;
   if (!still) await requireGpu(executable);
@@ -77,16 +82,19 @@ export async function capture(scene: SceneFile, ctx: RenderContext, { out, secon
     const step = Math.max(1, Math.round(n / d));
     for (let f = first; f < first + count; f += step) {
       await page.evaluate(`meltor.draw(${f}, ${Math.min(step, first + count - f)})`);
+      memory.check();
       if (lost) throw new MeltorError("the graphics card ran out of memory and the picture was lost. Close other programs that use it");
       if (!still && Math.floor(((f + step) / frames) * 4) > Math.floor((f / frames) * 4) && f + step < frames) ctx.log(`${Math.round(((f + step) / frames) * 100)} %`);
     }
     if (missing.length) throw new MeltorError(`files not found: ${[...new Set(missing)].join(", ")}${scene.options.assets ? " (listed in `assets`?)" : ""}`);
+    await memory.settle();
     encoder.stdin.end();
     if (await encoded) throw new MeltorError(`encoding failed: ${encoderError.trim()}`);
     if (received !== count) throw new MeltorError(`${received} of ${count} frames arrived`);
     if (errors.length) ctx.log(`the scene printed errors: ${await original(errors[0]!, url, dir)}`);
   } catch (e) {
-    encoder.kill();
+    encoder.kill("SIGKILL"); // SIGTERM would let it wait for the rest of the frame, for ever, with its place in the graphics card's encoder
+    await encoded;
     const text = e instanceof Error ? e.message : String(e);
     throw new MeltorError([await original(text, url, dir), ...(missing.length ? [`files not found: ${[...new Set(missing)].join(", ")}`] : []),
       ...(encoderError ? [encoderError.trim()] : []), ...(errors.length && !text.includes(errors[0]!) ? [`the page also said: ${await original(errors[0]!, url, dir)}`] : [])].join("\n"));
