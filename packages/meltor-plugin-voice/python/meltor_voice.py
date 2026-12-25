@@ -9,8 +9,6 @@ import os
 import re
 import sys
 
-MODEL = "openbmb/VoxCPM2"
-LISTENER = "small"          # faster-whisper, on the processor
 NEEDS = 3.9                 # GiB of free graphics memory
 CACHE = 2048                # steps: 16 s of reference and 60 words fit many times
 TAKES = 3
@@ -21,7 +19,7 @@ def tell(**what):
     print(json.dumps(what), flush=True)
 
 
-def load():
+def load(path):
     import torch
     import torch.nn.functional as F
     from torch import nn
@@ -65,7 +63,9 @@ def load():
 
     MiniCPMModel.setup_cache = lambda self, batch, _, *rest: setup_cache(self, batch, CACHE, *rest)
     VoxCPM2Model.to = slim_to
-    voice = VoxCPM.from_pretrained(MODEL, load_denoiser=False, optimize=False, local_files_only=True, device=device)
+    voice = VoxCPM.from_pretrained(path, load_denoiser=False, optimize=False, local_files_only=True, device=device)
+    if device == "cpu":
+        tell(log="no NVIDIA card to use: on the processor this takes ten times as long as the speech, or longer")
     model, encoded = voice.tts_model, {}
     encode = model._encode_wav
 
@@ -148,11 +148,12 @@ def listen(listener, wav, text):
 def main(job):
     import soundfile
     import time
-    lines = json.load(open(job))["lines"]
-    t = time.time()
-    voice = load()
+    with open(job) as f:
+        job = json.load(f)
+    lines, t = job["lines"], time.time()
+    voice = load(job["model"])
     from faster_whisper import WhisperModel
-    listener = WhisperModel(LISTENER, device="cpu", compute_type="int8", local_files_only=True)
+    listener = WhisperModel(job["listener"], device="cpu", compute_type="int8")  # on the processor
     tell(log=f"voice loaded in {time.time() - t:.0f} s")
     for ref, transcript in {(l["reference"], l["transcript"]) for l in lines}:
         seconds = soundfile.info(ref).duration

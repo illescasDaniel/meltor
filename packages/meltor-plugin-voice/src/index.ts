@@ -1,10 +1,11 @@
-/** Narration from text, in a voice cloned from an audio clip (VoxCPM2). A prototype: see its package.json. */
-import { existsSync } from "node:fs";
+/** Narration from text, in a voice cloned from a recording (VoxCPM2: https://github.com/OpenBMB/VoxCPM). */
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { MeltorError, type PlanContext, type SoundClip, type SoundMaker, type SoundPart, start, type Word } from "@danielxir96/meltor";
+import { installed } from "./setup.ts";
 
 export interface VoiceOptions {
   /** 12 to 16 s of clean speech in whole sentences: your own voice, or one you have permission for. Its pace becomes the pace of the narration. */
@@ -30,7 +31,8 @@ interface Line { text: string; reference: string; transcript: string; seed: numb
 type Said = { line: number; words: Word[]; warning?: string } | { log: string } | { error: string };
 
 const SCRIPT = fileURLToPath(new URL("../python/meltor_voice.py", import.meta.url));
-const RECIPE = "meltor-plugin-voice 0.0.0", LONGEST = 60, WORDS_A_MINUTE = 185;
+const { version: VERSION } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+const LONGEST = 60, WORDS_A_MINUTE = 185;
 
 export function voice({ reference, transcript, seed = 1, pause = 0.35 }: VoiceOptions): Voice {
   if (typeof reference !== "string") throw new MeltorError("voice() needs a reference: the path of an audio file");
@@ -43,7 +45,7 @@ export function voice({ reference, transcript, seed = 1, pause = 0.35 }: VoiceOp
       const line: Line = { text: said, reference, transcript: transcript.trim(), seed: own.seed ?? seed, pause: own.pause ?? pause };
       return {
         kind: "sound", name: own.name ?? (words.slice(0, 4).join("-").toLowerCase().replace(/[^\p{L}\p{N}-]+/gu, "") || "voice"),
-        plugin: RECIPE, recipe: RECIPE, file: basename(reference), options: line, gpu: true, maker,
+        plugin: `meltor-plugin-voice ${VERSION}`, recipe: "meltor-plugin-voice 0.1.0", file: basename(reference), options: line, gpu: true, maker,
         inputs: (ctx) => [ctx.resolve(reference)],
         estimate: guess(words, line.pause),
       };
@@ -58,21 +60,16 @@ function guess(words: readonly string[], pause: number): { duration: number; wor
   return { duration: length + pause, words: words.map((text) => ({ text, start: at, end: at += (length * (text.length + 1)) / letters })) };
 }
 
-function python(): string {
-  const f = process.env["MELTOR_VOICE_PYTHON"];
-  if (!f || !existsSync(f)) throw new MeltorError(f ? `MELTOR_VOICE_PYTHON: ${f} does not exist` : "set MELTOR_VOICE_PYTHON to the Python of an environment with voxcpm and faster-whisper");
-  return f;
-}
-
 /** One for all voices, so that the model is loaded once. */
 const maker: SoundMaker = {
   async make(parts: readonly SoundPart[], ctx: PlanContext) {
+    const { python, model, listener } = installed();
     await mkdir(ctx.cache, { recursive: true });
     const dir = await mkdtemp(join(ctx.cache, "voice-"));
     try {
       const job = join(dir, "job.json"), lines = parts.map((p) => { const line = p.clip.options as Line; return { ...line, reference: ctx.resolve(line.reference), out: p.out }; });
-      await writeFile(job, JSON.stringify({ lines }));
-      const p = start(python(), [SCRIPT, job], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
+      await writeFile(job, JSON.stringify({ model, listener, lines }));
+      const p = start(python, [SCRIPT, job], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", HF_HUB_OFFLINE: "1" } });
       let err = "", failed: string | undefined;
       p.stderr!.on("data", (d) => { err = (err + d).slice(-8000); });
       const closed = new Promise<number>((done, fail) => { p.on("close", (c) => done(c ?? 1)); p.on("error", fail); });

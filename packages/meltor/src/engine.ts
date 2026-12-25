@@ -16,6 +16,7 @@ export const BROWSER = {
   sha256: "240e3389b065d5b2f7fe3487d7940f5e2f0c52a257d7338cf89f80a6664d407d",
 } as const;
 
+/** Where what is downloaded once for all videos goes: $MELTOR_HOME, or ~/.local/share/meltor. */
 export const dataDir = (): string =>
   process.env["MELTOR_HOME"] ? resolve(process.env["MELTOR_HOME"]) : join(process.env["XDG_DATA_HOME"] || join(homedir(), ".local/share"), "meltor");
 
