@@ -2,5 +2,5 @@
   "name": "meltor-example-voice",
   "private": true,
   "type": "module",
-  "dependencies": { "@danielxir96/meltor": "0.2.6", "meltor-plugin-voice": "0.0.0" }
+  "dependencies": { "@danielxir96/meltor": "0.2.6", "meltor-plugin-voice": "0.1.0" }
 }
