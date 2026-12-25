@@ -51,7 +51,7 @@ for (const t of tracks) {
   t.items.forEach((item, i) => {
     const start = item.options.start ?? end, media = typeof item.source === "string", line = lineOf.get(`${t.name} ${i}`);
     if (line === undefined) throw new Error(`no line in video.ts for clip ${i + 1} of track "${t.name}": write every .add( by itself, on a line of its own`);
-    end = start + (item.options.duration ?? NaN);
+    end = +(start + (item.options.duration ?? item.source.estimate?.duration ?? NaN)).toFixed(2); // a sentence lasts about as long as guessed
     const plugin = media ? undefined : plugins.find((p) => item.source.plugin.startsWith(`${p.package} `));
     if (!media && !plugin) throw new Error(`${item.source.plugin} is not in plugins.mjs`);
     clips.push({ track: t.name, name: media ? item.source.replace(/^.*\//, "") : item.source.name, start, end, line, color: plugin?.color ?? "sound", kind: plugin?.name ?? "Sound" });

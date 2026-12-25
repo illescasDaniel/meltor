@@ -15,7 +15,7 @@ import { type Clip, type ClipOutput, type ClipSource, type PlanContext, type Ren
 import { type Engine, findBrowser } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import type { Lock } from "./lock.ts";
-import { type Conversion, blackBlocks, convert, countFrames, fits, probe, videoSize } from "./media.ts";
+import { type Conversion, blackBlocks, convert, countFrames, fits, hold, probe, videoSize } from "./media.ts";
 import { autoScenes, defaultMemoryMax, roomForScene } from "./melt.ts";
 import { isStopping, Turns } from "./process.ts";
 import { drawSvg } from "./svg-text.ts";
@@ -112,6 +112,10 @@ export class Clips {
       log: (l) => { if (!said.has(l)) log(`  ${clip.name}: ${l}`); said.add(l); }, // every tab prints the same warnings
       get frames() { asked(); return frames; },
     };
+  }
+
+  async prepare(clip: Clip, frames: number | undefined, lock: () => Promise<Lock>): Promise<void> {
+    if (clip.prepare) await named(clip, () => clip.prepare!(this.context(clip, frames), async () => { await lock(); }));
   }
 
   /** Hash the clip's inputs and look for a finished file. */
@@ -296,18 +300,19 @@ export class Clips {
     const output = await this.describe(job), ext = extension(output), raw = `${this.#base(job)}.raw${ext}`, part = `${this.#base(job)}.part${ext}`;
     let black: [number, number][] = [];
     for (let attempt = 1; attempt <= 2; attempt++) {
-      let took = 0;
+      let took = 0, holds: readonly number[] | undefined;
       await draw(async () => {
         if (clip.gpu) await lock();
         if (attempt === 1) log(`rendering clip "${clip.name}" (${job.why || "forced"})${output.frames ? `, ${output.frames} frames` : ""}`);
         const t0 = performance.now();
-        await clip.render(raw, this.renderContext(job, output));
+        holds = (await clip.render(raw, this.renderContext(job, output)) ?? undefined)?.holds;
         took = (performance.now() - t0) / 1000;
       });
-      const got = await countFrames(engine, raw);
-      if (got < 1) throw new MeltorError("the plugin wrote no readable video");
+      const pictures = await countFrames(engine, raw), got = holds ? holds.reduce((a, b) => a + b, 0) : pictures;
+      if (pictures < 1) throw new MeltorError("the plugin wrote no readable video");
+      if (holds && (!output.alpha || Math.abs(rateOf(output.fps) / rateOf(video.fps) - 1) >= 0.002 || holds.length !== pictures || holds.some((h) => !(Number.isInteger(h) && h > 0)))) throw new MeltorError(`holds: ${holds.length} numbers for ${pictures} pictures; it takes a clip with alpha in the video's frame rate, and one whole number above 0 for each`);
       if (output.frames !== undefined && got !== output.frames) throw new MeltorError(`the plugin wrote ${got} frames instead of ${output.frames}`);
-      const seen = `${got} frames in ${took.toFixed(0)} s (${(got / took).toFixed(1)} fps)`;
+      const seen = `${got} frames in ${took.toFixed(0)} s (${holds ? `${pictures} different pictures` : `${(got / took).toFixed(1)} fps`})`;
       // A file that doesn't say its YUV matrix was most likely made by an ffmpeg command from RGB, which uses BT.601.
       const matrix = output.color === "sdr" && (await probe(engine, raw)).video?.matrix === "unknown" ? { matrix: "smpte170m" as const } : {};
       const c = { source: { ...output, ...matrix }, video };
@@ -315,6 +320,7 @@ export class Clips {
       else {
         await lock();
         await this.#converting.take(() => convert(engine, raw, part, c));
+        if (holds) { await rename(part, raw); await hold(engine, raw, part, holds, video.fps); }
         await rm(raw);
       }
       const frames = await countFrames(engine, part);

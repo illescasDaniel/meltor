@@ -124,8 +124,11 @@ export class Run {
   #gpu = (): Promise<Lock> => (this.#lock ??= gpuLock(this.log));
   async #free(): Promise<void> { const l = this.#lock; this.#lock = undefined; if (l) await (await l).release(); }
 
-  /** `make`: clips that are only sound are made now, because the length of the others and their place can depend on them. */
-  async #open(make = false, before?: (video: Video) => void): Promise<{ timeline: Timeline; clips: Clips; jobs: Job[] }> {
+  /**
+   * `make`: clips that are only sound are made now, because the length of the others and their place can depend on them.
+   * `prepare`: clips with a picture may first make files they need, such as the words of a recording.
+   */
+  async #open(make = false, before?: (video: Video) => void, prepare = make): Promise<{ timeline: Timeline; clips: Clips; jobs: Job[] }> {
     const file = await importVideo(this.file);
     let video = await file.load();
     before?.(video);
@@ -136,7 +139,7 @@ export class Run {
     const clips = new Clips({ engine: this.engine, dir: dirname(this.file), work: this.work, video: video.format, log: this.log, scenes: this.#o.scenes, memoryMax: this.#o.render?.memoryMax, ...(this.#o.browser ? { browser: this.#o.browser } : {}) });
     video = await this.#sounds(file, video, clips, make);
     const timeline = new Timeline(video, dirname(this.file), this.engine, clips);
-    await timeline.open();
+    await timeline.open(prepare ? this.#gpu : undefined);
     const jobs = [...timeline.jobs.values()];
     const names = this.#o.force;
     const known = new Set([...jobs, ...clips.sounds.values()].map((j) => j.clip.name));
@@ -261,7 +264,7 @@ export class Run {
    */
   async #forSound<T>(use: (mlt: string, settings: RenderSettings, picture: () => Promise<Element>) => Promise<T>): Promise<T> {
     let timeline: Timeline, project: Project;
-    try { ({ timeline } = await this.#open(true)); } finally { await this.#free(); }
+    try { ({ timeline } = await this.#open(true, undefined, false)); } finally { await this.#free(); }
     try { project = await timeline.build({ lock: this.#gpu, dry: true }); } catch (e) {
       throw e instanceof UnknownLength ? new MeltorError(`${message(e)}. Until then the sound after it has no place: render it first, or give it a duration`) : e;
     }

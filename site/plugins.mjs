@@ -1,7 +1,7 @@
 /**
  * The plugins on the page, in order. To show a new one: add it here, use it in film/video.ts, render the film and run
  * encode.sh. `color` also marks its clips on the timeline.
- * One that makes only sound (`sound`) is not in the film. It gets sentences to play, which voice/make.ts speaks.
+ * One that makes only sound (`sound`) gets sentences to play instead of a loop, which voice/make.ts speaks.
  */
 export const plugins = [
   {
@@ -91,5 +91,19 @@ v.audio("voice").add(line);
 v.track("main").add(chart, {
   start: v.timing(line).at("fell"),
 });`,
+  },
+  {
+    package: "meltor-plugin-captions", name: "Captions", clip: "captions", color: "candy",
+    text: "Each word on screen while it is said. Your computer listens to the recording, without an account or a cloud, and keeps the words in a file you can correct. A sentence from the voice plugin brings its own words, so nothing has to listen.",
+    file: "video.ts",
+    code: `const cuts = [
+  { path: "hello.mov", duration: 14 },
+  { path: "demo.mov", duration: 31 },
+];
+v.voice("voice", cuts);
+v.track("captions").add(captions(cuts, {
+  names: { "cloud code": "Claude Code" },
+  srt: "video.en.srt",   // for YouTube
+}));`,
   },
 ];

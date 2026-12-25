@@ -1,0 +1,64 @@
+{
+  "name": "meltor-plugin-captions",
+  "version": "0.1.0",
+  "description": "Meltor plugin: word-by-word captions from the voice of a video, heard on this computer",
+  "keywords": [
+    "meltor",
+    "meltor-plugin",
+    "captions",
+    "subtitles",
+    "srt",
+    "speech-to-text",
+    "word-timestamps",
+    "karaoke",
+    "shorts",
+    "video"
+  ],
+  "license": "MIT",
+  "author": "Daniel Illescas Romero",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/illescasDaniel/meltor.git",
+    "directory": "packages/meltor-plugin-captions"
+  },
+  "homepage": "https://github.com/illescasDaniel/meltor/tree/main/packages/meltor-plugin-captions#readme",
+  "bugs": "https://github.com/illescasDaniel/meltor/issues",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "os": [
+    "linux"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./words": {
+      "types": "./dist/words.d.ts",
+      "default": "./dist/words.js"
+    },
+    "./listen": {
+      "types": "./dist/listen.d.ts",
+      "default": "./dist/listen.js"
+    }
+  },
+  "bin": {
+    "meltor-plugin-captions": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "page",
+    "!dist/.tsbuildinfo"
+  ],
+  "peerDependencies": {
+    "@danielxir96/meltor": "^0.2.6"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "6.0.0",
+    "meltor-plugin-html": "^0.1.0",
+    "transcribe-cpp": "0.6.0"
+  }
+}

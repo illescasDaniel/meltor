@@ -242,6 +242,35 @@ test("a render that fails or is interrupted never counts as finished", { skip },
   await assert.rejects(run(one(pattern({ render: () => Promise.reject(new Error("still broken")) }))), /still broken/); // and not the old clip
 });
 
+test("a clip that stands still writes each picture once and says how long it stays", { skip }, async () => {
+  const output = { width: 320, height: 180, frames: 8, color: "sdr", alpha: true } as const;
+  const draw = (holds: number[]) => one(pattern({ name: "still", options: holds, output, render: async (out) => {
+    await must("pictures", engine!.ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=0.1,format=rgba,colorchannelmixer=aa=.5", "-c:v", "png", out]);
+    return { holds };
+  } }));
+  const { jobs } = await run(draw([2, 5, 1])), md5 = await must("md5", engine!.ffmpeg, ["-v", "error", "-i", jobs[0]!.file, "-f", "framemd5", "-"]);
+  const pictures = md5.stdout.toString().split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split(",").at(-1)!.trim());
+  assert.deepEqual(pictures.map((p) => [...new Set(pictures)].indexOf(p)), [0, 0, 1, 1, 1, 1, 1, 2]);
+  const stored = (await probe(engine!, jobs[0]!.file)).video!;
+  assert.deepEqual([stored.codec, stored.alpha, stored.fps], ["png", true, [30, 1]]);
+  await assert.rejects(run(draw([2, 6])), /2 numbers for 3 pictures/);
+});
+
+test("a clip can make its inputs before Meltor looks at them, but not when it only checks", { skip }, async () => {
+  let made = 0, locked = 0;
+  const clip = pattern({ inputs: () => ["made.txt"], prepare: async (ctx, gpu) => { made++; await gpu(); await writeFile(ctx.resolve("made.txt"), "words"); } });
+  const open = async (prepare: boolean): Promise<Timeline> => {
+    const v = await video({ size: [320, 180], fps: 30 }, (b) => { b.track("a").add(clip); }).load(), clips = new Clips({ engine: engine!, dir, work: join(dir, "work-prepare"), video: v.format, log: () => {} });
+    const timeline = new Timeline(v, dir, engine!, clips);
+    await timeline.open(prepare ? async () => { locked++; return lock(); } : undefined);
+    return timeline;
+  };
+  await assert.rejects(open(false), /made\.txt, which does not exist/);
+  assert.deepEqual([made, locked], [0, 0]);
+  const inputs = [...(await open(true)).jobs.values()][0]!.inputs;
+  assert.deepEqual([made, locked, Object.keys(inputs).map((f) => basename(f))], [1, 1, ["made.txt"]]);
+});
+
 test("an input that changes during the render is an error", { skip }, async (t) => {
   await fresh(t);
   const edited = pattern({ render: async (out, ctx) => { await pattern().render(out, ctx); await appendFile(join(dir, "scene.txt"), "!"); } });

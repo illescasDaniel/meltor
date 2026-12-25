@@ -63,6 +63,11 @@ export interface ClipSource {
 }
 
 export interface Clip extends ClipSource {
+  /**
+   * Make files that the clip needs before Meltor looks at its inputs, such as the words of a recording. Called before a render and
+   * stills, not with --check, and each time: return at once if there is nothing to do. `gpu()` waits for the graphics card.
+   */
+  prepare?(ctx: PlanContext, gpu: () => Promise<void>): Promise<void>;
   /** Size, length and colour of what render() writes. Asked only when the clip has to be rendered. */
   output: ClipOutput | ((ctx: PlanContext) => Promise<ClipOutput> | ClipOutput);
   /** `render` may run next to that of another clip with `parallel`, of another scene file. Only for clips with `gpu`. */
@@ -71,8 +76,11 @@ export interface Clip extends ClipSource {
   tiles?: boolean;
   /** The black areas in this clip are real picture: skip that check. */
   allowBlack?: boolean;
-  /** Write the whole clip to `out` (.mp4, or .mov with alpha). */
-  render(out: string, ctx: RenderContext): Promise<void>;
+  /**
+   * Write the whole clip to `out` (.mp4, or .mov with alpha). A clip with alpha that stands still most of the time can write each
+   * different picture once and answer with `holds`: for how many frames each of them stays. They add up to the clip's length.
+   */
+  render(out: string, ctx: RenderContext): Promise<{ holds: readonly number[] } | void>;
   /** Write one frame as a PNG to `out`, in the clip's own size. */
   still?(second: number, out: string, ctx: RenderContext): Promise<void>;
 }

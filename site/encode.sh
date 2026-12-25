@@ -12,12 +12,13 @@ mkdir -p "$out"
 ff -i "$film" -vf scale=1920:-2:flags=lanczos -c:v libsvtav1 -preset 4 -crf 47 -g 60 -pix_fmt yuv420p10le -c:a aac -b:a 160k -movflags +faststart "$out/film-av1.mp4" & jobs+=($!)
 ff -i "$film" -vf scale=1600:-2:flags=lanczos,fps=30 -c:v libx264 -preset slow -crf 28 -g 30 -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart "$out/film.mp4" & jobs+=($!)
 
-# One loop for every plugin, from its clip: name, seconds, second of its poster.
-while read -r name length poster; do
-  file=$(clip "$name")
-  ff -t "$length" -i "$file" -an -vf scale=1280:-2:flags=lanczos,fps=30 -c:v libx264 -preset slow -crf 29 -pix_fmt yuv420p -movflags +faststart "$out/$name.mp4" & jobs+=($!)
-  ff -t "$length" -i "$file" -an -vf scale=1280:-2:flags=lanczos,fps=30 -c:v libsvtav1 -preset 4 -crf 44 -pix_fmt yuv420p10le -movflags +faststart "$out/$name-av1.mp4" & jobs+=($!)
-  ff -ss "$poster" -i "$file" -frames:v 1 -vf "scale=1280:-2:in_color_matrix=bt709" -c:v libwebp -quality 82 "$out/$name.webp" & jobs+=($!)
+# One loop for every plugin, from its clip: name, seconds, second of its poster. With a fourth number it comes from the film,
+# at that second: captions are transparent, and need what is under them.
+while read -r name length poster from; do
+  if [ -n "$from" ]; then file=$film; else file=$(clip "$name") from=0; fi
+  ff -ss "$from" -t "$length" -i "$file" -an -vf scale=1280:-2:flags=lanczos,fps=30 -c:v libx264 -preset slow -crf 29 -pix_fmt yuv420p -movflags +faststart "$out/$name.mp4" & jobs+=($!)
+  ff -ss "$from" -t "$length" -i "$file" -an -vf scale=1280:-2:flags=lanczos,fps=30 -c:v libsvtav1 -preset 4 -crf 44 -pix_fmt yuv420p10le -movflags +faststart "$out/$name-av1.mp4" & jobs+=($!)
+  ff -ss "$(awk "BEGIN { print $from + $poster }")" -i "$file" -frames:v 1 -vf "scale=1280:-2:in_color_matrix=bt709" -c:v libwebp -quality 82 "$out/$name.webp" & jobs+=($!)
 done <<'LOOPS'
 cubes 4 1.8
 words 4 0.6
@@ -25,6 +26,7 @@ glass 4 2.2
 circles 4 2.6
 page 4 3.6
 check 5 4.5
+captions 4 2 28
 LOOPS
 
 still poster 3 1920 & jobs+=($!)
