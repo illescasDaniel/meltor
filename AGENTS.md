@@ -7,7 +7,7 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
 - `packages/meltor/src/`
   - `video.ts` what users write → `timeline.ts` seconds, sources, colour → `project.ts` the `.mlt` in frames (`filters.ts`, `xml.ts`).
   - `clip.ts` the plugin interface; `clips.ts` change detection, rendering and checking clips; `media.ts` ffprobe/ffmpeg work and colour conversion.
-  - `render.ts` the final render: copies for melt, pieces, the watchdog; `mix.ts` the mix, gain, peak limit, Opus and mux, for the render and for `sound.ts` (`meltor sound`, `--replace-sound`); `melt.ts` starting melt and its memory; `shadows.ts` shadows on the GPU; `pq.ts` HDR10 straight from melt; `hdr10.ts` light level, metadata, the SDR table; `validate.ts` checks a project; `verify.ts` checks a file.
+  - `render.ts` the final render: copies for melt, pieces, the watchdog; `mix.ts` the mix, gain, peak limit, Opus and mux, for the render and for `sound.ts` (`meltor sound`, `--replace-sound`); `melt.ts` starting melt and its memory; `shadows.ts` shadows on the GPU; `svg-text.ts` fonts for text in SVG files; `pq.ts` HDR10 straight from melt; `hdr10.ts` light level, metadata, the SDR table; `validate.ts` checks a project; `verify.ts` checks a file.
   - `run.ts` what the command does with a video file; `cli.ts` its options; `setup.ts`/`engine.ts` the fixed engine and browser; `docs.ts` what `meltor docs` prints; `lock.ts` the GPU lock.
   - `browser/` shared by the plugins that draw scenes (`@danielxir96/meltor/browser`): bundling, Chrome over its debugging pipe, the graphics-card check, `SceneFile`.
 - `packages/meltor-plugin-{remotion,threejs,vhs}/` one function each.
@@ -32,7 +32,7 @@ npm run meltor -- examples/demo/video.ts --check
 - `meltor docs` prints `docs/reference.md`, `docs/plugins.md` and `docs/example.ts` with the types from `dist/*.d.ts`, so a comment on a public type is documentation. A new option of a video file or a new filter also goes into `docs/reference.md`, and a changed `--help` into its last section: `docs.test.ts` fails otherwise.
 - `work/` and `docs/brief.md` are git-ignored: private footage and paths stay there. Never commit camera takes, voices or absolute paths. Tests and examples use generated media.
 - A change of the render keeps the decoded frames bit-identical, unless it is meant to change the picture. Compare them with a render of the version before it.
-- The engine is [melty](https://github.com/illescasDaniel/melty), Daniel's optimised fork of melt. Projects stay compatible with Shotcut: what only melty can do goes into the copy that is rendered (`shadows.ts`, `extendHeld` in `render.ts`), not into the `.mlt`.
+- The engine is [melty](https://github.com/illescasDaniel/melty), Daniel's optimised fork of melt. Projects stay compatible with Shotcut: what only melty can do goes into the copy that is rendered (`shadows.ts`, `svg-text.ts`, `extendHeld` in `render.ts`), not into the `.mlt`.
 - MLT, movit and melty are GPL: run them as programs, never copy their code or files here.
 - On npm the core is `@danielxir96/meltor` (npm refuses `meltor`: too close to `multer`). The project, repository, command and plugins keep the short name.
 

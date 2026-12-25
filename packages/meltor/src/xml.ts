@@ -12,7 +12,7 @@ export const escapeXml = (s: string): string =>
     .replace(/[\n\r\t]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
-const unescape = (s: string): string =>
+export const unescapeXml = (s: string): string =>
   s.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (all, e: string) =>
     e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : +e.slice(1)) : (NAMED[e] ?? all));
 
@@ -33,13 +33,13 @@ export function parseXml(text: string, name = "XML"): Element {
       stack.pop();
     } else if (m[3] !== undefined) {
       const attrs: Record<string, string> = {};
-      for (const a of m[4]!.matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[a[1]!] = unescape(a[2] ?? a[3] ?? "");
+      for (const a of m[4]!.matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[a[1]!] = unescapeXml(a[2] ?? a[3] ?? "");
       const el: Element = { tag: m[3], attrs, children: [] };
       here.children.push(el);
       if (!m[5]) stack.push(el);
     } else if (m[6] !== undefined && (stack.length > 1 || m[6].trim())) {
       if (stack.length === 1) fail("text outside the root element", at);
-      here.children.push(unescape(m[6]));
+      here.children.push(unescapeXml(m[6]));
     }
     at = token.lastIndex;
   }

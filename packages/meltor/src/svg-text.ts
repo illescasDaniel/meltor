@@ -1,0 +1,122 @@
+/**
+ * Text in SVG files. The engine's Qt draws them and is built without fontconfig: it knows no font of the system, no
+ * generic family such as sans-serif and no list of families, and draws a box for every letter. So for a render, Meltor
+ * asks the system's fontconfig: Qt gets a folder with just the fonts these files use (QT_QPA_FONTDIR), and a copy of each
+ * file that names them. The project itself keeps the original files.
+ */
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve } from "node:path";
+import { exec, which } from "./process.ts";
+import { type Element, escapeXml, properties, setProperty, unescapeXml, walk } from "./xml.ts";
+
+interface SvgText { producers: Element[]; path: string; text: string }
+interface Font { family: string; file: string }
+
+/** The SVG files of a project that have text in them. */
+async function svgTexts(root: Element, folder: string): Promise<SvgText[]> {
+  const found = new Map<string, Element[]>();
+  for (const e of walk(root)) {
+    if (e.tag !== "producer" && e.tag !== "chain") continue;
+    const { mlt_service: service, resource } = properties(e);
+    if (service !== "qimage" || !resource || extname(resource).toLowerCase() !== ".svg") continue;
+    const path = resolve(root.attrs["root"] || folder, resource);
+    if (existsSync(path)) found.set(path, [...(found.get(path) ?? []), e]);
+  }
+  const all = await Promise.all([...found].map(async ([path, producers]) => ({ path, producers, text: await readFile(path, "utf8") })));
+  return all.filter(({ text }) => /<(?:[\w-]+:)?(?:text|textArea)[\s>]/.test(text.replace(/<!--[\s\S]*?-->/g, "")));
+}
+
+const fcMatch = async (pattern: string): Promise<Font | undefined> => {
+  const [family, file] = (await exec("fc-match", ["-f", "%{family[0]}\\n%{file}", `${pattern}:scalable=true`])).stdout.toString().split("\n");
+  return family && file ? { family, file } : undefined;
+};
+
+async function noFonts(files: readonly SvgText[]): Promise<string | undefined> {
+  const why = !which("fc-match") || !which("fc-list") ? "fc-match and fc-list (fontconfig) were not found" : await fcMatch("sans-serif") ? undefined : "the system has no fonts";
+  return why && `warning: ${why}, so the text in ${files.map((f) => basename(f.path)).join(", ")} becomes empty boxes. Install fontconfig and a font, or turn the text into paths`;
+}
+
+/** What to say when there are no fonts for the text in a project's SVG files; undefined if all is well. */
+export async function svgTextWarning(root: Element, folder: string): Promise<string | undefined> {
+  const files = await svgTexts(root, folder);
+  return files.length ? noFonts(files) : undefined;
+}
+
+/** The file with every font-family changed by `change`, and one on the root element, for text that has none. */
+export function changeFamilies(svg: string, change: (list: string) => string): string {
+  // Fonts drawn in the SVG itself (<font-face>) are found by their name.
+  const own = new Set([...svg.matchAll(/<(?:[\w-]+:)?font-face\s[^>]*?font-family\s*=\s*(["'])(.*?)\1/g)].map((m) => unescapeXml(m[2]!)));
+  const one = (list: string) => (!list.trim() || /^(inherit|initial|unset)$/i.test(list.trim()) || own.has(list.trim().replace(/^(["'])(.*)\1$/, "$2")) ? list : change(list.trim()));
+  const css = (rules: string, quote: string) => rules.replace(/((?:^|[;{\s/])font-family\s*:)((?:"[^"]*"|'[^']*'|[^;}!"'])*)/gi, (all, key: string, list: string) => {
+    const to = one(list);
+    return to === list ? all : `${key} ${quote}${to}${quote}`;
+  });
+  const attributes = (tag: string) => tag.replace(/(\s)(font-family|style)(\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (_, space: string, name: string, is: string, a?: string, b?: string) => {
+    const value = unescapeXml(a ?? b ?? "");
+    return `${space}${name}${is}"${escapeXml(name === "style" ? css(value, "'") : one(value))}"`;
+  });
+  // Comments, style sheets, then tags with attributes.
+  return svg.replace(/<!--[\s\S]*?-->|(<(?:[\w-]+:)?style\b[^>]*>)([\s\S]*?)(<\/(?:[\w-]+:)?style\s*>)|<[A-Za-z_][^\s/>]*(?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))+/g,
+    (all, open?: string, rules?: string, close?: string) => (open !== undefined ? `${open}${css(rules!, '"')}${close}` : all.startsWith("<!--") ? all : attributes(all)))
+    .replace(/<(?:[\w-]+:)?svg\b(?:[^>"'/]|"[^"]*"|'[^']*')*/, (tag) => (/\sfont-family\s*=/.test(tag) ? tag : `${tag.trimEnd()} font-family="${escapeXml(change("sans-serif"))}"`));
+}
+
+/** Pictures next to the SVG file, seen from its copy. */
+const absoluteLinks = (svg: string, folder: string): string =>
+  svg.replace(/(<(?:[\w-]+:)?image\s(?:[^>"']|"[^"]*"|'[^']*')*?\bhref\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (all, before: string, a?: string, b?: string) => {
+    const link = unescapeXml(a ?? b ?? "").trim();
+    return !link || /^(#|\/|[a-z][\w+.-]*:)/i.test(link) ? all : `${before}"${escapeXml(resolve(folder, link))}"`;
+  });
+
+/** A family in a fontconfig pattern. */
+const quoted = (family: string): string => family.replace(/[\\\-:,]/g, "\\$&");
+const pattern = (list: string): string => list.split(",").map((s) => quoted(s.trim().replace(/^(["'])(.*)\1$/, "$2"))).filter(Boolean).join(",");
+
+/**
+ * Give the text in the SVG files of `copy`, the project that melt renders, its fonts. `dir` holds what it makes. Returns
+ * the folder for QT_QPA_FONTDIR; undefined without such text, or without fonts, after a warning.
+ */
+export async function svgFonts(copy: Element, folder: string, dir: string, log: (line: string) => void): Promise<string | undefined> {
+  const files = await svgTexts(copy, folder);
+  if (!files.length) return undefined;
+  const warning = await noFonts(files);
+  if (warning) { log(warning); return undefined; }
+
+  const fonts = new Set<string>();
+  /** The files of all weights and styles of a family. */
+  const add = async ({ family, file }: Font) => {
+    const all = (await exec("fc-list", ["-f", "%{file}\\n", `:family=${quoted(family)}:scalable=true`])).stdout.toString().split("\n").filter(Boolean);
+    for (const f of [file, ...all.sort()]) fonts.add(f);
+  };
+  const families = new Map<string, string>(), lists = new Set<string>();
+  for (const { text } of files) changeFamilies(text, (list) => { lists.add(list); return list; });
+  for (const list of lists) {
+    const found = await fcMatch(pattern(list));
+    if (!found) continue;
+    families.set(list, found.family);
+    await add(found);
+  }
+  // Letters outside of ASCII may need other fonts, which Qt then finds by itself: one for each block of 256.
+  const blocks = new Map<number, Set<string>>();
+  for (const { text } of files) for (const c of unescapeXml(text)) if (c > "\x7f") {
+    const code = c.codePointAt(0)!;
+    blocks.set(code >> 8, (blocks.get(code >> 8) ?? new Set()).add(code.toString(16)));
+  }
+  for (const letters of blocks.values()) {
+    const found = await fcMatch(`sans-serif:charset=${[...letters].join(" ")}`);
+    if (found) await add(found);
+  }
+
+  await rm(dir, { recursive: true, force: true });
+  const fontDir = join(dir, "fonts");
+  await mkdir(fontDir, { recursive: true });
+  // Qt looks only for some endings (not .ttc), but goes by what is in a file.
+  await Promise.all([...fonts].map((f, i) => symlink(f, join(fontDir, `${String(i).padStart(4, "0")}.ttf`))));
+  await Promise.all(files.map(async ({ path, text, producers }, i) => {
+    const to = join(dir, `${i}-${basename(path)}`);
+    await writeFile(to, absoluteLinks(changeFamilies(text, (list) => families.get(list) ?? list), dirname(path)));
+    for (const p of producers) setProperty(p, "resource", to);
+  }));
+  return fontDir;
+}
