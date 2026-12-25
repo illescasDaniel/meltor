@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { findEngine } from "../src/engine.ts";
 import { startMelt } from "../src/melt.ts";
 import { exec, which } from "../src/process.ts";
-import { changeFamilies, svgFonts, svgTextWarning } from "../src/svg-text.ts";
+import { changeFamilies, drawSvg, svgFonts, svgTextWarning } from "../src/svg-text.ts";
 import { type Element, element, elements, escapeXml, properties, property, unescapeXml } from "../src/xml.ts";
 
 const svg = (inside: string, attributes = "") => `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"${attributes}>${inside}</svg>`;
@@ -99,4 +99,14 @@ test("the engine draws letters, not boxes", { skip: noFonts }, async (t) => {
     const [narrow, wide] = await Promise.all([width(i, "i", fonts), width(W, "W", fonts)]);
     assert.ok(narrow > 0 && narrow < wide * 0.6, `i: ${narrow}, W: ${wide}`);
   } finally { if (platform === undefined) delete process.env["QT_QPA_PLATFORM"]; else process.env["QT_QPA_PLATFORM"] = platform; }
+});
+
+test("an SVG file as a PNG of its own size, with its transparency", async (t) => {
+  const dir = await folder(t, { "a.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="22"><rect width="20" height="22" fill="#c86432"/></svg>`, "b.svg": svg(`<rect width="640" height="360" fill="#204060"/>`), "c.svg": "<svg" }), engine = findEngine();
+  const draw = async (name: string) => { const to = join(dir, `${name}-made`); await mkdir(to); return drawSvg(engine, join(dir, name), to, assert.fail); };
+  const [a, b] = await Promise.all([draw("a.svg"), draw("b.svg")]);
+  assert.deepEqual([a.width, a.height, a.opaque, b.width, b.height, b.opaque], [40, 22, false, 640, 360, true]);
+  const pixels = (await exec(engine.ffmpeg, ["-v", "error", "-i", a.png, "-vf", "format=rgba", "-f", "rawvideo", "-"])).stdout;
+  assert.deepEqual([[...pixels.subarray(0, 4)], pixels[39 * 4 + 3], pixels.length], [[200, 100, 50, 255], 0, 40 * 22 * 4]);
+  await assert.rejects(draw("c.svg"), /c\.svg can't be read as an SVG image/);
 });

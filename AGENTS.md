@@ -67,5 +67,5 @@ npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a c
 ## Colour, the part that is easy to break
 
 - An HLG video: every layer must reach movit as BT.2020 HLG YUV, or as RGBA (PNG in a `.mov`) with Rec.709 primaries when it has transparency (`MOVIT_ALPHA` in `media.ts` says why).
-- An image read by MLT itself (`qimage`) at the bottom switches the whole frame to Rec.709 primaries, while the file still says BT.2020. So in HLG videos images become one-frame clips.
+- An image read by MLT itself (`qimage`) at the bottom switches the whole frame to Rec.709 primaries, while the file still says BT.2020. So in HLG videos images become one-frame clips; an SVG file is drawn as a PNG first (`drawSvg` in `svg-text.ts`). A transparent clip (RGBA) does the same where nothing is below it.
 - A producer must end on its source's last frame (`sourceFrames`): before melty v0.2.1, a render piece that starts on a held frame after the end is white or crashes melt, and `--engine` can be an older one.

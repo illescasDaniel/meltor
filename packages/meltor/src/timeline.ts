@@ -5,9 +5,9 @@ import type { Clip, ClipOutput } from "./clip.ts";
 import type { Clips, Job } from "./clips.ts";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
-import { fade, type Filter, graphicsWhite, rect, volume } from "./filters.ts";
+import { fade, type Filter, rect, volume } from "./filters.ts";
 import type { Lock } from "./lock.ts";
-import { type MediaInfo, probe } from "./media.ts";
+import { type MediaInfo, probe, videoSize } from "./media.ts";
 import { each } from "./process.ts";
 import { type Cut, type Entry, Project } from "./project.ts";
 import { roundEven, short, toFrames, toSeconds } from "./time.ts";
@@ -92,7 +92,7 @@ export class Timeline {
         const what = `${this.#where(p)} (${source.name})`, other = placed.find((x) => start < x.end && x.start < start + frames);
         if (other) throw new MeltorError(`${what}: it is on screen from ${short(toSeconds(start, fps))} to ${short(toSeconds(start + frames, fps))} s, but ${other.what} on the same track is there from ${short(toSeconds(other.start, fps))} to ${short(toSeconds(other.end, fps))} s. Move it, or use another track`);
         const at = await source.place({ start, from, frames }, options);
-        project.add(track, { ...at, start, frames, filters: this.#filters(p, source.qimage), audio: this.#sound(p, t.kind === "audio", source.audio, heard), image: source.qimage });
+        project.add(track, { ...at, start, frames, filters: this.#filters(p), audio: this.#sound(p, t.kind === "audio", source.audio, heard), image: source.qimage });
         end = start + frames;
         placed.push({ start, end, what });
       }
@@ -106,10 +106,9 @@ export class Timeline {
     return has && (p.options.audio ?? !heard.has(this.#path(p.source as string)));
   }
 
-  #filters(p: Placement, qimage: boolean): Filter[] {
+  #filters(p: Placement): Filter[] {
     const o = p.options, f = typeof o.fade === "number" ? { in: o.fade, out: o.fade } : o.fade;
-    const auto = qimage && this.video.format.color === "hlg" && o.color !== "as-is";
-    return [...(auto ? [graphicsWhite()] : []), ...(o.rect ? [rect(o.rect)] : []), ...(o.filters ?? []),
+    return [...(o.rect ? [rect(o.rect)] : []), ...(o.filters ?? []),
       ...(f ? [fade(f.in ?? 0, f.out ?? 0)] : []), ...(o.volume ? [volume(o.volume)] : [])];
   }
 
@@ -140,9 +139,10 @@ export class Timeline {
     const length = roundEven((info.duration * fps[0]) / fps[1]), hlg = format.color === "hlg";
     // movit takes images as Rec.709 pictures and changes the colours of everything above one at the bottom, so in an HLG
     // video they become one-frame clips.
-    const qimage = !audioTrack && v!.image && (p.options.color === "as-is" || !hlg || v!.codec === "svg");
+    const qimage = !audioTrack && v!.image && (p.options.color === "as-is" || !hlg);
     if (audioTrack || p.options.color === "as-is" || qimage) return { name, image: qimage, qimage, audio: info.audio, frames: length, place: async ({ from }) => ({ path, from, ...(qimage ? {} : { sourceFrames: length }) }) };
     if (v!.transfer === "smpte2084") throw new MeltorError(`${this.#where(p)} (${name}): it is HDR10 (PQ). Convert it to HLG first, or set color: "as-is" to use it without any conversion`);
+    if (v!.codec === "svg") return { name, image: true, qimage, audio: false, frames: Infinity, place: async (_, { lock, dry, still }) => ({ path: dry && !still ? path : await this.#clips.svg(path, lock), from: 0, sourceFrames: 1 }) };
     if (v!.image) {
       const source = { color: "sdr" as const, alpha: v!.alpha || !videoSize(v!.width, v!.height), fps };
       return { name, image: true, qimage, audio: false, frames: Infinity, place: async (_, { lock, dry, still }) => ({ path: (await this.#clips.media(path, source, 0, 1, lock, dry && !still)) ?? path, from: 0, sourceFrames: 1 }) };
@@ -182,6 +182,4 @@ export class UnknownLength extends MeltorError {}
 
 /** The frame of the source that the still shows, if the clip is on screen then. */
 const frameOf = ({ frame }: Still, { start, from, frames }: Span): number | undefined => (frame >= start && frame < start + frames ? from + frame - start : undefined);
-/** Sizes NVENC can encode as 4:2:0. */
-const videoSize = (w: number, h: number): boolean => w % 2 === 0 && h % 2 === 0 && Math.min(w, h) >= 160 && Math.max(w, h) <= 8192;
 const ratio = (fps: ClipOutput["fps"]): number => (typeof fps === "number" ? fps : fps ? fps[0] / fps[1] : 1);

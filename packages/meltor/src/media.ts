@@ -34,6 +34,9 @@ export async function probe(engine: Engine, file: string): Promise<MediaInfo> {
   };
 }
 
+/** Sizes NVENC can encode as 4:2:0. */
+export const videoSize = (w: number, h: number): boolean => w % 2 === 0 && h % 2 === 0 && Math.min(w, h) >= 160 && Math.max(w, h) <= 8192;
+
 export async function countFrames(engine: Engine, file: string): Promise<number> {
   const r = await exec(engine.ffprobe, ["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", file]);
   const n = parseInt(r.stdout.toString(), 10);

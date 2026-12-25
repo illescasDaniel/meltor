@@ -103,6 +103,18 @@ test("a converted clip of a detailed picture is not held to the bitrate of NVENC
   assert.ok((await stat(out)).size > 3e6, `${(await stat(out)).size} bytes`);
 });
 
+test("in an HLG video an SVG file becomes a clip, in an SDR one MLT reads it", { skip }, async (t) => {
+  await fresh(t);
+  await writeFile(join(dir, "card.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="20" fill="#fff"/></svg>`); // transparent: converted without a graphics card
+  const build: Build = (v) => { v.track("a").add("card.svg", { duration: 1 }).add("card.svg", { duration: 1 }); }, resource = (p: Project) => [...p.toXml().matchAll(/name="resource">([^<]*card[^<]*)</g)].map((m) => basename(m[1]!));
+  const hlg = await run(build, { color: "hlg" });
+  assert.match(resource(hlg.project).join(), /^(card\.svg\.png-[0-9a-f]{16}\.mov),\1$/);
+  assert.equal(hlg.log.filter((l) => l.startsWith("converting card.svg (SDR, one frame)")).length, 1, hlg.log.join("\n"));
+  assert.deepEqual((await run(build, { color: "hlg" })).log, []);
+  assert.deepEqual((await readdir(join(dir, ".meltor"))), ["clips"]);
+  for (const o of [{}, { color: "hlg" as const, dry: true }]) assert.deepEqual(resource((await run(build, o)).project), ["card.svg", "card.svg"]);
+});
+
 test("a file that is only a step on the way is always encoded, others that fit are kept", { skip }, async (t) => {
   const video = { width: 320, height: 180, fps: [30, 1] as [number, number], color: "sdr" as const }, source = { color: "sdr" as const, fps: 30 };
   assert.deepEqual([fits({ source, video }), fits({ source: { ...source, intermediate: false }, video }), fits({ source: { ...source, intermediate: true }, video })], [true, true, false]);
