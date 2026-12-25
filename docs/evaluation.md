@@ -79,9 +79,9 @@ Only the drawing, without converting and checking, 4K60, two runs each:
 
 | | 0.2.4 | After |
 |---|---|---|
-| Three.js, the ring of the demo, 240 frames | 15.4, 14.7 s | 9.0, 8.9 s |
-| Three.js, the cubes of the website's film, 240 frames | 23.7, 23.1 s | 9.6, 9.5 s |
-| Three.js, the metal of the website's film, 240 frames | 20.1, 20.5 s | 9.3, 9.4 s |
+| Three.js, the ring of the demo, 240 frames | 14.5, 14.1 s | 9.4, 9.1 s |
+| Three.js, the cubes of the website's film, 240 frames | 23.2, 23.0 s | 10.3, 10.4 s |
+| Three.js, the metal of the website's film, 240 frames (before the change that saves memory) | 20.1, 20.5 s | 9.3, 9.4 s |
 | Remotion with Remotion's own browser, a bar chart, 240 frames | 11.4, 11.4 s | 6.3, 6.5 s |
 | Blender, Cycles, 2 million faces, 32 samples, 12 frames with its start | 52.6, 51.3 s | 38.6, 38.6 s |
 
@@ -89,7 +89,36 @@ Only the drawing, without converting and checking, 4K60, two runs each:
 - Three.js, memory: 0.2.4 takes up to 9.5 GB for one 4K scene of 240 frames, now it is 3.0 GB, and 2.9 GB with 720 frames. Chrome keeps every frame that was sent until JavaScript's garbage is collected, which nothing makes it do; now the worker that sends them is replaced every 16 frames.
 - Remotion: the two browsers differ by 45 to 52 dB, because one hands over JPEGs. Both are about as far from a lossless picture (42 to 47 dB).
 - Cycles: as far from 0.2.4 as two runs of 0.2.4 from each other (60 dB).
-- Six scenes of a real video together, with converting and checking, take 79 s instead of 90 s: what is left is mostly the conversion to HLG and, for transparent scenes, writing ProRes.
+- Six scenes of a real video together, with converting and checking, take 76 and 74 s instead of 93 and 101 s, measured before transparent clips became PNG. What is left is mostly converting them. They still need up to 10.6 GB of RAM.
+
+## Transparent clips as PNG (after 0.2.4, 2026-12-24)
+
+MLT gives movit every clip with transparency as RGBA of 8 bits, also a ProRes 4444. So Meltor stores just that, without loss, as PNG in a `.mov`.
+
+| | ProRes 4444 | PNG |
+|---|---|---|
+| All transparent clips of a real 15-minute video | 9.6 GB | 1.7 GB |
+| All clips of that video | 11.1 GB | 3.15 GB |
+| Reading a full 4K frame, two threads | 28 to 29 ms | 16 to 19 ms |
+| Final render in HLG, 2160 frames, three renderers | 31.5, 31.1 s | 30.7, 30.7 s |
+| Final render in SDR, 1440 frames, three renderers | 23.4, 23.4 s | 22.6, 22.8 s |
+
+- The frames of the final render are identical, for both. New conversions to HLG differ a little from the old ones, because they skip a step through YUV (62 dB on average in the final frames).
+- An SDR video now converts its transparent clips too: about a minute more for 45 s in 4K60. Before, the plugin's file was used as it was.
+- Not tried: opening such a project in Shotcut's window.
+
+## The bitrate limit of NVENC (after 0.2.4, 2026-12-24)
+
+Without a maximum of its own, NVENC keeps to the one of the video's level, whatever quality is asked for: 40 Mbit/s for HEVC in 4K60. Now it is 800 Mbit/s.
+
+| | With the limit | Without |
+|---|---|---|
+| Converted clip, 3 s of very detailed picture | 12 MB, 38.7 dB | 89 MB, 47.4 dB |
+| Converted clip, a real scene | 8.2 MB, 60.9 dB | 8.5 MB, 61.3 dB |
+| Final render of the detailed picture, `av1_nvenc`, `--cq 18` | 121 Mbit/s | 197 Mbit/s |
+| Final render of a real video, 3 times 10 s, `--cq 24` | 26.5, 33.0, 26.4 Mbit/s | 26.0, 32.0, 26.9 Mbit/s |
+
+So only very detailed videos get larger. Some hardware players may not play those.
 
 ## Frames that stay on the graphics card (0.2.3 with melty v0.3.0, 2026-12-24)
 

@@ -15,7 +15,7 @@ export interface ClipOutput {
   frames?: number;
   /** What `render` writes: "sdr" (Rec.709) or "hlg" (BT.2020 HLG, 10-bit). Meltor converts SDR clips in an HLG video. */
   color: Color;
-  /** The file has transparency (write ProRes 4444). */
+  /** The file has transparency (write ProRes 4444; Meltor stores it smaller). */
   alpha?: boolean;
 }
 
