@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { findEngine } from "../src/engine.ts";
 import { startMelt } from "../src/melt.ts";
 import { exec, which } from "../src/process.ts";
-import { changeFamilies, drawSvg, svgFonts, svgTextWarning } from "../src/svg-text.ts";
+import { changeFamilies, drawSvg, svgFonts, svgTextWarnings } from "../src/svg-text.ts";
 import { type Element, element, elements, escapeXml, properties, property, unescapeXml } from "../src/xml.ts";
 
 const svg = (inside: string, attributes = "") => `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"${attributes}>${inside}</svg>`;
@@ -41,11 +41,12 @@ test("the shorthand font: is written out, and what comes after it still wins", (
     ["FONT: bold 12pt / 14pt'A'", parts("normal", "normal", "bold", "12pt", "<'A'>")],
     ["font: oblique 10deg x-large Noto Sans", parts("oblique", "normal", "normal", "x-large", "<Noto Sans>")],
     ["font: 80% serif; font-weight: 900; font-family: mono", `${parts("normal", "normal", "normal", "80%", "<serif>")}; font-weight: 900; font-family: '<mono>'`],
-    ["font: 9px a !important; x: y", "font-style: normal !important; font-variant: normal !important; font-weight: normal !important; font-size: 9px !important; font-family: '<a>'!important; x: y"],
+    ["font-weight: 700 !important; font: 9px a!important; x: y !important", `font-weight: 700 ; ${parts("normal", "normal", "normal", "9px", "<a>").replaceAll(";", " ;")}; x: y !important`],
     ...["font: caption", "font: inherit", "font:60px", "font: bold serif", "font: 60 serif", "font: 700 serif", "font: wrong 60px serif", "font: var(--f)", "my-font: 60px serif"].map((s) => [s, s] as const),
   ] as const) assert.equal(unescapeXml(style(css)), expected, css);
   const sheet = (css: string) => changeFamilies(svg(`<style>${css}</style>`, " font-family='x'"), (list) => list);
   assert.match(sheet(".a{font:bold 9px serif}.b{fill:red}"), /<style>\.a\{font-style: normal; .*font-weight: bold; font-size: 9px; font-family: ?serif\}\.b\{fill:red\}</);
+  assert.match(sheet(".a{font: 9px a !important}"), /font-size: 9px !important; font-family: ?"?a"? ?!important\}/);
   assert.match(sheet("<![CDATA[.a > .b { font: 9px/2 \"A\", b }]]>"), /<!\[CDATA\[\.a > \.b \{ font-style.*font-size: 9px; font-family: "A", b ?\}\]\]>/);
   assert.match(sheet(".a &gt; .b{font: 9px &quot;A&quot;, b}"), /\.a &gt; \.b\{font-style.*font-family: &quot;A&quot;, b\}/);
 });
@@ -55,8 +56,8 @@ test("without fontconfig there is a warning, only for SVG files with text", asyn
   const both = project("text.svg", "shape.svg");
   process.env["PATH"] = dir;
   try {
-    assert.match((await svgTextWarning(both, dir))!, /^warning: fc-match .*text in text\.svg becomes empty boxes/);
-    assert.equal(await svgTextWarning(project("shape.svg"), dir), undefined);
+    assert.match((await svgTextWarnings(both, dir)).join("|"), /^warning: fc-match .*text in text\.svg becomes empty boxes/);
+    assert.deepEqual(await svgTextWarnings(project("shape.svg"), dir), []);
     assert.equal(await svgFonts(both, dir, join(dir, "work"), (l) => lines.push(l)), undefined);
   } finally { process.env["PATH"] = path; }
   assert.equal(lines.length, 1);
@@ -99,6 +100,48 @@ test("the engine draws letters, not boxes", { skip: noFonts }, async (t) => {
     const [narrow, wide] = await Promise.all([width(i, "i", fonts), width(W, "W", fonts)]);
     assert.ok(narrow > 0 && narrow < wide * 0.6, `i: ${narrow}, W: ${wide}`);
   } finally { if (platform === undefined) delete process.env["QT_QPA_PLATFORM"]; else process.env["QT_QPA_PLATFORM"] = platform; }
+});
+
+test("letters that no named font has: symbols next to other scripts, and a warning for what no font has", { skip: noFonts }, async (t) => {
+  const has = async (pattern: string) => (await exec("fc-list", [pattern, "file"])).stdout.length > 0;
+  if (!await has(":charset=2713:scalable=true:color=false") || !await has(":charset=65e5:scalable=true")) return t.skip("no font has ✓ or 日");
+  // Each file has a line with the symbol and one with a letter that is a box everywhere: they must differ.
+  const line = (x: number, inside: string, more = "") => `<text x="${x}" y="60" font-size="40" fill="#fff" ${more}>${inside}</text>`;
+  const lines: string[] = [], engine = findEngine();
+  const dir = await folder(t, Object.fromEntries(["✓", "&#x2713;", "\u{10ffd0}"].flatMap((c, i) => [[`text${i}.svg`, svg(line(0, `日${c}`))], [`tspan${i}.svg`, svg(line(0, `a <tspan fill="#fff" style="font-family: serif">日 ${c} b</tspan>`))]])));
+  const draw = async (name: string) => {
+    const to = join(dir, `${name}-made`);
+    await mkdir(to);
+    const { png } = await drawSvg(engine, join(dir, name), to, (l) => lines.push(l));
+    return (await exec(engine.ffmpeg, ["-v", "error", "-i", png, "-vf", "alphaextract,format=gray", "-f", "rawvideo", "-"])).stdout;
+  };
+  for (const kind of ["text", "tspan"]) {
+    const [drawn, entity, box] = await Promise.all([0, 1, 2].map((i) => draw(`${kind}${i}.svg`))) as [Buffer, Buffer, Buffer];
+    assert.ok(drawn.equals(entity) && drawn.some((v) => v > 128), kind);
+    assert.ok(!drawn.equals(box), `${kind}: ✓ is a box`);
+  }
+  assert.deepEqual(lines.map((l) => /^warning: no font on this system has ".+" \(U\+(\w+)\), so (\w+)\.svg shows/.exec(l)?.slice(1)).sort(), [["10FFD0", "text2"], ["10FFD0", "tspan2"]]);
+  const warnings = await svgTextWarnings(project("text0.svg", "text2.svg"), dir);
+  assert.ok(warnings.length === 1 && warnings[0]!.includes("text2.svg"), warnings.join("\n"));
+
+  // The copy names the font of the symbol, in a <tspan> too, and leaves everything else alone.
+  const root = project("tspan0.svg"), family = (await exec("fc-match", ["-f", "%{family[0]}", "sans-serif:scalable=true:color=false:charset=2713"])).stdout.toString();
+  await svgFonts(root, dir, join(dir, "copy"), assert.fail);
+  const copy = await readFile(resources(root)[0]!, "utf8");
+  assert.match(copy, new RegExp(`<tspan [^>]*style="[^"]*font-family: '${family}'"[^>]*>✓</tspan>`));
+  assert.equal(copy.replace(/<tspan style="font-size: \.1px[^>]*>l</, "<").replace(/<svg[^>]*>|<[^>]*>/g, ""), "a 日 ✓ b");
+});
+
+test("emoji are drawn in colour, and a warning says when they may be missing", { skip: noFonts }, async (t) => {
+  if (!(await exec("fc-match", ["-f", "%{color}", "emoji:color=true:charset=1f642"])).stdout.toString().startsWith("True")) return t.skip("no emoji font in colour");
+  const face = '<text x="20" y="150" font-size="90" fill="#fff">🙂</text>', dir = await folder(t, { "a.svg": svg(face), "b.svg": svg(`<g transform="rotate(5)">${face}</g>`) }), engine = findEngine(), lines: string[] = [];
+  await mkdir(join(dir, "made"));
+  const { png } = await drawSvg(engine, join(dir, "a.svg"), join(dir, "made"), assert.fail), rgb = (await exec(engine.ffmpeg, ["-v", "error", "-i", png, "-vf", "format=rgb24", "-f", "rawvideo", "-"])).stdout;
+  let colored = 0;
+  for (let i = 0; i < rgb.length; i += 3) if (Math.max(...rgb.subarray(i, i + 3)) - Math.min(...rgb.subarray(i, i + 3)) > 60) colored++;
+  assert.ok(colored > 500, `${colored} pixels in colour`);
+  await svgFonts(project("b.svg"), dir, join(dir, "work"), (l) => lines.push(l));
+  assert.match(lines.join("\n"), /^warning: b\.svg has emoji and rotates[^\n]*$/);
 });
 
 test("an SVG file as a PNG of its own size, with its transparency", async (t) => {

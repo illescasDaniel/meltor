@@ -17,7 +17,7 @@ import { checkReplacement, measureSound, replaceSound, type SoundReport } from "
 import { roundEven, short, toFrames } from "./time.ts";
 import { type Still, Timeline, UnknownLength } from "./timeline.ts";
 import { validate } from "./validate.ts";
-import { svgTextWarning } from "./svg-text.ts";
+import { svgTextWarnings } from "./svg-text.ts";
 import { finish, toneMap } from "./verify.ts";
 import { isVideoFile, type Video } from "./video.ts";
 import { readLut } from "./hdr10.ts";
@@ -156,8 +156,7 @@ export class Run {
       const project = await timeline.build({ lock: this.#gpu, dry: true });
       const mlt = await this.#write(project, join(this.work, `${this.name}.check.mlt`));
       await this.#validate(mlt);
-      const boxes = await svgTextWarning((await readProject(mlt)).root, this.work);
-      if (boxes) this.log(boxes);
+      (await svgTextWarnings((await readProject(mlt)).root, this.work)).forEach((w) => this.log(w));
       await rm(mlt);
       this.log(`timeline: ${project.length} frames, ${short(project.toSeconds(project.length))} s, ${project.tracks.length} tracks; no errors`);
     } catch (e) {
