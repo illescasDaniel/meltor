@@ -53,6 +53,7 @@ The scene's file, the modules of yours that it imports, the images, SVGs, fonts 
 - `import meltor` also has `width`, `height` and `fps`. To try a scene with Manim's own command, put `props` behind a `try`.
 - The size, the frame rate and the output are Meltor's, whatever `manim.cfg` or the scene say. The picture is 8 units high and as wide as the video's shape makes it, also in a vertical video; `config.frame_height` and `config.frame_width` in the scene's file change that.
 - **The scene runs several times**, once in each process, so it must do the same every time. Random numbers do. If it uses the time of day or something from the network, set `processes: 1`, and read that from a file in `inputs`.
+- `Text` finds the fonts of the system. For a file of yours use `register_font`, with a `.ttf` or `.otf`: a web font (`.woff2`) is not read.
 - A clip has no sound: `add_sound` gives a warning with the second to use on an audio track.
 - Manim's OpenGL renderer is not used. In a 4K60 scene it was not faster.
 - Manim draws SDR. Meltor converts the clip for an HLG video, like those of the other plugins.

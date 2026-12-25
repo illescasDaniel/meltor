@@ -40,7 +40,7 @@ npm run meltor -- examples/demo/video.ts --check
 ```bash
 npm run build && npm run site          # http://localhost:4173
 (cd site/film && node make-music.ts)   # once: the film's music
-npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a change in site/film; needs an FFmpeg with x264 and SVT-AV1
+npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a change in site/film; needs an FFmpeg with x264 and SVT-AV1, and Blender, VHS and Manim for the shots
 ```
 
 - The code panel, the timeline and `llms.txt` are made from `site/film/video.ts` and the documentation, so in `video.ts` every `.add(` stays on a line of its own, with a duration.
