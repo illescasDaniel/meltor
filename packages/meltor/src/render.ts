@@ -19,6 +19,7 @@ import { addMetadata, CHECK_FRAMES, checkHdr10, encodeArgs, finishAv1, type HdrM
 import { countFrames, probe, MAXRATE } from "./media.ts";
 import { autoJobs, bytes, endSlice, lowMemory, memorySlice, startMelt } from "./melt.ts";
 import { describeLevels, encodeSound, levels, mux, planSound, type SoundPlan, startMix } from "./mix.ts";
+import { pictureId, pictureTag } from "./picture.ts";
 import { pqEngine, pqInOnePass } from "./pq.ts";
 import { isStopping, lastLines, must } from "./process.ts";
 import { Project } from "./project.ts";
@@ -397,6 +398,7 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   const folder = dirname(resolve(mlt)), name = basename(mlt, ".mlt");
   await mkdir(work, { recursive: true });
   log(`rendering ${frames} frames (${short(frames / info.fps)} s), ${info.hlg ? (plan.pq ? "HLG to HDR10" : "HLG") : "SDR"}`);
+  const made = pictureTag(out, await pictureId(engine, root, folder, plan.frames)); // before the render: a file may change while it runs
   const soundMlt = join(work, `${name}.sound.mlt`), pictureMlt = join(work, `${name}.picture.mlt`), wav = join(work, "sound.wav"), opus = join(work, "sound.mka"), video = join(work, "picture.mp4");
   await writeFile(soundMlt, formatXml(renderCopy(root, folder, false)));
   const copy = renderCopy(root, folder, true);
@@ -430,7 +432,7 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
     await rm(video);
     log(`HDR10 ${twice ? `(${plan.vcodec})` : "metadata"}: ${((Date.now() - t1) / 1000).toFixed(0)} s`);
   }
-  await mux(engine, finished, opus, out, frames, await attachLut(plan, work, log));
+  await mux(engine, finished, opus, out, frames, [...made, ...await attachLut(plan, work, log)]);
   for (const f of [finished, wav, opus]) await rm(f); // as big as the video; the logs stay
   await rm(join(work, "pq-engine"), { recursive: true, force: true });
   return { ...plan, total: frames, info };

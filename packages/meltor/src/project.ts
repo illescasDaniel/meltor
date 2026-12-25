@@ -38,7 +38,14 @@ export interface Entry {
 interface Placed { start: number; producer: string; a: number; b: number }
 export interface ProjectTrack { name: string; kind: "video" | "audio"; entries: Placed[] }
 
-export interface Cut { path: string; start: number; end: number; from: number }
+export interface Cut {
+  path: string;
+  start: number;
+  end: number;
+  from: number;
+  /** Speech without noise, such as a plugin's: it gets no noise reduction. */
+  clean?: boolean;
+}
 export interface VoiceOptions {
   /** Noise reduction, 0 (off) to 1. Default 0.3. */
   denoise?: number;
@@ -98,10 +105,10 @@ export class Project {
   }
 
   /** Voice cuts with constant-power crossfades, on the tracks `<name>-a` and `<name>-b`. */
-  voice(name: string, cuts: readonly Cut[], { denoise = 0.3, crossfade = 4, fadeIn = 4, fadeOut = 8, filters = [] }: VoiceOptions = {}): void {
+  voice(name: string, cuts: readonly Cut[], { denoise: noise = 0.3, crossfade = 4, fadeIn = 4, fadeOut = 8, filters = [] }: VoiceOptions = {}): void {
     const tracks = [this.track(`${name}-a`, "audio"), this.track(`${name}-b`, "audio")] as const;
     cuts.forEach((c, i) => {
-      const first = i === 0, last = i === cuts.length - 1;
+      const denoise = c.clean ? 0 : noise, first = i === 0, last = i === cuts.length - 1;
       // A source without spare material before the cut starts right on it.
       const pre = first ? 0 : Math.min(Math.floor(crossfade / 2), c.from), post = last ? 0 : Math.floor(crossfade / 2);
       const start = c.start - pre, length = c.end + post - start, delay = denoise ? DENOISE_DELAY : 0;

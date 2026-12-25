@@ -1,5 +1,7 @@
 # Status (2026-12-25)
 
+Next version: the voice plugin, narration from text in a cloned voice. Clips that are only sound, and pictures that follow their words (`v.timing`). `--replace-sound` stops when the picture was rendered from something else, not only when its length differs.
+
 Version 0.2.6 (2026-12-25): the Manim plugin 0.1.0, for maths and explainer scenes in Python. The sound's peaks are limited to -1 dBFS (`--peak`). `meltor sound` measures the sound without a render, and `--replace-sound` gives a finished file the sound as it is now, with its picture copied. The sound of a cut is exact, also from an MKV. `meltor docs` shows the documentation of the installed version, offline. A plugin can say that its file is only a step on the way (`intermediate`), and Meltor then encodes the clip that it keeps.
 
 Version 0.2.5 (2026-12-25): transparent clips take a fraction of the space (1.7 GB instead of 9.6 in a real video), with the same picture. Very detailed scenes and videos keep their quality: NVENC held them to 40 Mbit/s. Scenes are drawn faster: Three.js about twice as fast and with a third of the memory, Remotion up to twice, with Remotion's own browser, which is installed by itself, Cycles up to 1.35 times. Every clip is rendered once more. Plugins: Remotion and Three.js 0.1.3, Blender 0.1.2.
@@ -16,6 +18,7 @@ Version 0.2.2 (2026-12-23): scenes are drawn faster, two at a time, while finish
 - [x] HDR10 in one encode, on the graphics card. YouTube makes the right SDR version from it.
 - [x] Blender plugin (`meltor-plugin-blender`).
 - [x] Manim plugin (`meltor-plugin-manim`).
+- [ ] Voice plugin (`meltor-plugin-voice`): done, not published yet.
 - [x] Use it in real videos: a long 4K60 HDR10 one and three vertical Shorts.
 - [x] Draw scenes faster.
 - [x] Render without copying frames through the RAM.
@@ -26,6 +29,7 @@ What was tested, with numbers: [evaluation.md](evaluation.md).
 
 - Blender clips are SDR; an HLG video converts them like the others. Tried only with Blender 5.3, on one machine.
 - Manim clips are SDR and drawn on the processor. Tried with Manim 0.18.1, 0.19.0, 0.20.1 and 0.22.1; 0.30, an alpha now, is refused.
+- The voice plugin follows the pace of its recording and can't be told to speak slower. It was tried in English, with one graphics card. Its check hears wrong or missing words, not a strange tone: listen before you publish.
 - VHS needs an FFmpeg with x264 on `PATH`, which the engine's is not. Everything else uses the engine's.
 - SVG images are read by MLT itself: at the bottom of an HLG video they shift the colours of the layers above.
 - Saturated colours in transparent clips are up to about 2.5 % off in an HLG video (pure red 670 instead of 689 of 1023).

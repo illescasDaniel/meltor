@@ -8,6 +8,7 @@
   --teal: #19C3B1;
   --ember: #E5484D;
   --chalk: #7FAEFF;
+  --leaf: #9BD45F;
   --ink: #14202A;
   --petrol: #12313D;
   --paper: #E9F0F1;
@@ -73,8 +74,8 @@ h1 { font-size: clamp(3.1rem, 10.2vw, 10.5rem); line-height: 0.88; letter-spacin
 #sound .i-on, #sound .i-off { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 #play { background: var(--molten); color: var(--ink); }
 #play:hover { background: var(--amber); }
-#play .i-pause, #play.playing .i-play, #sound .i-on, #sound[aria-pressed="true"] .i-off { display: none; }
-#play.playing .i-pause, #sound[aria-pressed="true"] .i-on { display: block; }
+.round .i-pause, .round.playing .i-play, #sound .i-on, #sound[aria-pressed="true"] .i-off { display: none; }
+.round.playing .i-pause, #sound[aria-pressed="true"] .i-on { display: block; }
 #time { font-variant-numeric: tabular-nums; min-width: 4.5em; margin-left: 0.4rem; color: #fff; }
 .legend { display: flex; flex-wrap: wrap; gap: 0 1.4rem; margin-left: auto; font-size: 1rem; }
 .legend li::before { content: ""; display: inline-block; width: 0.8em; height: 0.8em; background: var(--c); margin-right: 0.45em; vertical-align: -0.05em; }
@@ -109,6 +110,18 @@ i.c { color: #8CA3AE; } i.s { color: #FFC46B; } i.k { color: #3FD9C8; } i.n { co
 .plugin-text { padding: clamp(1.25rem, 2.2vw, 2.25rem); display: flex; flex-direction: column; gap: 0.9rem; min-width: 0; }
 .plugin-text h3 { font-size: clamp(2rem, 3.4vw, 3.25rem); letter-spacing: -0.04em; }
 .plugin-text .code { font-size: 0.8125rem; margin-top: auto; }
+.speech { background: var(--ink); color: #fff; --focus: var(--amber); padding: clamp(1.5rem, 3.4vw, 3.25rem); display: flex; flex-direction: column; justify-content: space-between; gap: 2rem; }
+.speech ol { display: grid; gap: clamp(1.75rem, 3vw, 2.75rem); }
+.speech li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: clamp(0.9rem, 1.6vw, 1.5rem); align-items: start; }
+.speech li p { font-size: clamp(1.5rem, 2.5vw, 2.375rem); font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; }
+.speech .round { background: var(--c); color: var(--ink); }
+.speech .round:hover { background: #fff; }
+.speech span { transition: opacity 0.12s; }
+.speech img { display: inline-block; width: 1.5em; height: 1.5em; vertical-align: -0.4em; transition: transform 0.25s cubic-bezier(0.2, 1.8, 0.5, 1); }
+.speaking span:not(.said) { opacity: 0.32; }
+.speech b { white-space: nowrap; }
+.speaking img:not(.said) { transform: scale(0); transition: none; }
+.made { font-size: 1rem; color: #B9C8D1; }
 .more { font-weight: 700; }
 .own { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.72fr); gap: clamp(1.5rem, 3vw, 3rem); margin-top: clamp(3rem, 6vw, 5.5rem); }
 .own h3 { font-size: clamp(2rem, 3.4vw, 3.25rem); letter-spacing: -0.04em; margin-bottom: 0.9rem; }
@@ -176,4 +189,4 @@ footer { --focus: var(--amber); background: var(--ink); color: #DCE8EB; padding:
   .stills { grid-template-columns: 1fr; padding: 0 1rem 1rem; }
   .code { font-size: 0.8125rem; padding: 1rem; }
 }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .speech span, .speech img { transition: none; } }
