@@ -1,5 +1,6 @@
 import { filters as f, video } from "@danielxir96/meltor";
 import { blender } from "meltor-plugin-blender";
+import { captions } from "meltor-plugin-captions";
 import { html } from "meltor-plugin-html";
 import { manim } from "meltor-plugin-manim";
 import { remotion } from "meltor-plugin-remotion";
@@ -19,12 +20,13 @@ const frames = remotion("./scenes/frames.tsx", fonts);
 const check = vhs("./scenes/check.tape");
 const me = voice(narrator);
 const nobody = me.say("Nobody recorded this. I typed it.", { name: "nobody" });
-const every = me.say("And the captions find every word by themselves.", { name: "every-word" });
+const every = me.say("These words appear exactly when you hear them.", { name: "every-word" });
 
 export default video({ size: "4k", fps: 60 }, (v) => {
-  // These two shots know when each word is said.
+  // These shots know when each word is said.
   const spoken = remotion("./scenes/spoken.tsx", { ...fonts, props: { from: 0.5, words: v.timing(nobody).words } });
   const rings = remotion("./scenes/rings.tsx", { props: { from: 0.4, words: v.timing(every).words } });
+  const written = captions(v.timing(every), { style: "./scenes/captions.html", words: 5 });
 
   // One shot after another, two seconds to the bar.
   v.track("main").add(melt, { start: 0, duration: 4 })
@@ -51,6 +53,8 @@ export default video({ size: "4k", fps: 60 }, (v) => {
   v.track("f").add(page, { start: 42.25, duration: 3.75, hold: true, filters: tile(0, 1) });
   v.track("g").add(spoken, { start: 42.5, duration: 3.5, hold: true, filters: tile(1, 1) });
   v.track("h").add(rings, { start: 42.75, duration: 3.25, hold: true, filters: tile(2, 1) });
+  v.track("text").add(written, { start: 28.4, duration: 3.6, hold: true })
+    .add(written, { start: 42.75, duration: 3.25, hold: true, filters: tile(2, 1) });
   v.track("i").add(frames, { start: 43, duration: 3, hold: true, filters: tile(3, 1) });
   v.track("j").add(check, { start: 43.25, duration: 2.75, hold: true, filters: tile(4, 1) });
 

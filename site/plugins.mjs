@@ -93,7 +93,7 @@ v.track("main").add(chart, {
 });`,
   },
   {
-    package: "meltor-plugin-captions", name: "Captions", clip: "spoken", color: "candy",
+    package: "meltor-plugin-captions", name: "Captions", clip: "captions", color: "candy",
     text: "Each word on screen while it is said. Your computer listens to the recording, without an account or a cloud, and keeps the words in a file you can correct. A sentence from the voice plugin brings its own words, so nothing has to listen.",
     file: "video.ts",
     code: `const cuts = [
