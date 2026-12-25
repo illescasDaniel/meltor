@@ -8,11 +8,11 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
   - `video.ts` what users write → `timeline.ts` seconds, sources, colour → `project.ts` the `.mlt` in frames (`filters.ts`, `xml.ts`).
   - `clip.ts` the plugin interface; `clips.ts` change detection, rendering and checking clips; `media.ts` ffprobe/ffmpeg work and colour conversion.
   - `render.ts` the final render: copies for melt, pieces, the watchdog; `mix.ts` the mix, gain, peak limit, Opus and mux, for the render and for `sound.ts` (`meltor sound`, `--replace-sound`); `melt.ts` starting melt and its memory; `shadows.ts` shadows on the GPU; `pq.ts` HDR10 straight from melt; `hdr10.ts` light level, metadata, the SDR table; `validate.ts` checks a project; `verify.ts` checks a file.
-  - `run.ts` what the command does with a video file; `cli.ts` its options; `setup.ts`/`engine.ts` the fixed engine and browser; `lock.ts` the GPU lock.
+  - `run.ts` what the command does with a video file; `cli.ts` its options; `setup.ts`/`engine.ts` the fixed engine and browser; `docs.ts` what `meltor docs` prints; `lock.ts` the GPU lock.
   - `browser/` shared by the plugins that draw scenes (`@danielxir96/meltor/browser`): bundling, Chrome over its debugging pipe, the graphics-card check, `SceneFile`.
 - `packages/meltor-plugin-{remotion,threejs,vhs}/` one function each.
 - `packages/meltor-plugin-blender/` `render.ts` starts Blender with `python/meltor_blender.py` and, for a TypeScript scene, a Node process (`runner.ts`) whose `bpy` (`bridge.ts`) is a proxy that waits for Blender over two FIFOs. `src/bpy.ts` is generated: `scripts/bpy-types.py` says how. Its tests need Blender. Files that use Blender's API (`bpy`), scenes too, are GPL-2.0-or-later and say so in their first line; the rest is MIT ([why](docs/legal.md#blender)).
-- `docs/` options, plugins, tests; `assets/` pictures of the README; `scripts/npm-readme.mjs` the README for npm.
+- `docs/` options, plugins, tests; `assets/` pictures of the README; `scripts/npm-docs.mjs` copies the README and the documentation into the npm package.
 - `examples/demo/` all plugins in one video, with generated media (`node make-media.ts`).
 - `site/` the website, https://illescasdaniel.github.io/meltor/: `index.html` and `public/` by hand, `plugins.mjs` the plugins it shows, `film/` the film on it (made with Meltor), `build.mjs` puts it together in `_site/`.
 
@@ -28,6 +28,7 @@ npm run meltor -- examples/demo/video.ts --check
 
 - Tests import `src/*.ts` directly; the plugins and examples use `dist`, so build first.
 - Raise `RECIPE` in `clips.ts` when finished clips would look different (codec, colour). In a plugin it is `recipe`: set it to the new version when its pictures change, and leave it otherwise, or every scene is drawn again.
+- `meltor docs` prints `docs/reference.md`, `docs/plugins.md` and `docs/example.ts` with the types from `dist/*.d.ts`, so a comment on a public type is documentation. A new option of a video file or a new filter also goes into `docs/reference.md`, and a changed `--help` into its last section: `docs.test.ts` fails otherwise.
 - `work/` and `docs/brief.md` are git-ignored: private footage and paths stay there. Never commit camera takes, voices or absolute paths. Tests and examples use generated media.
 - A change of the render keeps the decoded frames bit-identical, unless it is meant to change the picture. Compare them with a render of the version before it.
 - The engine is [melty](https://github.com/illescasDaniel/melty), Daniel's optimised fork of melt. Projects stay compatible with Shotcut: what only melty can do goes into the copy that is rendered (`shadows.ts`, `extendHeld` in `render.ts`), not into the `.mlt`.

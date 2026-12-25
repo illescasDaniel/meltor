@@ -78,6 +78,19 @@ npm install meltor-plugin-blender
 | [`meltor-plugin-vhs`](https://www.npmjs.com/package/meltor-plugin-vhs) | VHS terminal recordings | [packages/meltor-plugin-vhs](packages/meltor-plugin-vhs) |
 | [`meltor-plugin-blender`](https://www.npmjs.com/package/meltor-plugin-blender) | Blender scenes in TypeScript or Python, `.blend` files | [packages/meltor-plugin-blender](packages/meltor-plugin-blender) |
 
+### With an AI assistant
+
+Put this into the `AGENTS.md` or `CLAUDE.md` of your project:
+
+```md
+## Videos (Meltor)
+
+- Before you write or change a video, run `npx meltor docs`: all methods, options and types of the installed version, with an example, offline.
+  It is long: `npx meltor docs video filters example` is enough for most videos, and `npx meltor docs <topic>` prints one part.
+- The options of a plugin are in `node_modules/meltor-plugin-*/README.md`.
+- After each edit, run `npx meltor <video.ts> --check`. To look at frames without a full render: `--stills 2,8.5`.
+```
+
 ## Requirements
 
 - Linux x86-64 and an NVIDIA card that encodes AV1 (RTX 40 or newer), with its driver.
@@ -91,6 +104,7 @@ Tested on one machine: an RTX 4070 laptop with CachyOS. Other limits are in [doc
 
 ## Documentation
 
+- `npx meltor docs`: the reference, all types and an example, for the version you installed. The texts are also in `node_modules/@danielxir96/meltor/docs`; the links below show the newest state.
 - [Describe a video](docs/reference.md): tracks, options, filters, keyframes, and the render's options.
 - [Write a plugin](docs/plugins.md).
 - [Your videos and the law](docs/legal.md).

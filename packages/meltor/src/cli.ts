@@ -13,6 +13,7 @@ const NODE = [22, 18] as const, HELP = `meltor: videos as code
   meltor <video.ts|project.mlt> --replace-sound <file> --out <new file>
                                         the picture of a finished render, copied, with the sound as it is now
   meltor setup                          install the video engine and the browser (fixed versions)
+  meltor docs [topic...]                the documentation of this version, with all types; made for AI agents
 
   meltor sound <video.ts|project.mlt>   mix only the sound: loudness, peaks and the loudest moments; no file
   meltor verify <file>                  check a finished file: HDR tags and metadata, frames, sound
@@ -53,6 +54,8 @@ Programs
   --engine <folder>        a melty folder instead of the installed one
   --browser <file>         a chrome-headless-shell or Chrome instead of the installed one
   MELTOR_GPU_LOCK=<file>   the lock file GPU jobs take (default: in $XDG_RUNTIME_DIR; "none": no lock)
+
+  -h, --help and -v, --version
 `;
 
 /** Options that go with `meltor sound`, and the ones --replace-sound takes besides. The others are about the picture. */
@@ -87,6 +90,12 @@ async function main(argv: string[]): Promise<number> {
     const number = (name: string, v: string): number => { if (!v.trim() || !Number.isFinite(Number(v))) throw new MeltorError(`--${name} ${v}: expected a number`); return Number(v); };
     const optional = (name: "cq" | "hlg-cq" | "jobs" | "scenes" | "decoder-threads" | "stall-seconds" | "retries" | "expect"): number | undefined => (o[name] === undefined ? undefined : number(name, o[name]));
     const orOff = (name: "lufs" | "peak"): number | null | undefined => (o[name] === undefined ? undefined : o[name] === "off" ? null : number(name, o[name]));
+    if (first === "docs") {
+      const text = (await import("./docs.ts")).docs(rest);
+      // The process ends right after this, so wait until all of it is written. A reader that stops early, like head, is no error.
+      await new Promise<void>((done) => { process.stdout.once("error", () => done()).write(text, () => done()); });
+      return 0;
+    }
     if (first === "verify" || first === "sync" || first === "compare") {
       const { findEngine } = await import("./engine.ts"), { compare, soundSource, verify } = await import("./verify.ts"), engine = findEngine(o.engine);
       if (first === "verify") {

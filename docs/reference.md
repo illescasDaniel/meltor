@@ -1,10 +1,10 @@
 # Reference
 
-How to [install Meltor](../README.md#quick-start) is in the README.
+How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor docs` prints this page for the installed version, with all types and an example.
 
 ## Describe a video
 
-`video(settings, build)` takes the format: `size` ("4k", "1440p", "1080p", "720p" or `[width, height]`), `fps` (60, 59.94, 30...), `color` ("sdr" or "hlg") and a `title`. All times are seconds.
+`video(settings, build)` takes the format: `size` ("4k", "1440p", "1080p", "720p" or `[width, height]`), `fps` (60, 59.94, 30...), `color` ("sdr" or "hlg") and a `title`. Without them it is 1080p, 60 fps and SDR. All times are seconds.
 
 | In `build(v)` | |
 |---|---|
@@ -12,6 +12,8 @@ How to [install Meltor](../README.md#quick-start) is in the README.
 | `v.audio(name).add(file, options)` | Only the sound of a file |
 | `v.voice(name, cuts, options)` | A voice cut from one or more files: noise reduction, and a short crossfade at every cut |
 | `v.gain(dB)` | Gain of the whole mix. The render sets the loudness by itself (-14 LUFS, see [Sound](#sound)) |
+| `v.width`, `v.height`, `v.fps` | The format, as numbers |
+| `v.seconds(frames)` | Seconds of a whole number of frames, for exact cuts and keyframes |
 
 | Option of `add` | Default | |
 |---|---|---|
@@ -22,11 +24,39 @@ How to [install Meltor](../README.md#quick-start) is in the README.
 | `fade` | none | seconds, or `{ in, out }` |
 | `volume` | 0 | dB |
 | `audio` | on | off by itself for a file that a voice or audio track uses |
-| `filters` | none | see below |
+| `filters` | none | see [Filters](#filters) |
 | `hold` | false | stay on the last frame when the source is too short; without it that is an error |
 | `color` | "auto" | `"as-is"`: no colour conversion |
 
-Filters come from `import { filters } from "@danielxir96/meltor"`: `rect` and `opacity` (both with keyframes), `fade`, `crop`, `roundedCorners`, `dropShadow`, `liftGammaGain`, `saturation`, `volume`, `denoise`, and `custom(service, props)` for any other MLT filter. Keyframes are `[second, value]` pairs, counted from the start of the clip:
+A cut of `v.voice` has a `path`, a `duration`, and like a clip `from` and `start`. The options are for the whole voice:
+
+| Option of `voice` | Default | |
+|---|---|---|
+| `denoise` | 0.3 | noise reduction, 0 (off) to 1 |
+| `crossfade` | 4 | frames two cuts overlap |
+| `fadeIn`, `fadeOut` | 4, 8 | frames, at the start and the end of the voice |
+| `filters` | none | for every cut |
+
+### Filters
+
+They come from `import { filters } from "@danielxir96/meltor"` and go into the option `filters`, in this order: colour, `rect`, corners, shadow.
+
+| Filter | |
+|---|---|
+| `rect([x, y, width, height], { opacity, distort })` | size and position; also with keyframes |
+| `opacity(value)` | 0 to 1; also with keyframes |
+| `fade(in, out)` | through transparency, in seconds |
+| `crop({ left, right, top, bottom })` | pixels of the source |
+| `roundedCorners([x, y, width, height], radius)` | right after `rect`, with the same rectangle |
+| `dropShadow({ color, radius, x, y })` | `color` is `#AARRGGBB` |
+| `liftGammaGain({ lift, gamma, gain })` | a number or `[r, g, b]` each |
+| `saturation(value)` | 1 changes nothing |
+| `graphicsWhite()` | the white of sRGB images in an HLG video. Images get it by themselves, unless they are `"as-is"` |
+| `volume(dB)` | also with keyframes |
+| `denoise(mix)` | for a voice, 0 to 1. Its sound comes 2 frames late, which `v.voice` makes up for |
+| `custom(service, properties)` | any other MLT filter |
+
+Keyframes are `[second, value]` pairs, counted from the start of the clip:
 
 ```ts
 v.track("small").add("cam.mov", { start: 10, duration: 5, filters: [
@@ -42,7 +72,7 @@ The picture is rendered by several `melt` processes at once, each encoding its p
 
 The picture is encoded once, by `av1_nvenc` (`--cq`, default 24): the graphics card converts it from HLG to PQ while it renders, and the HDR metadata goes into the finished stream. Two cases need an HLG file in between (`--hlg-cq`) and a second NVENC encode, and are slower: `--vcodec hevc_nvenc`, and MLT filters or transitions outside Meltor's own that run on the processor. Meltor says so when it starts.
 
-`meltor --help` lists every option. Clips, logs and the project go to `.meltor` next to the video file; you can delete it at any time. `--force` renders clips again, `--force price,demo` only these.
+All options are under [Command](#command). Clips, logs and the project go to `.meltor` next to the video file; you can delete it at any time. `--force` renders clips again, `--force price,demo` only these.
 
 Older versions of a scene stay there, so going back to one is free, until no render has used them for two weeks. A transparent 4K scene can be gigabytes: `meltor video.ts --clean` lists the clips this video doesn't use, and `--clean --delete` deletes them for good. Of a scene that changed and isn't rendered again yet, the newest version stays.
 
@@ -83,3 +113,64 @@ meltor compare 65 look.png old.mkv video.mkv    # two files side by side, tone-m
 `meltor verify` also finds a file whose sound is stored more than a second away from its picture. Such a file has everything in it, but players go silent.
 
 The same as functions from `"@danielxir96/meltor"`: `render`, `validate`, `verify`, `soundSource` (`meltor sync`), `compare`, `measureSound` (`meltor sound`), `replaceSound`, `loudness` and `interleaving`.
+
+## Command
+
+What `meltor --help` prints:
+
+```text
+meltor: videos as code
+
+  meltor <video.ts>                     render it (HLG or SDR, AV1, next to the file)
+  meltor <video.ts> --preset youtube    HDR10 with an SDR look for normal screens (.mkv, needs color: "hlg")
+  meltor <video.ts> --stills 2,8.5      PNGs of these seconds, no full render
+  meltor <video.ts> --check             find errors and list what would run
+  meltor <video.ts> --clean             list finished clips it no longer uses; with --delete, delete them
+  meltor <project.mlt>                  render an MLT/Shotcut project
+  meltor <video.ts|project.mlt> --replace-sound <file> --out <new file>
+                                        the picture of a finished render, copied, with the sound as it is now
+  meltor setup                          install the video engine and the browser (fixed versions)
+  meltor docs [topic...]                the documentation of this version, with all types; made for AI agents
+
+  meltor sound <video.ts|project.mlt>   mix only the sound: loudness, peaks and the loudest moments; no file
+  meltor verify <file>                  check a finished file: HDR tags and metadata, frames, sound
+      [--project <file.mlt>] [--transfer hlg|pq|sdr] [--sdr-lut] [--hdr-metadata none]
+  meltor sync <source> <file> <seconds> where in <source> the file's sound at that moment comes from
+      [--expect <seconds>]
+  meltor compare <seconds> <out.png> <file...>   the same moment of several files side by side
+
+Output
+  -o, --out <file>         default: the video file's name with .mp4, or .mkv with --preset youtube
+  --overwrite              replace the output file
+  --cq <n>                 quality, lower is better (default 18, HDR10 24)
+  --lufs <n>               loudness (default -14), "off" to leave it alone
+  --peak <dBFS>            limit the sound's peaks where they would go higher (default -1), "off" for no limit;
+                           with --lufs off there is none unless you give one
+  --range <from>,<to>      render only this part, in seconds
+  --mlt <file>             render the clips and write only the Shotcut/MLT project
+
+Clips
+  --force [name,...]       render these clips again, or all of them
+  --scenes <n>             scenes drawn at the same time (default: 2, or 1 when there is less memory free)
+  --work <folder>          clips, logs and the project (default: .meltor next to the video file)
+
+Final render
+  --transfer hlg|pq        pq: HDR10 (--preset youtube is --transfer pq --sdr-lut default)
+  --sdr-lut <what>         HDR10 in .mkv: "default", a .cube file (PQ BT.2020 to Rec.709) or "none"
+  --hdr-metadata <what>    HDR10: "auto" (measured), "none" or PEAK,MAXCLL,MAXFALL in nits
+  --vcodec <name>          av1_nvenc (default) or hevc_nvenc
+  --hlg-vcodec, --hlg-cq   HDR10: encoder and quality (14) of the HLG file in between, where one is needed
+  --abitrate <rate>        Opus (default 320k)
+  --jobs <n>               renderers at the same time (default: as many as fit in the memory, at most 3)
+  --memory-max <size>      for all of them together, and for the scenes (default 70 % of the available RAM, at most 20G)
+  --decoder-threads <n>    per source file (default 2; 0: one per core, faster, more memory)
+  --stall-seconds <n>      run a renderer again that makes no progress for this long (default 180, 0: never)
+  --retries <n>            how often (default 2)
+
+Programs
+  --engine <folder>        a melty folder instead of the installed one
+  --browser <file>         a chrome-headless-shell or Chrome instead of the installed one
+  MELTOR_GPU_LOCK=<file>   the lock file GPU jobs take (default: in $XDG_RUNTIME_DIR; "none": no lock)
+
+  -h, --help and -v, --version
+```

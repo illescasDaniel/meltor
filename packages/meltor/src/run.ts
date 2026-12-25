@@ -41,6 +41,7 @@ export interface RunOptions {
   log?(line: string): void;
 }
 
+/** Runs a video file and returns what it describes. */
 export async function loadVideo(file: string): Promise<Video> {
   const path = resolve(file);
   if (!existsSync(path)) throw new MeltorError(`${path} does not exist`);

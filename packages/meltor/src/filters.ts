@@ -20,7 +20,7 @@ export interface Filter {
   props: Record<string, string> | ((clip: ClipSpan) => Record<string, string>);
 }
 
-/** [second, value] pairs, linear in between. */
+/** Keyframes: [second, value] pairs, counted from the start of the clip, linear in between. */
 export type Keys<T = number> = readonly (readonly [second: number, value: T])[];
 export type Rect = readonly [x: number, y: number, width: number, height: number];
 
@@ -32,7 +32,7 @@ function keyed<T>(value: Keys<T>, text: (v: T) => string, clip: ClipSpan): strin
   return value.map(([s, v]) => `${clip.toFrames(s)}=${text(v)}`).join(";");
 }
 
-/** Any MLT filter by its service name. */
+/** Any other MLT filter: its service name and its properties. */
 export const custom = (service: string, props: Record<string, string | number> = {}): Filter => ({
   service, props: Object.fromEntries(Object.entries(props).map(([k, v]) => [k, String(v)])),
 });
@@ -44,6 +44,7 @@ export function rect(value: Rect | Keys<Rect>, options: { opacity?: number; dist
   return { service: "movit.rect", props: { rect: rectText(value as Rect, options.opacity), ...rest } };
 }
 
+/** 0 (invisible) to 1. */
 export function opacity(value: number | Keys): Filter {
   return { service: "movit.opacity", props: typeof value === "number" ? { opacity: short(value) } : (c) => ({ opacity: keyed(value, num, c) }) };
 }
@@ -62,6 +63,7 @@ export function fade(fadeIn: number, fadeOut: number = fadeIn): Filter {
 
 type Rgb = number | readonly [r: number, g: number, b: number];
 
+/** Colour correction, with one number or [r, g, b] each. Defaults, which change nothing: lift 0, gamma 1, gain 1. */
 export function liftGammaGain({ lift = 0, gamma = 1, gain = 1 }: { lift?: Rgb; gamma?: Rgb; gain?: Rgb } = {}): Filter {
   const rgb = (name: string, v: Rgb) => {
     const all = typeof v === "number" ? [v, v, v] : v;
@@ -70,6 +72,7 @@ export function liftGammaGain({ lift = 0, gamma = 1, gain = 1 }: { lift?: Rgb; g
   return { service: "movit.lift_gamma_gain", props: { ...rgb("lift", lift), ...rgb("gamma", gamma), ...rgb("gain", gain) } };
 }
 
+/** 0 is grey, 1 changes nothing. */
 export const saturation = (value: number): Filter => ({ service: "movit.saturation", props: { saturation: value.toFixed(4) } });
 
 /**
@@ -78,6 +81,7 @@ export const saturation = (value: number): Filter => ({ service: "movit.saturati
  */
 export const graphicsWhite = (gain = 0.587): Filter => liftGammaGain({ gain });
 
+/** Cuts pixels off the edges of the source. */
 export const crop = (px: { left?: number; right?: number; top?: number; bottom?: number }): Filter =>
   custom("crop", { left: px.left ?? 0, right: px.right ?? 0, top: px.top ?? 0, bottom: px.bottom ?? 0 });
 
@@ -86,7 +90,7 @@ export const roundedCorners = (r: Rect, radius: number): Filter => ({
   service: "qtcrop", props: { rect: rectText(r), radius: (radius / Math.min(r[2], r[3])).toFixed(4), color: "#00000000" },
 });
 
-/** `color` is #AARRGGBB. */
+/** A shadow under the layer. `color` is #AARRGGBB, the others are pixels. Defaults: "#8c000000", radius 45, x 0, y 24. */
 export const dropShadow = ({ color = "#8c000000", radius = 45, x = 0, y = 24 } = {}): Filter =>
   custom("dropshadow", { color, radius: short(radius), x: short(x), y: short(y) });
 
@@ -95,5 +99,5 @@ export function volume(db: number | Keys): Filter {
   return { service: "volume", props: typeof db === "number" ? { level: short(db) } : (c) => ({ level: keyed(db, num, c) }) };
 }
 
-/** Noise reduction for voices. It delays the sound by 2 frames: `voice()` makes up for that, a filter on its own does not. */
+/** Noise reduction for voices, 0 to 1, default 0.3. It delays the sound by 2 frames: `voice()` makes up for that, a filter on its own does not. */
 export const denoise = (mix = 0.3): Filter => ({ service: "rnnoise", props: { mix: short(mix) } });
