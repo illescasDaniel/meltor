@@ -66,8 +66,8 @@ export class Timeline {
 
   /** The file of a sound clip and its length: a guess while it isn't made, as in a check. */
   #made(clip: SoundClip): { path: string; duration: number; job: SoundJob } {
-    const job = this.#clips.sounds.get(soundId(clip))!;
-    return { job, path: job.done ? job.file : `${clip.name}-not-made.wav`, duration: (job.done?.timing ?? clip.estimate).duration };
+    const job = this.#clips.sounds.get(soundId(clip))!, { fps } = this.video.format;
+    return { job, path: job.done ? job.file : `${clip.name}-not-made.wav`, duration: toSeconds(toFrames((job.done?.timing ?? clip.estimate).duration, fps), fps) };
   }
 
   #frames(start: number, duration: number): number {

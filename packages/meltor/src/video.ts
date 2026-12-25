@@ -3,7 +3,7 @@ import { type Clip, type Color, isClip, isSoundClip, type SoundClip, type SoundT
 import { MeltorError } from "./errors.ts";
 import type { Filter, Rect } from "./filters.ts";
 import type { VoiceOptions } from "./project.ts";
-import { rate, type Rate, toSeconds } from "./time.ts";
+import { rate, type Rate, toFrames, toSeconds } from "./time.ts";
 
 const SIZES = { "4k": [3840, 2160], "1440p": [2560, 1440], "1080p": [1920, 1080], "720p": [1280, 720] } as const;
 
@@ -177,8 +177,9 @@ function builder(v: Video, known: Known): Builder {
     timing(clip) {
       if (!isSoundClip(clip)) throw new MeltorError("timing() takes a sound clip from a plugin");
       v.timed.add(clip);
-      const found = known(clip);
-      return timing(clip, found ?? clip.estimate, !!found);
+      const found = known(clip), t = found ?? clip.estimate;
+      // Whole frames, as on the timeline: otherwise clips that are placed one after another would overlap by one.
+      return timing(clip, { ...t, duration: toSeconds(toFrames(t.duration, fps), fps) }, !!found);
     },
     gain(db) { v.gain = db; },
     seconds: (frames) => toSeconds(frames, fps),

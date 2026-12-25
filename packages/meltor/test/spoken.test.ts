@@ -20,7 +20,7 @@ after(() => rm(dir, { recursive: true, force: true }));
 const HEAD = `import { appendFileSync } from "node:fs";
 import { must } from ${JSON.stringify(join(import.meta.dirname, "../src/process.ts"))};
 import { video } from ${JSON.stringify(join(import.meta.dirname, "../src/video.ts"))};
-const times = (text, each) => ({ duration: text.split(" ").length * each, words: text.split(" ").map((text, i) => ({ text, start: i * each, end: (i + 1) * each })) });
+const times = (text, each) => ({ duration: text.split(" ").length * each + (text.startsWith("odd") ? 0.02 : 0), words: text.split(" ").map((text, i) => ({ text, start: i * each, end: (i + 1) * each })) });
 const maker = { async make(parts, ctx) {
   appendFileSync(ctx.resolve("calls.txt"), parts.map((p) => p.clip.options).join("|") + "\\n");
   for (const { clip, out, done } of parts) {
@@ -55,6 +55,11 @@ test("--check makes nothing and goes by a guess; then all are made in one call, 
   const again = await run(PICTURE);
   assert.deepEqual((await again.r.check()).render, []);
   assert.match(again.lines.join("\n"), /timeline: 75 frames, 2.5 s, 3 tracks; no errors\n/);
+});
+
+test("lengths are whole frames, so sounds and pictures that are placed by them one after another don't overlap", { skip }, async () => {
+  const { project } = await (await run(`let now = 0; for (const s of ["odd a", "odd b", "odd c", "odd d", "odd e"]) { const c = say(s), t = v.timing(c); v.audio("voice").add(c, { start: now }); now += t.duration; }`)).r.project();
+  assert.equal(project.length, 155);
 });
 
 test("only a changed sentence is made again, or one that is forced, and a changed voice makes all of them again", { skip }, async () => {
