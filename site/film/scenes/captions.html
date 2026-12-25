@@ -1,13 +1,13 @@
 <!doctype html>
 <meta charset="utf-8">
 <style>
-  /* A style for meltor-plugin-captions: two or three huge lines, and a plate that jumps to the word that is said. */
+  /* A style for meltor-plugin-captions: huge words that appear when they are said, and a plate that jumps from one to the next. */
   @font-face { font-family: Text; src: url("../../public/fonts/familjen-grotesk.woff2"); font-weight: 400 700 }
   html, body { margin: 0; height: 100% }
-  body { display: grid; place-items: center; color: #FFF4E6; font: 700 250px/1.2 Text; letter-spacing: -.035em; word-spacing: .1em }
-  #card { position: relative; top: -6vh; width: 1720px; text-align: center; text-wrap: balance }
+  body { display: grid; place-items: center; color: #FFF4E6; font: 700 220px/1.2 Text; letter-spacing: -.035em; word-spacing: .1em }
+  #card { position: relative; top: -6vh; width: 1560px; text-align: center; text-wrap: balance }
   .word { position: relative; display: inline-block; white-space: pre }
-  #plate { position: absolute; left: 0; top: 0; border-radius: 52px; background: #14202A }
+  #plate { position: absolute; left: 0; top: 0; border-radius: 46px; background: #14202A }
 </style>
 <div id="card"></div>
 <script type="module">
@@ -19,9 +19,9 @@
     shown = i;
     spans = (cards[i]?.words ?? []).map((w) => Object.assign(document.createElement("span"), { className: "word", textContent: w.text }));
     box.replaceChildren(...(i < 0 ? [] : [plate]), ...spans.flatMap((s) => [s, " "]));
-    places = spans.map((s) => [s.offsetLeft - 36, s.offsetTop + 14, s.offsetWidth + 64, s.offsetHeight - 6]);
+    places = spans.map((s) => [s.offsetLeft - 32, s.offsetTop + 12, s.offsetWidth + 57, s.offsetHeight - 5]);
   };
-  await document.fonts.load("700 250px Text");
+  await document.fonts.load("700 220px Text");
   meltor.onFrame((t) => {
     t += 1e-6;
     const i = cards.findLastIndex((c) => c.start <= t); // the last one stays
@@ -30,7 +30,7 @@
     const { words, start } = cards[i], now = Math.max(0, words.findLastIndex((w) => w.start <= t)), k = ease((t - words[now].start) / 0.12);
     const from = places[Math.max(0, now - 1)], to = places[now], [x, y, w, h] = to.map((v, j) => mix(from[j], v, k));
     Object.assign(plate.style, { transform: `translate(${x}px, ${y}px)`, width: `${w}px`, height: `${h}px` });
-    spans.forEach((s, j) => { s.style.color = j === now && k > 0.35 ? "#FFC46B" : "#FFF4E6"; s.style.scale = j === now ? mix(0.94, 1, k) : 1; });
+    spans.forEach((s, j) => { s.style.color = j === now && k > 0.35 ? "#FFC46B" : "#FFF4E6"; s.style.opacity = j < now ? 1 : j === now ? k : 0; s.style.scale = j === now ? mix(0.94, 1, k) : 1; });
     const arrive = ease((t - start) / 0.2);
     box.style.transform = `scale(${mix(0.9, 1, arrive)})`;
     box.style.opacity = arrive;

@@ -97,8 +97,8 @@ v.track("main").add(chart, {
     text: "Each word on screen while it is said. Your computer listens to the recording, without an account or a cloud, and keeps the words in a file you can correct. A sentence from the voice plugin brings its own words, so nothing has to listen.",
     file: "video.ts",
     code: `const cuts = [
-  { path: "hello.mov", from: 2.1, duration: 14 },
-  { path: "demo.mov", from: 0.8, duration: 31 },
+  { path: "hello.mov", duration: 14 },
+  { path: "demo.mov", duration: 31 },
 ];
 v.voice("voice", cuts);
 v.track("captions").add(captions(cuts, {
