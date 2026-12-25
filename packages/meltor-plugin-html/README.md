@@ -84,6 +84,21 @@ An error in a script, a promise that nobody catches and a file that is missing s
 
 Fonts: `system-ui` is another font on another computer. For the same picture everywhere, put a font file next to the page and use `@font-face`.
 
+## In another plugin
+
+`html()` returns a [clip](../../docs/plugins.md) like any other, so a plugin can draw with it. Props that are known only when the clip renders, such as the words of a recording, go into a second `html()`:
+
+```ts
+const page = (words?: Word[]) => html(PAGE, { alpha: true, assets: [], props: { style, words } }), base = page();
+return {
+  ...base, plugin: "meltor-plugin-x 0.1.0", recipe: `meltor-plugin-x 0.1.0, ${base.recipe}`,
+  options: { style, model },                                                  // what decides the words, instead of the words
+  inputs: async (ctx) => [...await base.inputs(ctx), ctx.resolve(recording)],
+  render: async (out, ctx) => page(await listen(ctx)).render(out, ctx),
+  still: async (second, out, ctx) => page(await listen(ctx)).still!(second, out, ctx),
+};
+```
+
 ## How it draws
 
 The page is drawn into a canvas ([HTML in canvas](https://github.com/WICG/html-in-canvas), which new versions of Chrome have), so it stays on the graphics card until it has the encoder's format. Meltor's browser can do this; another one (`--browser`) needs to be as new. On an RTX 4070 laptop, a 4K title is drawn at up to 60 frames per second (34 to 52 for a whole clip, with the start and the encoder), and a transparent lower third at about 45.

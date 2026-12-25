@@ -1,9 +1,10 @@
 /** Which files a page uses, what its picture looks like, and what is said when something is wrong. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
-import { type Engine, findEngine } from "@danielxir96/meltor";
+import { type Clip, type Engine, findEngine, type RenderContext } from "@danielxir96/meltor";
 import { SceneFile } from "@danielxir96/meltor/browser";
 import { codec } from "../src/capture.ts";
 import { html } from "../src/index.ts";
@@ -103,6 +104,22 @@ test("modules: npm packages, TypeScript, and the pictures and styles they import
   }, { tabs: [[0]] });
   assert.deepEqual(at(frames.get(0), 5, 5), [0, 0, 255, 255]);
   assert.deepEqual(at(frames.get(0), 5, 80), [255, 128, 128, 255], "half transparent red on white");
+});
+
+test("another plugin can fill in props while it renders, and its files count", { skip: skip || (engine ? false : "needs the engine of meltor setup") }, async (t) => {
+  const { dir, ctx, remove } = folder({ "page.html": "<body style='margin:0'><script>document.body.style.background = meltor.props.words?.[0] ?? 'white'</script>", "voice.txt": "red" });
+  t.after(remove);
+  const page = (words?: string[]): Clip => html("page.html", { duration: 1, assets: [], props: { size: 1, ...(words ? { words } : {}) } }), base = page();
+  const captions: Clip = { ...base, options: { size: 1 }, inputs: async (c) => [...await base.inputs(c), c.resolve("voice.txt")],
+    still: (s, out, c) => page([readFileSync(c.resolve("voice.txt"), "utf8")]).still!(s, out, c) };
+  assert.deepEqual((await captions.inputs(ctx)).slice(0, -2).concat((await captions.inputs(ctx)).at(-1)!).map((f) => relative(dir, f)), ["page.html", "voice.txt"]);
+  const output = { width, height, frames: 30, color: "sdr" as const, fps: 30 }, still = async (clip: Clip, name: string): Promise<Buffer> => {
+    await clip.still!(0, join(dir, name), Object.assign(ctx, { output, engine: engine! }) as RenderContext);
+    return readFileSync(join(dir, name));
+  };
+  const late = await still(captions, "a.png");
+  assert.ok(late.equals(await still(page(["red"]), "b.png")));
+  assert.ok(!late.equals(await still(base, "c.png")));
 });
 
 /** What is wrong with a page → what the message has to say. */
