@@ -9,8 +9,9 @@ How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor 
 | In `build(v)` | |
 |---|---|
 | `v.track(name).add(source, options)` | A media file, an image or a plugin's clip on a video track. The first track is at the bottom |
-| `v.audio(name).add(file, options)` | Only the sound of a file |
+| `v.audio(name).add(source, options)` | Only the sound of a file, or a plugin's clip that is only sound, such as a spoken sentence |
 | `v.voice(name, cuts, options)` | A voice cut from one or more files: noise reduction, and a short crossfade at every cut |
+| `v.timing(clip)` | When a sound clip of a plugin ends and when its words are said: see [Pictures that follow a voice](#pictures-that-follow-a-voice) |
 | `v.gain(dB)` | Gain of the whole mix. The render sets the loudness by itself (-14 LUFS, see [Sound](#sound)) |
 | `v.width`, `v.height`, `v.fps` | The format, as numbers |
 | `v.seconds(frames)` | Seconds of a whole number of frames, for exact cuts and keyframes |
@@ -28,7 +29,7 @@ How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor 
 | `hold` | false | stay on the last frame when the source is too short; without it that is an error |
 | `color` | "auto" | `"as-is"`: no colour conversion |
 
-A cut of `v.voice` has a `path`, a `duration`, and like a clip `from` and `start`. The options are for the whole voice:
+A cut of `v.voice` has a `path`, a `duration`, and like a clip `from` and `start`. The `path` can also be a plugin's sound clip: it needs no `duration` and gets no noise reduction. The options are for the whole voice:
 
 | Option of `voice` | Default | |
 |---|---|---|
@@ -64,6 +65,19 @@ v.track("small").add("cam.mov", { start: 10, duration: 5, filters: [
 ] });
 ```
 
+### Pictures that follow a voice
+
+`v.timing(clip)` tells how long a plugin's sound clip lasts (`duration`), the `words` with their `start` and `end`, and with `at("some words")` the second in which they start; `at("again", 2)` is the second time. All of it counts from the start of the clip.
+
+```ts
+const hello = me.say("One command renders it on your graphics card.");
+const t = v.timing(hello);
+v.audio("voice").add(hello, { start: 1 });
+v.track("pictures").add("card.png", { start: 1 + t.at("graphics card"), duration: 2 });
+```
+
+The clip has to be made before its times are known. So Meltor runs the build function, makes the sounds that are missing, and runs it again with the real times: it must do the same each time. `--check` makes nothing. It goes by a guess (`exact` is false then) and says so.
+
 ## Render
 
 The picture is rendered by several `melt` processes at once, each encoding its part with NVENC, and joined without encoding again. The sound is brought to -14 LUFS (`--lufs`), and its peaks are kept to -1 dBFS (`--peak`): see [Sound](#sound). The result is checked before it gets its name.
@@ -97,7 +111,7 @@ meltor video.ts --replace-sound video.mkv --out new.mkv    # the finished pictur
 
 Both also take an `.mlt` project, `--range`, `--lufs` and `--peak`.
 
-`meltor sound` mixes only the sound and writes no video. It prints the gain a render would apply, the peak after it, whether the limiter would act, and the loudest moments, at least a second apart. It needs no graphics card, and scenes don't have to be rendered: plugin clips have no sound. Meltor only asks a scene that isn't rendered for its length, like `--check`. If only a render can tell that (a terminal recording without a `duration`), render it first.
+`meltor sound` mixes only the sound and writes no video. It prints the gain a render would apply, the peak after it, whether the limiter would act, and the loudest moments, at least a second apart. It needs no graphics card, and scenes don't have to be rendered: plugin clips with a picture have no sound. Sound clips of plugins are made if they are missing. Meltor only asks a scene that isn't rendered for its length, like `--check`. If only a render can tell that (a terminal recording without a `duration`), render it first.
 
 `--replace-sound` copies the picture of a finished render, with its HDR metadata and SDR table, and gives it new sound: seconds or minutes instead of a whole render. It writes a new file of the same kind (`.mkv` or `.mp4`), never the old one. It stops when the number of frames differs, but it can't see other changes: if you changed the picture, render again. A render of a `--range` needs the same `--range` here.
 

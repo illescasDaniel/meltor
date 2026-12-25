@@ -1,0 +1,14 @@
+{
+  "name": "meltor-plugin-voice",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Meltor plugin (prototype): narration from text, in a voice cloned from an audio clip",
+  "license": "MIT",
+  "author": "Daniel Illescas Romero",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "os": ["linux"],
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }, "./package.json": "./package.json" },
+  "files": ["dist", "python", "!dist/.tsbuildinfo"],
+  "peerDependencies": { "@danielxir96/meltor": "^0.2.0" }
+}

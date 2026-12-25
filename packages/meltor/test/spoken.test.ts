@@ -1,0 +1,108 @@
+/** Clips that are only sound, such as spoken sentences: made once, and pictures placed by their length and words. */
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import { type Engine, findEngine } from "../src/engine.ts";
+import { Run } from "../src/run.ts";
+import { timing } from "../src/video.ts";
+
+let engine: Engine | undefined, dir = "", home = "";
+try { engine = findEngine(); } catch { /* the tests that need it are skipped */ }
+const skip = engine ? false : "the engine is not installed (meltor setup)";
+before(async () => { dir = await mkdtemp(join(tmpdir(), "meltor-spoken-")); });
+beforeEach(async () => { home = await mkdtemp(join(dir, "video-")); await writeFile(join(home, "voice.txt"), "me"); });
+after(() => rm(dir, { recursive: true, force: true }));
+
+/** A "voice" that beeps half a second for each word and writes down what it was asked for. The guess is a second for each. */
+const HEAD = `import { appendFileSync } from "node:fs";
+import { must } from ${JSON.stringify(join(import.meta.dirname, "../src/process.ts"))};
+import { video } from ${JSON.stringify(join(import.meta.dirname, "../src/video.ts"))};
+const times = (text, each) => ({ duration: text.split(" ").length * each, words: text.split(" ").map((text, i) => ({ text, start: i * each, end: (i + 1) * each })) });
+const maker = { async make(parts, ctx) {
+  appendFileSync(ctx.resolve("calls.txt"), parts.map((p) => p.clip.options).join("|") + "\\n");
+  for (const { clip, out, done } of parts) {
+    if (clip.options === "fail") throw new Error("no voice");
+    const { duration, words } = times(clip.options, 0.5);
+    await must("beep", ctx.engine.ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=" + duration + ":r=48000", out]);
+    await done(words);
+  }
+} };
+const say = (text) => ({ kind: "sound", name: text.split(" ")[0], plugin: "test 1", file: "voice.txt", options: text, gpu: false, inputs: () => ["voice.txt"], estimate: times(text, 1), maker });
+export default video({ size: [320, 192], fps: 30 }, (v) => {
+`;
+const run = async (body: string, options = {}) => {
+  const lines: string[] = [], file = join(home, `video-${Math.random()}.ts`); // Node loads a file once
+  await writeFile(file, `${HEAD}${body}\n});\n`);
+  return { r: new Run(file, { log: (l) => lines.push(l), ...options }), lines };
+};
+const calls = async () => (existsSync(join(home, "calls.txt")) ? (await readFile(join(home, "calls.txt"), "utf8")).trim().split("\n") : []);
+const PICTURE = `const a = say("one two three"), b = say("four five"); v.audio("voice").add(a).add(b);
+  const t = v.timing(a); v.audio("late").add(say("six"), { start: t.at("Three!") }); v.audio("end").add(say("seven"), { start: t.duration + v.timing(b).at("five") });`;
+const starts = (xml: string, track: string) => Number(new RegExp(`id="pl-${track}"[^]*?blank length="(\\d+)"`).exec(xml)?.[1]) / 30;
+
+test("--check makes nothing and goes by a guess; then all are made in one call, and other clips follow the real times", { skip }, async () => {
+  const check = await run(PICTURE);
+  assert.deepEqual((await check.r.check()).render, ["one", "four", "six", "seven"]);
+  assert.deepEqual(await calls(), []);
+  assert.match(check.lines.join("\n"), /timeline: 150 frames.*4 sounds are not made yet, so times are a guess/);
+  const { mlt, project } = await (await run(PICTURE)).r.project();
+  assert.deepEqual([await calls(), project.length], [["one two three|four five|six|seven"], 75]);
+  const xml = await readFile(mlt, "utf8");
+  assert.deepEqual([starts(xml, "late"), starts(xml, "end")], [1, 2]);
+  const again = await run(PICTURE);
+  assert.deepEqual((await again.r.check()).render, []);
+  assert.match(again.lines.join("\n"), /timeline: 75 frames, 2.5 s, 3 tracks; no errors\n/);
+});
+
+test("only a changed sentence is made again, or one that is forced, and a changed voice makes all of them again", { skip }, async () => {
+  await (await run(PICTURE)).r.project();
+  await (await run(PICTURE.replace("four five", "four five ten"))).r.project();
+  await (await run(PICTURE, { force: ["six"] })).r.project();
+  await writeFile(join(home, "voice.txt"), "you");
+  await (await run(PICTURE)).r.project();
+  assert.deepEqual((await calls()).slice(1), ["four five ten", "six", "one two three|four five|six|seven"]);
+});
+
+test("voice() takes them without a duration and without noise reduction", { skip }, async () => {
+  const { mlt, project } = await (await run(`v.voice("me", [{ path: say("one two") }, { path: say("three"), start: 1.5 }]);`)).r.project();
+  assert.equal(project.length, 60);
+  assert.doesNotMatch(await readFile(mlt, "utf8"), /rnnoise|denoise/);
+});
+
+test("meltor sound makes what is missing; --clean lists sentences that are no longer said", { skip }, async () => {
+  const r = await (await run(`v.audio("voice").add(say("one two"));`)).r.sound();
+  assert.ok(r.moments.length > 0 && !r.silent);
+  await (await run(`v.audio("voice").add(say("one"));`)).r.sound();
+  const unused = await (await run(`v.audio("voice").add(say("one"));`)).r.clean();
+  assert.deepEqual(unused.map((u) => [u.name, u.files.length]), [["one", 2]]);
+});
+
+test("what was made before a failure is kept", { skip }, async () => {
+  await assert.rejects((await run(`v.audio("voice").add(say("one")).add(say("fail"));`)).r.project(), /no voice/);
+  await (await run(`v.audio("voice").add(say("one")).add(say("two"));`)).r.project();
+  assert.deepEqual(await calls(), ["one|fail", "two"]);
+});
+
+test("old ones are dropped like other clips", { skip }, async () => {
+  await (await run(`v.audio("voice").add(say("one"));`)).r.project();
+  const clips = join(home, ".meltor/clips"), old = new Date(Date.now() - 20 * 864e5);
+  for (const f of await readdir(clips)) await utimes(join(clips, f), old, old);
+  await (await run(`v.audio("voice").add(say("two"));`)).r.project();
+  assert.deepEqual((await readdir(clips)).map((f) => f.replace(/-.*\./, ".")).sort(), ["two.json", "two.wav"]);
+});
+
+test("mistakes: a sound on a video track, a build that is another one each time", { skip }, async () => {
+  await assert.rejects((await run(`v.track("a").add(say("one"));`)).r.check(), /"one" is only sound\. Use v\.audio/);
+  await assert.rejects((await run(`v.audio("a").add(say("one")); v.timing(say("x" + Math.random()));`)).r.project(), /same way every time/);
+});
+
+test("at() finds words whatever their case and signs, the second time too, and says what is missing", () => {
+  const words = ["It's", "a", "video", "editor.", "A", "video-editor!"].map((text, i) => ({ text, start: i, end: i + 1 })), t = timing({ name: "x" }, { duration: 6, words }, true);
+  assert.deepEqual([t.at("its"), t.at("Video editor"), t.at("video editor", 2), t.at("a", 2)], [0, 2, 5, 4]);
+  assert.throws(() => t.at("photo"), /"photo" is not said in it/);
+  assert.throws(() => t.at("a", 3), /not said 3 times/);
+  assert.throws(() => timing({ name: "x" }, { duration: 1 }, true).at("a"), /no times of words/);
+});

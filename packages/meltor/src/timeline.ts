@@ -1,8 +1,8 @@
 /** From the description of a video to an MLT project: finds files, asks lengths, converts colours, checks the timing. */
 import { existsSync } from "node:fs";
 import { extname, resolve } from "node:path";
-import type { Clip, ClipOutput } from "./clip.ts";
-import type { Clips, Job } from "./clips.ts";
+import { type Clip, type ClipOutput, isSoundClip, type SoundClip, soundId } from "./clip.ts";
+import type { Clips, Job, SoundJob } from "./clips.ts";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
 import { fade, type Filter, graphicsWhite, rect, volume } from "./filters.ts";
@@ -50,9 +50,9 @@ export class Timeline {
     for (const t of this.video.tracks) {
       for (const p of t.items) {
         if (typeof p.source === "string") use(p.source, this.#where(p));
-        else placements.set(p.source, [...(placements.get(p.source) ?? []), p]);
+        else if (!isSoundClip(p.source)) placements.set(p.source, [...(placements.get(p.source) ?? []), p]);
       }
-      t.voice?.cuts.forEach((c, i) => use(c.path, `voice "${t.name}", cut ${i + 1}`));
+      t.voice?.cuts.forEach((c, i) => typeof c.path === "string" && use(c.path, `voice "${t.name}", cut ${i + 1}`));
     }
     const missing = [...uses].filter(([f]) => !existsSync(f));
     if (missing.length) throw new MeltorError(`${missing.length === 1 ? "a file is" : `${missing.length} files are`} missing:\n${missing.map(([f, w]) => `  ${f} (${w.slice(0, 3).join("; ")}${w.length > 3 ? "; ..." : ""})`).join("\n")}`);
@@ -64,6 +64,12 @@ export class Timeline {
     }
   }
 
+  /** The file of a sound clip and its length: a guess while it isn't made, as in a check. */
+  #made(clip: SoundClip): { path: string; duration: number; job: SoundJob } {
+    const job = this.#clips.sounds.get(soundId(clip))!;
+    return { job, path: job.done ? job.file : `${clip.name}-not-made.wav`, duration: (job.done?.timing ?? clip.estimate).duration };
+  }
+
   #frames(start: number, duration: number): number {
     return toFrames(start + duration, this.video.format.fps) - toFrames(start, this.video.format.fps);
   }
@@ -73,8 +79,8 @@ export class Timeline {
     const { format, title, tracks, gain } = this.video, { fps } = format;
     const project = new Project({ ...format, hlg: format.color === "hlg", ...(title === undefined ? {} : { title }) });
     project.gain = gain;
-    const heard = new Set([...tracks.filter((t) => t.kind === "audio").flatMap((t) => t.items.map((p) => this.#path(p.source as string))),
-      ...tracks.flatMap((t) => t.voice?.cuts.map((c) => this.#path(c.path)) ?? [])]);
+    const files = [...tracks.filter((t) => t.kind === "audio").flatMap((t) => t.items.map((p) => p.source)), ...tracks.flatMap((t) => t.voice?.cuts.map((c) => c.path) ?? [])];
+    const heard = new Set(files.filter((f) => typeof f === "string").map(this.#path));
     for (const t of tracks.toSorted((a, b) => Number(a.kind !== "video") - Number(b.kind !== "video"))) {
       if (t.voice) { this.#voice(project, t.voice); continue; }
       if (!t.items.length) continue;
@@ -120,6 +126,10 @@ export class Timeline {
     place(at: Span, options: BuildOptions): Promise<Pick<Entry, "path" | "from" | "sourceFrames">>;
   }> {
     const { format } = this.video, { fps } = format;
+    if (isSoundClip(p.source)) {
+      const { path, duration } = this.#made(p.source), frames = toFrames(duration, fps);
+      return { name: p.source.name, image: false, qimage: false, audio: true, frames, place: async ({ from }) => ({ path, from, sourceFrames: frames }) };
+    }
     if (typeof p.source !== "string") {
       const clip = p.source, job = this.jobs.get(clip)!, output = await this.#clips.describe(job), frames = job.done?.frames ?? (output.frames === undefined ? undefined : Math.round((output.frames * fps[0]) / fps[1] / ratio(output.fps)));
       if (frames === undefined && p.options.duration === undefined) throw new UnknownLength(`${this.#where(p)}: the length of clip "${clip.name}" is known only after it is rendered`);
@@ -166,12 +176,14 @@ export class Timeline {
     const { fps } = this.video.format;
     let end = 0; // seconds
     const placed = cuts.map((c, i): Cut => {
-      const start = c.start ?? end, info = this.media.get(this.#path(c.path))!, from = c.from ?? 0, where = `voice "${name}", cut ${i + 1} (${c.path})`;
+      const made = isSoundClip(c.path) ? this.#made(c.path) : undefined, path = made?.path ?? this.#path(c.path as string);
+      const start = c.start ?? end, info = made ? { audio: true, duration: made.duration } : this.media.get(path)!, from = c.from ?? 0, where = `voice "${name}", cut ${i + 1} (${made?.job.clip.name ?? c.path})`;
+      const duration = c.duration ?? info.duration - from;
       if (!info.audio) throw new MeltorError(`${where}: it has no sound`);
-      if (from + c.duration > info.duration + toSeconds(SLACK, fps)) throw new MeltorError(`${where}: it needs ${short(from + c.duration)} s of source, which is ${short(info.duration)} s long`);
+      if (duration <= 0 || from + duration > info.duration + toSeconds(SLACK, fps)) throw new MeltorError(`${where}: it needs ${short(from + duration)} s of source, which is ${short(info.duration)} s long`);
       if (toFrames(start, fps) < toFrames(end, fps)) throw new MeltorError(`${where}: it starts at ${short(start)} s, but the cut before it ends at ${short(end)} s`);
-      end = start + c.duration;
-      return { path: this.#path(c.path), start: toFrames(start, fps), end: toFrames(end, fps), from: toFrames(from, fps) };
+      end = start + duration;
+      return { path, clean: !!made, start: toFrames(start, fps), end: toFrames(end, fps), from: toFrames(from, fps) };
     });
     project.voice(name, placed, options);
   }

@@ -11,7 +11,7 @@ import { createReadStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
-import type { Clip, ClipOutput, PlanContext, RenderContext, VideoFormat } from "./clip.ts";
+import { type Clip, type ClipOutput, type ClipSource, type PlanContext, type RenderContext, type SoundClip, soundId, type SoundTiming, type VideoFormat, type Word } from "./clip.ts";
 import { type Engine, findBrowser } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import type { Lock } from "./lock.ts";
@@ -22,6 +22,8 @@ import { type Rate, rate, short, toSeconds } from "./time.ts";
 
 /** Raise it when Meltor changes how finished clips look (codec, colour): every clip is then rendered again. */
 const RECIPE = 3;
+/** The same for clips that are only sound. */
+const SOUND_RECIPE = 1;
 const KEEP_DAYS = 14;
 /** Left out of folders that are listed as inputs. */
 const SKIP = new Set(["node_modules", ".git", ".meltor"]);
@@ -36,6 +38,11 @@ interface Record_ {
   size: number;
   black?: [number, number][];
 }
+
+interface SoundRecord extends Pick<Record_, "name" | "inputs" | "size"> { state: "ok"; timing: SoundTiming }
+
+/** A clip that is only sound: `file` is there once `done` is set. */
+export interface SoundJob { clip: SoundClip; key: string; inputs: Inputs; file: string; done?: SoundRecord; why: string }
 
 /** One clip of the timeline: what it needs, and the finished file once there is one. */
 export interface Job {
@@ -79,6 +86,8 @@ export class Clips {
   readonly #dir: string;
   #hashes: Record<string, [stamp: string, hash: string]> | undefined;
   #saves = 0;
+  /** The clips that are only sound, by soundId. */
+  readonly sounds = new Map<string, SoundJob>();
   /** Converted media files that were asked for, without their extension. */
   readonly #media = new Set<string>();
   /** One conversion at a time: each holds gigabytes of frames. */
@@ -90,7 +99,7 @@ export class Clips {
   }
 
   /** `asked` is called when the clip looks at `frames`: only then does the length on the timeline decide its picture. */
-  context(clip: Clip, frames?: number, asked = () => {}): PlanContext {
+  context(clip: ClipSource, frames?: number, asked = () => {}): PlanContext {
     const { dir, video, engine, browser, log, work } = this.#o, said = new Set<string>();
     return {
       dir, video, engine, resolve: (p) => resolve(dir, p), browser: () => findBrowser(browser), cache: join(work, "cache"),
@@ -120,11 +129,50 @@ export class Clips {
     return job;
   }
 
-  #base({ clip, key, frames, byLength }: Job): string {
+  /** Like plan(), for a clip that is only sound. It doesn't depend on the video's format. */
+  async planSound(clip: SoundClip): Promise<SoundJob> {
+    const { dir } = this.#o, ctx = this.context(clip), files = await named(clip, () => clip.inputs(ctx)), inputs = await this.#hashAll(clip, files.map((f) => resolve(dir, f)));
+    const key = sha(JSON.stringify(["sound", SOUND_RECIPE, clip.recipe ?? clip.plugin, clip.options ?? null, Object.entries(inputs).sort()])).slice(0, 16);
+    const job: SoundJob = { clip, key, inputs, file: "", why: "" }, base = this.#base(job), done = await readRecord<SoundRecord>(`${base}.json`);
+    job.file = `${base}.wav`;
+    if (done && (await stat(job.file).then((s) => s.size, () => -1)) === done.size) job.done = done;
+    else job.why = done ? "its file is gone or not the one Meltor wrote" : await this.#reason(clip, inputs);
+    this.sounds.set(soundId(clip), job);
+    return job;
+  }
+
+  /** Make these sounds, all of one maker in one call. */
+  async makeSounds(jobs: readonly SoundJob[], lock: () => Promise<Lock>): Promise<void> {
+    await mkdir(this.#dir, { recursive: true });
+    for (const [maker, all] of Map.groupBy(new Map(jobs.map((j) => [j.file, j])).values(), (j) => j.clip.maker)) {
+      const { clip } = all[0]!, made = new Set<SoundJob>();
+      if (all.some((j) => j.clip.gpu)) await lock();
+      this.#o.log(`making ${all.length === 1 ? `the sound "${clip.name}" (${all[0]!.why || "forced"})` : `${all.length} sounds: ${all.map((j) => j.clip.name).join(", ")}`}`);
+      const parts = all.map((job) => {
+        const out = job.file.replace(/wav$/, "part.wav");
+        return { clip: job.clip, out, done: async (words?: readonly Word[]) => { await this.#keepSound(job, out, words); made.add(job); } };
+      });
+      await named(clip, () => maker.make(parts, this.context(clip)));
+      const missing = all.find((j) => !made.has(j));
+      if (missing) throw new MeltorError(`clip "${missing.clip.name}" (${missing.clip.file}): the plugin did not make it`);
+    }
+  }
+
+  async #keepSound(job: SoundJob, out: string, words?: readonly Word[]): Promise<void> {
+    const { duration, audio } = await probe(this.#o.engine, out), record = job.file.replace(/wav$/, "json");
+    if (!audio || !(duration > 0)) throw new MeltorError(`clip "${job.clip.name}" (${job.clip.file}): the plugin wrote no sound`);
+    await rm(record, { force: true });
+    await rename(out, job.file);
+    job.done = { state: "ok", name: job.clip.name, inputs: job.inputs, size: (await stat(job.file)).size, timing: { duration, ...(words ? { words } : {}) } };
+    await writeFile(`${record}.tmp`, JSON.stringify(job.done, null, 1));
+    await rename(`${record}.tmp`, record);
+  }
+
+  #base({ clip, key, frames, byLength }: Pick<Job, "key" | "byLength"> & { clip: ClipSource; frames?: number | undefined }): string {
     return join(this.#dir, `${clip.name.replace(/[^\w.-]+/g, "-")}-${key}${byLength ? `-${frames}` : ""}`);
   }
 
-  async #newest(clip: Clip): Promise<{ record: Record_; file: string } | undefined> {
+  async #newest(clip: ClipSource): Promise<{ record: Record_; file: string } | undefined> {
     let newest: { record: Record_; file: string } | undefined, at = 0;
     for (const n of (await readdir(this.#dir).catch(() => [] as string[])).filter((f) => f.endsWith(".json"))) {
       const file = join(this.#dir, n), record = await readRecord(file), t = record?.name === clip.name ? (await stat(file)).mtimeMs : 0;
@@ -134,7 +182,7 @@ export class Clips {
   }
 
   /** Why there is no finished file: compare with the newest one of the same name. */
-  async #reason(clip: Clip, inputs: Inputs): Promise<string> {
+  async #reason(clip: ClipSource, inputs: Inputs): Promise<string> {
     const newest = (await this.#newest(clip))?.record;
     if (!newest) return "not rendered yet";
     const old = newest.inputs, changed = [...new Set([...Object.keys(old), ...Object.keys(inputs)])].filter((f) => old[f] !== inputs[f]);
@@ -313,8 +361,8 @@ export class Clips {
    * Finished clips that neither these jobs nor the timeline that was built use, and what stopped renders left. Largest first.
    * Of a clip that isn't rendered as it is now, the newest version is not in the list: it may be the one in a finished video.
    */
-  async unused(jobs: readonly Job[]): Promise<Unused[]> {
-    const used = new Set([...jobs.map((j) => this.#base(j)), ...this.#media]), found = new Map<string, Unused>(), hour = Date.now() - 36e5;
+  async unused(pictures: readonly Job[]): Promise<Unused[]> {
+    const jobs = [...pictures, ...this.sounds.values()], used = new Set([...jobs.map((j) => this.#base(j)), ...this.#media]), found = new Map<string, Unused>(), hour = Date.now() - 36e5;
     for (const j of jobs) if (!j.done) { const last = await this.#newest(j.clip); if (last) used.add(last.file.replace(/\.json$/, "")); }
     for (const f of await readdir(this.#dir).catch(() => [] as string[])) {
       const path = join(this.#dir, f), base = path.replace(/(\.(raw|part|json))?\.\w+$/, ""), rest = /\.((raw|part)\.\w+|tmp)$/.test(f);
@@ -330,7 +378,7 @@ export class Clips {
 
   /** Mark the clips as used now, and drop the ones no run has used for two weeks. */
   async tidy(jobs: readonly Job[]): Promise<void> {
-    for (const j of jobs) if (j.file) await touch(j.file.replace(/\.\w+$/, ".json"));
+    for (const j of [...jobs, ...this.sounds.values()]) if (j.file) await touch(j.file.replace(/\.\w+$/, ".json"));
     const old = Date.now() - KEEP_DAYS * 864e5, all = await readdir(this.#dir).catch(() => [] as string[]);
     for (const f of all) {
       const p = join(this.#dir, f), s = await stat(p).catch(() => undefined);
@@ -341,7 +389,7 @@ export class Clips {
     await this.#saveHashes();
   }
 
-  async #hashAll(clip: Clip, paths: readonly string[]): Promise<Inputs> {
+  async #hashAll(clip: ClipSource, paths: readonly string[]): Promise<Inputs> {
     const inputs: Inputs = {};
     const add = async (p: string, listed: string): Promise<void> => {
       const s = await stat(p).catch(() => { throw new MeltorError(`clip "${clip.name}" (${clip.file}) needs ${listed}, which does not exist`); });
@@ -375,14 +423,14 @@ export class Clips {
 }
 
 /** Errors of a plugin say which clip they are about. */
-async function named<T>(clip: Clip, work: () => Promise<T> | T): Promise<T> {
+async function named<T>(clip: ClipSource, work: () => Promise<T> | T): Promise<T> {
   try { return await work(); } catch (e) { throw new MeltorError(`clip "${clip.name}" (${clip.file}): ${message(e)}`, { cause: e }); }
 }
 const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
 const extension = (o: ClipOutput): string => (o.alpha ? ".mov" : ".mp4");
 const rateOf = (fps: number | Rate): number => { const [n, d] = rate(fps); return n / d; };
 const seconds = (runs: [number, number][]): string => runs.slice(0, 6).map(([a, b]) => `${a.toFixed(2)}-${b.toFixed(2)} s`).join(", ") + (runs.length > 6 ? ` and ${runs.length - 6} more places` : "");
-const readRecord = async (f: string): Promise<Record_ | undefined> => { try { return JSON.parse(await readFile(f, "utf8")) as Record_; } catch { return undefined; } };
+const readRecord = async <T = Record_>(f: string): Promise<T | undefined> => { try { return JSON.parse(await readFile(f, "utf8")) as T; } catch { return undefined; } };
 const touch = async (f: string): Promise<void> => { const now = new Date(); await utimes(f, now, now).catch(() => {}); };
 const withRate = (o: ClipOutput, v: VideoFormat): RenderContext["output"] => ({ ...o, fps: o.fps ?? v.fps });
 

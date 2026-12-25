@@ -30,6 +30,8 @@ Clips with `gpu: true` render one at a time. With `parallel: true` too, one may 
 
 A plugin that gets updates can set `recipe: "my-countdown 1"` too: the version that last changed how clips look. Finished clips are then kept until the recipe changes.
 
+A clip that is only sound, such as a spoken sentence, is a `SoundClip`: `kind: "sound"`, the same `name`, `plugin`, `options`, `inputs` and `gpu`, an `estimate` of its length for `--check`, and a `maker`. Meltor gives the maker all clips it has to make at once, so a large model is loaded once. It writes each as a WAV to `part.out` and calls `part.done(words)`, with the times of the words if it knows them.
+
 Add `still(second, out, ctx)`, which writes one PNG, to make `--stills` quick. `@danielxir96/meltor/browser` has the parts for plugins that draw in a browser: bundling, the page, the check that the graphics card is used.
 
 The four plugins in [packages](../packages) are complete examples; [the VHS one](../packages/meltor-plugin-vhs/src/index.ts) is the shortest.
