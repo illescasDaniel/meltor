@@ -168,3 +168,11 @@ The screenshot rows are the capture alone, with a simpler page than the plugin's
 
 - Colours: six patches, opaque and transparent, are within 2 of 1023 of Rec.709 in the finished SDR video.
 - The same frames from one tab, from three and drawn alone are bit-identical in the tests (160x90) and in 158 runs of a page full of effects in 720p. In 4K there are [two exceptions](status.md#known-limits).
+
+### Full graphics memory
+
+Chrome leaves out parts of a page when the graphics memory is full, and reports nothing. Tried on purpose, with a program that takes the memory (8 GB card, 6.9 GB free; a page full of effects, every fifth frame compared without losses):
+
+- Without a check, 140 runs with different amounts of memory left gave 1338 wrong pictures. One tab instead of three needs only 0.4 GB less. In 56 runs in 4K where the memory was taken for a while or for good at a random moment, 10 had wrong pictures, all with 620 MiB or less free at some moment.
+- With the check (`packages/meltor/src/browser/memory.ts`), 49 runs, most at random moments: of 44 with HTML pages and Remotion scenes, 42 had only right pictures, and 2 ended with an error that says how much is free and needed. In 2 of 5 with a Three.js scene, one or two frames differed a little (up to 13 of 255); that scene does the same with all the memory free.
+- What it costs: nvidia-smi uses 9 % of one processor core while a scene is drawn. The same clips take as long as before.

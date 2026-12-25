@@ -27,7 +27,8 @@ What was tested, with numbers: [evaluation.md](evaluation.md).
 ## Known limits
 
 - Blender clips are SDR; an HLG video converts them like the others. Tried only with Blender 5.3, on one machine.
-- HTML pages: two renders of a frame can differ by up to 2 of 255 in a few pixels of text that changes its size (seen in 4K, depending on what the tab drew before). Once in dozens of 4K test runs, effects over the whole picture (`backdrop-filter`) came out differently for a few seconds. The cause is not known; other programs were filling the graphics memory around that time.
+- HTML pages: two renders of a frame can differ by up to 2 of 255 in a few pixels of text that changes its size (seen in 4K, depending on what the tab drew before).
+- Scenes drawn in a browser (HTML, Remotion, Three.js) are drawn again or refused when the graphics memory runs short, because Chrome then leaves out parts of the picture and says nothing. This needs `nvidia-smi`, looks at the first graphics card, and keeps a reserve: a 4K clip of a page full of effects needs about 3.6 GB free, though it may come out right with less.
 - Manim clips are SDR and drawn on the processor. Tried with Manim 0.18.1, 0.19.0, 0.20.1 and 0.22.1; 0.30, an alpha now, is refused.
 - VHS needs an FFmpeg with x264 on `PATH`, which the engine's is not. Everything else uses the engine's.
 - SVG images are read by MLT itself: at the bottom of an HLG video they shift the colours of the layers above.
