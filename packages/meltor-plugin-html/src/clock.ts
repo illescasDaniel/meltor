@@ -106,15 +106,20 @@ export const CLOCK = String.raw`(() => {
   }
 
   const animations = () => [root, ...shadows].flatMap((r) => r.getAnimations());
+  /** Takes a new animation off the browser's clock, which may have moved it already. */
+  const begin = (a) => { const running = a.playState === "running", h = hold(a); if (running) a.currentTime = 0; return h; };
+  // Loading takes real time, and an animation that runs meanwhile sends events: its start, and its end when it is put back. So
+  // each is held before the first frame it would move in: asking for them here also makes the ones that new styles bring.
+  let loading = true;
+  (function early() { if (!loading) return; for (const a of animations()) if (a.timeline === root.timeline && !held.has(a)) begin(a); real.frame(early); })();
   /** Moves every animation to the time of the clock. New ones start here. */
   function animate() {
     let events = false;
     for (const a of animations()) {
       if (a.timeline !== root.timeline) continue; // it follows a scroll position
       let h = held.get(a);
-      // The browser may have moved a new one already.
       const running = a.playState === "running";
-      if (!h) { h = hold(a); if (running) a.currentTime = 0; }
+      if (!h) h = begin(a);
       else if ((running || h.ran) && isStill(a)) { // one that was just paused has run until now
         const t = (a.currentTime ?? 0) + (now - h.at) * h.rate, end = endOf(a);
         if ((h.rate > 0 && t >= end) || (h.rate < 0 && t <= 0)) { a.finish(); events = true; } else a.currentTime = t;
@@ -239,6 +244,7 @@ export const CLOCK = String.raw`(() => {
     },
     /** One frame further. Everything happens in the same order in each tab, also in those that don't draw this frame. */
     async step(t) {
+      loading = false;
       for (;;) {
         let id, next;
         for (const [i, x] of timers) if (!x.soon && x.due <= t && (!next || x.due < next.due)) [id, next] = [i, x];

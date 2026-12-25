@@ -47,6 +47,15 @@ test("each frame is the same in one tab, in three, and alone", { skip }, async (
   for (const f of [7, 41, 59]) assert.equal(hash(alone.frames.get(f)), hash(one.frames.get(f)), `frame ${f} alone`);
 });
 
+test("animations stand still while the page loads, however long that takes", { skip }, async () => {
+  const lines: string[] = [];
+  await draw({ "page.html": `<!doctype html><style>@keyframes m { to { left: 90px } } i { position: absolute; left: 0; width: 9px; height: 9px; background: red; animation: m .3s both }</style>
+    <script>for (const e of ["start", "end"]) document.addEventListener("animation" + e, (x) => console.log(e, x.target.id, Math.round(performance.now())));</script>
+    <i id=now></i><i id=soon style="animation-delay: 10ms"></i><i id=later style="animation-delay: .1s"></i><img src=slow.svg>
+    <script>meltor.wait((async () => { for (let i = 0; i < 40; i++) await fetch("page.html"); await new Promise((done) => { const v = new Worker(URL.createObjectURL(new Blob(["setTimeout(() => postMessage(0), 700)"]))); v.onmessage = done; }); })());</script>`, "slow.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }, { tabs: [range(20)], log: (l) => lines.push(l) });
+  assert.deepEqual(lines, ["start now 0", "start soon 33", "start later 100", "end now 300", "end soon 333", "end later 400"]);
+});
+
 test("tabs that are ahead wait, and the slow one still gets through", { skip, timeout: 20_000 }, async () => {
   let first = (): void => {};
   const slow = new Promise<void>((done) => { first = done; });
