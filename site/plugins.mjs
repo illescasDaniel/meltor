@@ -1,7 +1,7 @@
 /**
  * The plugins on the page, in order. To show a new one: add it here, use it in film/video.ts, render the film and run
  * encode.sh. `color` also marks its clips on the timeline.
- * One that makes only sound (`sound`) is not in the film. It gets sentences to play, which voice/make.ts speaks.
+ * One that makes only sound (`sound`) gets sentences to play instead of a loop, which voice/make.ts speaks.
  */
 export const plugins = [
   {

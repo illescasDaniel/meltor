@@ -48,8 +48,8 @@ npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a c
 ```
 
 - The code panel, the timeline and `llms.txt` are made from `site/film/video.ts` and the documentation, so in `video.ts` every `.add(` stays on a line of its own, with a duration.
-- A new plugin: an entry in `site/plugins.mjs`, a shot in the film, a loop in `site/encode.sh`. One that makes only sound isn't in the film: `site/voice/` has its sentences, and `MELTOR_VOICE_REFERENCE=<recording> node site/voice/make.ts` speaks them again after a change.
-- The voice on the page is Daniel's, who agreed to it for the page only. Never commit the recording, and never use that voice in tests, examples or packages.
+- A new plugin: an entry in `site/plugins.mjs`, a shot in the film, a loop in `site/encode.sh`. The voice plugin has sentences to play instead of a loop: `site/voice/video.ts`, and `node site/voice/make.ts` speaks them again after a change. This and the film need `MELTOR_VOICE_REFERENCE=<recording>`, with its transcript beside it as `.txt`; the page is built without it.
+- The voice on the page is Daniel's, who agreed to it for the website and its film only (`site/voice/narrator.ts`). Never commit the recording, and never use that voice in tests, examples or packages.
 - The encoded files in `site/public/media/` are in git, because CI has no graphics card. Each new film adds about their size to the repository: render when the film changes, not for every try.
 - `.github/workflows/pages.yml` publishes it from `main`.
 
