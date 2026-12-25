@@ -11,9 +11,11 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
   - `run.ts` what the command does with a video file; `cli.ts` its options; `setup.ts`/`engine.ts` the fixed engine and browser; `lock.ts` the GPU lock.
   - `browser/` shared by the plugins that draw scenes (`@danielxir96/meltor/browser`): bundling, Chrome over its debugging pipe, the graphics-card check, `SceneFile`.
 - `packages/meltor-plugin-{remotion,threejs,vhs}/` one function each.
+- `packages/meltor-plugin-html/` `page.ts` finds the files a page uses and bundles its modules, `server.ts` gives them to the browser, `clock.ts` runs in the page (every clock, held), `stage.ts` around it (draws it into a canvas, converts to YUV, sends the frames), `capture.ts` starts it all and encodes.
 - `packages/meltor-plugin-blender/` `render.ts` starts Blender with `python/meltor_blender.py` and, for a TypeScript scene, a Node process (`runner.ts`) whose `bpy` (`bridge.ts`) is a proxy that waits for Blender over two FIFOs. `src/bpy.ts` is generated: `scripts/bpy-types.py` says how. Its tests need Blender. Files that use Blender's API (`bpy`), scenes too, are GPL-2.0-or-later and say so in their first line; the rest is MIT ([why](docs/legal.md#blender)).
 - `docs/` options, plugins, tests; `assets/` pictures of the README; `scripts/npm-readme.mjs` the README for npm.
 - `examples/demo/` all plugins in one video, with generated media (`node make-media.ts`).
+- `examples/html/` a title, a lower third and a chart as HTML pages; needs no media.
 - `site/` the website, https://illescasdaniel.github.io/meltor/: `index.html` and `public/` by hand, `plugins.mjs` the plugins it shows, `film/` the film on it (made with Meltor), `build.mjs` puts it together in `_site/`.
 
 ## Work on it
@@ -58,6 +60,9 @@ npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a c
 - `movit.flip` twice changes nothing on a clip, but on the tractor it shifts the colours of a plain clip.
 - Two Three.js scenes at once can fill the graphics memory: the 3D picture disappears and nothing fails. `parallel` in the Remotion plugin keeps them apart.
 - Remotion's `bundle()` calls `process.chdir` while it runs: never read `process.cwd()` late, and bundle one scene at a time.
+- FFmpeg converts raw YUV from Rec.601 when the output is tagged Rec.709 and the input isn't tagged: `setparams` first.
+- Chrome opens six connections to one address. Tabs whose frames wait for their turn fill them, and the frame all wait for never arrives: each tab of the HTML plugin has a port of its own.
+- An animation at speed 0 is not the same as a slow one: Chrome no longer lists it during its delay, and drops its effect when CSS pauses it. The HTML plugin holds them at 1e-12.
 - swscale's YUV to RGB (`format=gbrpf32le` before `zscale`) makes the picture 0.4 % too dark. zscale reads the YUV itself.
 
 ## Colour, the part that is easy to break

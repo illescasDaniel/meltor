@@ -44,7 +44,7 @@ meltor video.ts --preset youtube     # HDR10 with an SDR look for normal screens
 
 `video.ts` names media files, scenes and times → plugins render the clips that changed → Meltor writes an MLT project and checks it → picture (on the graphics card, in pieces) and sound (to -14 LUFS) are rendered at the same time → they are joined, and the file is checked.
 
-- **Clips from code.** Plugins turn [Remotion](https://www.npmjs.com/package/meltor-plugin-remotion) scenes, plain [Three.js](https://www.npmjs.com/package/meltor-plugin-threejs) scenes, [Blender](packages/meltor-plugin-blender) scenes in TypeScript and [VHS](https://www.npmjs.com/package/meltor-plugin-vhs) terminal recordings into clips. A plugin is one function, so [writing your own](docs/plugins.md) is easy.
+- **Clips from code.** Plugins turn [Remotion](https://www.npmjs.com/package/meltor-plugin-remotion) scenes, plain [Three.js](https://www.npmjs.com/package/meltor-plugin-threejs) scenes, [HTML](packages/meltor-plugin-html) pages, [Blender](packages/meltor-plugin-blender) scenes in TypeScript and [VHS](https://www.npmjs.com/package/meltor-plugin-vhs) terminal recordings into clips. A plugin is one function, so [writing your own](docs/plugins.md) is easy.
 - **Only what changed is rendered.** A clip renders again when its code, an imported file, an asset, its options or a package it uses changes. An outdated or half-written clip is never used.
 - **HDR done right.** 10-bit HLG or SDR in, AV1 out. SDR scenes, images and footage are converted for an HLG video, transparency included.
 - **It checks its work.** Frame count, colour tags, HDR metadata, loudness, and black blocks that a browser sometimes leaves in a scene. Errors name the clip, the file and the second.
@@ -64,6 +64,7 @@ npx meltor setup
 ```bash
 npm install meltor-plugin-remotion remotion @remotion/bundler @remotion/renderer react react-dom
 npm install meltor-plugin-threejs three
+npm install meltor-plugin-html
 npm install meltor-plugin-vhs
 npm install meltor-plugin-blender
 ```
@@ -73,6 +74,7 @@ npm install meltor-plugin-blender
 | [`@danielxir96/meltor`](https://www.npmjs.com/package/@danielxir96/meltor) | the library and the `meltor` command | [packages/meltor](packages/meltor) |
 | [`meltor-plugin-remotion`](https://www.npmjs.com/package/meltor-plugin-remotion) | Remotion scenes, also with Three.js | [packages/meltor-plugin-remotion](packages/meltor-plugin-remotion) |
 | [`meltor-plugin-threejs`](https://www.npmjs.com/package/meltor-plugin-threejs) | plain Three.js scenes | [packages/meltor-plugin-threejs](packages/meltor-plugin-threejs) |
+| [`meltor-plugin-html`](packages/meltor-plugin-html) | HTML, CSS and JavaScript: titles, lower thirds, charts | [packages/meltor-plugin-html](packages/meltor-plugin-html) |
 | [`meltor-plugin-vhs`](https://www.npmjs.com/package/meltor-plugin-vhs) | VHS terminal recordings | [packages/meltor-plugin-vhs](packages/meltor-plugin-vhs) |
 | [`meltor-plugin-blender`](https://www.npmjs.com/package/meltor-plugin-blender) | Blender scenes in TypeScript or Python, `.blend` files | [packages/meltor-plugin-blender](packages/meltor-plugin-blender) |
 
