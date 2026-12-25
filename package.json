@@ -9,7 +9,7 @@
   "workspaces": ["packages/*", "examples/*", "site/film"],
   "scripts": {
     "clean": "node -e \"const fs = require('node:fs'); for (const d of fs.globSync('packages/*/dist')) fs.rmSync(d, { recursive: true })\"",
-    "build": "tsc -b packages/meltor packages/meltor-plugin-remotion packages/meltor-plugin-threejs packages/meltor-plugin-vhs packages/meltor-plugin-blender",
+    "build": "tsc -b packages/meltor packages/meltor-plugin-remotion packages/meltor-plugin-threejs packages/meltor-plugin-vhs packages/meltor-plugin-blender packages/meltor-plugin-manim",
     "typecheck": "npm run build && tsc -p tsconfig.check.json",
     "meltor": "node packages/meltor/dist/cli.js",
     "site": "node site/build.mjs --serve",

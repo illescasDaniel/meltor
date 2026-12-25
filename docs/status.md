@@ -13,6 +13,7 @@ Version 0.2.2 (2026-12-23): scenes are drawn faster, two at a time, while finish
 - [x] Publish to npm.
 - [x] HDR10 in one encode, on the graphics card. YouTube makes the right SDR version from it.
 - [x] Blender plugin (`meltor-plugin-blender`).
+- [x] Manim plugin (`meltor-plugin-manim`), not published yet.
 - [x] Use it in real videos: a long 4K60 HDR10 one and three vertical Shorts.
 - [x] Draw scenes faster.
 - [x] Render without copying frames through the RAM.
@@ -22,6 +23,7 @@ What was tested, with numbers: [evaluation.md](evaluation.md).
 ## Known limits
 
 - Blender clips are SDR; an HLG video converts them like the others. Tried only with Blender 5.3, on one machine.
+- Manim clips are SDR and drawn on the processor. Tried with Manim 0.18.1, 0.19.0, 0.20.1 and 0.22.1; 0.30, an alpha now, is refused.
 - VHS needs an FFmpeg with x264 on `PATH`, which the engine's is not. Everything else uses the engine's.
 - SVG images are read by MLT itself: at the bottom of an HLG video they shift the colours of the layers above.
 - Saturated colours in transparent clips are up to about 2.5 % off in an HLG video (pure red 670 instead of 689 of 1023).
