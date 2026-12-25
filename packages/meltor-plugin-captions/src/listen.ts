@@ -12,7 +12,7 @@ import type { Word } from "./words.ts";
 
 interface Model { url: string; bytes: number; sha256: string }
 
-/** Cohere Transcribe 2 (Apache-2.0), as files for transcribe.cpp. The small one is for computers without a graphics card. */
+/** Cohere Transcribe 2 (Apache-2.0), as files for transcribe.cpp. The large one also works without a graphics card, ten times as fast as the sound. */
 const MODELS = {
   large: { bytes: 2352361856, sha256: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
     url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf" },
@@ -25,7 +25,7 @@ export const LANGUAGES = ["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", 
 export interface ListenOptions {
   /** Code of the language, e.g. "es". Default: the model finds out. */
   language?: string | undefined;
-  /** Default: "large" with a graphics card, "small" without. */
+  /** Default: "large", the most precise. */
   model?: ModelName | undefined;
   ffmpeg?: string | undefined;
   log?(line: string): void;
@@ -70,7 +70,7 @@ const home = (): string => process.env["MELTOR_HOME"] ?? join(process.env["XDG_D
 export async function listen(files: readonly string[], { language, model, ffmpeg = "ffmpeg", log = () => {} }: ListenOptions = {}): Promise<{ words: Word[][]; model: string }> {
   if (language !== undefined && !(LANGUAGES as readonly string[]).includes(language)) throw new MeltorError(`language "${language}": the speech recognition knows ${LANGUAGES.join(", ")}`);
   const { OutputTruncated, TranscribeModel, getAvailableBackends } = await import("transcribe-cpp");
-  const gpu = getAvailableBackends().some((b) => b.deviceType === "gpu" && b.memoryFree > 3.5e9), name = model ?? (gpu ? "large" : "small");
+  const gpu = getAvailableBackends().some((b) => b.deviceType === "gpu" && b.memoryFree > 3.5e9), name = model ?? "large";
   if (!gpu) log(`no graphics card with enough free memory: listening on the processor with the ${name} model`);
   const file = await download(MODELS[name], log), ears = await TranscribeModel.load(file, { backend: gpu ? "auto" : "cpu" }), words: Word[][] = [];
   try {

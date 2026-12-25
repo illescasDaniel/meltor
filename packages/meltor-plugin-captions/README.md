@@ -43,7 +43,7 @@ Correct a word there and render: only the captions are drawn again, nothing is h
 | `language` | `en`, `fr`, `de`, `it`, `es`, `pt`, `el`, `nl`, `pl`, `zh`, `ja`, `ko`, `vi` or `ar`. Say it if it isn't English |
 | `srt` | also write the captions to this file, for YouTube |
 | `folder` | of the word files (`captions`, next to the video file) |
-| `model` | `"large"` (default with a graphics card that has 3.5 GB free) or `"small"` (without) |
+| `model` | `"large"` (default, the most precise) or `"small"` |
 
 A style of your own is a page of [meltor-plugin-html](../meltor-plugin-html/README.md) that gets `meltor.props.cards`: `[{ start, end, words: [{ text, start, end }] }]`, in seconds of the clip. [The built-in one](page/captions.html) is a good start.
 
@@ -56,6 +56,13 @@ const { words } = await listen(["takes/hello.mov"]);   // [[{ text, start, end }
 
 ## The speech model
 
-[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (Apache-2.0), run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT) with Vulkan or on the processor; no Python. The first use downloads it into Meltor's data folder: 2.4 GB, or 0.5 GB for the small one.
+[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (Apache-2.0), run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT) with Vulkan or on the processor; no Python. The first use downloads it into Meltor's data folder.
+
+| | Download | Memory | A minute of sound on an RTX 4070 laptop | without its graphics card |
+|---|---|---|---|---|
+| `large` | 2.4 GB | 3.2 GB | 0.9 s | 6 s |
+| `small` | 0.5 GB | 1.6 GB | 0.4 s | 2 s |
+
+It uses the graphics card if 3.5 GB of its memory are free, and the processor if not.
 
 MIT. The font of the styles is [Archivo](https://github.com/Omnibus-Type/Archivo) (OFL-1.1).

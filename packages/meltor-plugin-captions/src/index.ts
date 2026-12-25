@@ -32,7 +32,7 @@ export interface CaptionOptions {
   srt?: string;
   /** Folder of the word files. Default: "captions", next to the video file. */
   folder?: string;
-  /** Speech model. Default: "large" with a graphics card, "small" without. */
+  /** Speech model. Default: "large", the most precise. "small" needs a quarter of the download and the memory. */
   model?: ModelName;
   /** For messages and --force. Default: "captions". */
   name?: string;
