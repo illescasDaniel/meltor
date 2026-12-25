@@ -145,14 +145,14 @@ export class Clips {
   async makeSounds(jobs: readonly SoundJob[], lock: () => Promise<Lock>): Promise<void> {
     await mkdir(this.#dir, { recursive: true });
     for (const [maker, all] of Map.groupBy(new Map(jobs.map((j) => [j.file, j])).values(), (j) => j.clip.maker)) {
-      const { clip } = all[0]!, made = new Set<SoundJob>();
+      const { clip } = all[0]!, made = new Set<SoundJob>(), about = all.length === 1 ? clip : { ...clip, name: clip.plugin };
       if (all.some((j) => j.clip.gpu)) await lock();
       this.#o.log(`making ${all.length === 1 ? `the sound "${clip.name}" (${all[0]!.why || "forced"})` : `${all.length} sounds: ${all.map((j) => j.clip.name).join(", ")}`}`);
       const parts = all.map((job) => {
         const out = job.file.replace(/wav$/, "part.wav");
         return { clip: job.clip, out, done: async (words?: readonly Word[]) => { await this.#keepSound(job, out, words); made.add(job); } };
       });
-      await named(clip, () => maker.make(parts, this.context(clip)));
+      await named(about, () => maker.make(parts, this.context(about)));
       const missing = all.find((j) => !made.has(j));
       if (missing) throw new MeltorError(`clip "${missing.clip.name}" (${missing.clip.file}): the plugin did not make it`);
     }

@@ -175,7 +175,7 @@ export class Run {
     for (const j of clips.sounds.values()) {
       const again = !j.done || this.#forced(j.clip.name);
       if (again) render.push(j.clip.name);
-      this.log(`  sound "${j.clip.name}" (${j.clip.plugin}, ${j.clip.file}): ${again ? `make, ${j.why || "forced"}` : "current"}; ${j.done ? "" : "about "}${short((j.done?.timing ?? j.clip.estimate).duration)} s`);
+      this.log(`  sound "${j.clip.name}" (${j.clip.plugin}, ${j.clip.file}): ${again ? `make, ${j.why || "forced"}` : "current"}; ${j.done ? "" : "about "}${(j.done?.timing ?? j.clip.estimate).duration.toFixed(1)} s`);
     }
     const guessed = [...clips.sounds.values()].filter((j) => !j.done).length;
     for (const j of jobs) {
