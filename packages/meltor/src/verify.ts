@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import type { Engine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { LUT_MIME, lutSize, PQ_CODECS, streamMetadata, topBoxes } from "./hdr10.ts";
+import { soundFrom } from "./media.ts";
 import { exec, lastLines, must, start } from "./process.ts";
 
 export type Transfer = "sdr" | "hlg" | "pq";
@@ -190,8 +191,11 @@ export async function loudness(engine: Engine, file: string): Promise<{ lufs: nu
 
 const SAMPLE_RATE = 8000;
 
+/** The sound from second `from` on: index 0 is that moment, also when the file has no sound there. */
 async function samples(engine: Engine, file: string, from = 0, seconds?: number): Promise<Float32Array> {
-  const { stdout } = await must(`reading the sound of ${file}`, engine.ffmpeg, ["-v", "error", "-nostdin", "-ss", String(from), "-i", file, ...(seconds ? ["-t", String(seconds)] : []), "-map", "0:a:0", "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "f32le", "-"]);
+  const { seek, filter } = soundFrom(from);
+  const { stdout } = await must(`reading the sound of ${file}`, engine.ffmpeg, ["-v", "error", "-nostdin", ...seek, "-i", file, "-map", "0:a:0", "-af", filter, ...(seconds ? ["-t", String(seconds)] : []),
+    "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "f32le", "-"]);
   return new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + (stdout.length & ~3)));
 }
 

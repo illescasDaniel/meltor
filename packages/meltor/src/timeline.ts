@@ -155,7 +155,7 @@ export class Timeline {
       place: async (at, { lock, dry, still }) => {
         if (!convert) return { path, from: at.from, sourceFrames: length };
         const k = still && frameOf(still, at), [from, frames] = k === undefined ? [at.from, Math.min(at.frames, Math.max(1, length - at.from))] : [Math.min(k, length - 1), 1];
-        const converted = await this.#clips.media(path, source, from, frames, lock, dry && k === undefined);
+        const converted = await this.#clips.media(path, source, from, frames, lock, dry && k === undefined, info.audio);
         // Not converted yet: the file itself, from the same second, so that its sound is right.
         return converted ? { path: converted, from: 0, sourceFrames: frames } : { path, from: at.from, sourceFrames: length };
       },
