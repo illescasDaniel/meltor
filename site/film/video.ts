@@ -19,7 +19,7 @@ const page = html("./scenes/page.html", fonts);
 const frames = remotion("./scenes/frames.tsx", fonts);
 const check = vhs("./scenes/check.tape");
 const me = voice(narrator);
-const nobody = me.say("Nobody recorded this. I typed it.", { name: "nobody" });
+const nobody = me.say("Nobody recorded this. I typed it.", { name: "nobody", seed: 3 });
 const every = me.say("These words appear exactly when you hear them.", { name: "every-word", seed: 3 });
 
 export default video({ size: "4k", fps: 60 }, (v) => {

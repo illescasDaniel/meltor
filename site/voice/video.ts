@@ -5,6 +5,8 @@ import { narrator } from "./narrator.ts";
 
 const me = voice(narrator);
 
+/** The calmest take of each, of seven. */
+const seeds = [6, 4, 5];
 export const sentences = [
   "Nobody read this out loud. A computer made it from a line of text, in my voice.",
   "Change one sentence, and Meltor speaks only that sentence again.",
@@ -12,5 +14,5 @@ export const sentences = [
 ];
 
 export default video({ size: "1080p", fps: 60 }, (v) => {
-  sentences.forEach((text, i) => v.audio("voice").add(me.say(text, { name: `voice-${i + 1}` })));
+  sentences.forEach((text, i) => v.audio("voice").add(me.say(text, { name: `voice-${i + 1}`, seed: seeds[i]! })));
 });
