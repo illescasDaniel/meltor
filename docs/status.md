@@ -1,6 +1,6 @@
 # Status (2026-12-25)
 
-Next version: the voice plugin, narration from text in a cloned voice. Clips that are only sound, and pictures that follow their words (`v.timing`). `--replace-sound` stops when the picture was rendered from something else, not only when its length differs.
+Next version: plugins for [HTML pages](../packages/meltor-plugin-html), opaque or transparent, and for a voice: narration from text in a cloned voice. Clips that are only sound, and pictures that follow their words (`v.timing`). `--replace-sound` stops when the picture was rendered from something else, not only when its length differs.
 
 Version 0.2.6 (2026-12-25): the Manim plugin 0.1.0, for maths and explainer scenes in Python. The sound's peaks are limited to -1 dBFS (`--peak`). `meltor sound` measures the sound without a render, and `--replace-sound` gives a finished file the sound as it is now, with its picture copied. The sound of a cut is exact, also from an MKV. `meltor docs` shows the documentation of the installed version, offline. A plugin can say that its file is only a step on the way (`intermediate`), and Meltor then encodes the clip that it keeps.
 
@@ -28,6 +28,7 @@ What was tested, with numbers: [evaluation.md](evaluation.md).
 ## Known limits
 
 - Blender clips are SDR; an HLG video converts them like the others. Tried only with Blender 5.3, on one machine.
+- HTML pages: two renders of a frame can differ by up to 2 of 255 in a few pixels of text that changes its size (seen in 4K, depending on what the tab drew before). Once in dozens of 4K test runs, effects over the whole picture (`backdrop-filter`) came out differently for a few seconds. The cause is not known; other programs were filling the graphics memory around that time.
 - Manim clips are SDR and drawn on the processor. Tried with Manim 0.18.1, 0.19.0, 0.20.1 and 0.22.1; 0.30, an alpha now, is refused.
 - The voice plugin follows the pace of its recording and can't be told to speak slower. It was tried in English, with one graphics card. Its check hears wrong or missing words, not a strange tone: listen before you publish.
 - VHS needs an FFmpeg with x264 on `PATH`, which the engine's is not. Everything else uses the engine's.

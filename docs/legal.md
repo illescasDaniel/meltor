@@ -63,7 +63,7 @@ Read it from Blender: [licence](https://www.blender.org/about/license/), [questi
 | You share | What to do |
 |---|---|
 | the finished video | nothing |
-| your `video.ts`, or your Three.js, VHS or Manim scenes | nothing: your code, your choice |
+| your `video.ts`, or your Three.js, HTML, VHS or Manim scenes | nothing: your code, your choice |
 | Remotion scenes | the people who run them need to follow Remotion's licence themselves |
 | Blender scenes in TypeScript or Python | put them under the GPL |
 | a `.blend` file without scripts | nothing: your file, your choice |

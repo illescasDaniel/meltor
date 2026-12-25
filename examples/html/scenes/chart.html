@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; height: 100vh; box-sizing: border-box; padding: 110px 180px; overflow: hidden; color: #241a35; background: #fbf4e6; font-family: system-ui, sans-serif }
+  h1 { margin: 0 0 60px; font-size: 76px; letter-spacing: -2px }
+  .bar { display: grid; grid-template-columns: 420px 1fr; align-items: center; height: 130px; font-size: 42px }
+  .bar i { display: block; height: 84px; border-radius: 10px; background: #c2304a }
+  .bar:last-child i { background: #ff7a3d }
+  .bar div { display: flex; align-items: center; gap: 24px; font-weight: 700; font-variant-numeric: tabular-nums }
+</style>
+<h1></h1>
+<script type="module">
+  // The type annotations are fine: Meltor bundles module scripts, npm packages included.
+  const { title, bars } = meltor.props as { title: string; bars: [string, number][] };
+  document.querySelector("h1")!.textContent = title;
+  const most = Math.max(...bars.map(([, n]) => n));
+  const rows = bars.map(([name, value]) => {
+    const row = document.createElement("section");
+    row.className = "bar";
+    row.innerHTML = "<span></span><div><i></i><b></b></div>";
+    row.querySelector("span")!.textContent = name;
+    document.body.append(row);
+    return { value, bar: row.querySelector("i")!, number: row.querySelector("b")! };
+  });
+  // Draws second t, whatever was drawn before.
+  meltor.onFrame((t: number) => {
+    for (const [i, { value, bar, number }] of rows.entries()) {
+      const x = Math.min(1, Math.max(0, (t - 0.3 - i * 0.2) / 1.2)), eased = 1 - (1 - x) ** 4;
+      bar.style.width = `${(value / most) * eased * 960}px`;
+      number.textContent = String(Math.round(value * eased));
+    }
+  });
+</script>

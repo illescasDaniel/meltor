@@ -1,6 +1,7 @@
 /** Drives chrome-headless-shell over its debugging pipe. Small on purpose: open a page, run code in it, hear its errors. */
 import type { ChildProcess } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -22,6 +23,20 @@ export interface Page {
   evaluate<T>(expression: string): Promise<T>;
   close(): Promise<void>;
 }
+
+/** Open browsers and their profile folders. When Meltor ends before close() is through (a second Ctrl+C), both go here. */
+const open = new Map<string, ChildProcess>();
+process.on("exit", () => {
+  for (const child of open.values()) child.kill("SIGKILL");
+  // Its helper processes end a moment after it, and write until then. A folder that is still there after that is left to the system.
+  for (let i = 0; open.size && i < 20; i++) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    for (const profile of open.keys()) {
+      if (i && !existsSync(profile)) { open.delete(profile); continue; } // gone, and nobody made it again
+      try { rmSync(profile, { recursive: true, force: true }); } catch { /* once more */ }
+    }
+  }
+});
 
 export class Browser {
   readonly #child: ChildProcess;
@@ -54,9 +69,13 @@ export class Browser {
   }
 
   static async launch(executable: string, { gpu = true }: { gpu?: boolean } = {}): Promise<Browser> {
-    const profile = await mkdtemp(join(tmpdir(), "meltor-browser-"));
+    const profile = mkdtempSync(join(tmpdir(), "meltor-browser-"));
     const args = [...ARGS, ...(gpu ? GPU_ARGS : []), `--user-data-dir=${profile}`, ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), "about:blank"];
-    const b = new Browser(start(executable, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] }), profile);
+    let child: ChildProcess;
+    // Chrome's own temporary files go into the profile folder too: a stopped one leaves some. start() refuses when Meltor is being stopped.
+    try { child = start(executable, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: { ...process.env, TMPDIR: profile } }); } catch (e) { rmSync(profile, { recursive: true }); throw e; }
+    open.set(profile, child);
+    const b = new Browser(child, profile);
     try { await b.#send("Browser.getVersion"); } catch (e) { await b.close(); throw e; }
     return b;
   }
@@ -118,7 +137,7 @@ export class Browser {
     const hard = setTimeout(() => this.#child.kill("SIGKILL"), 3000);
     await closed;
     clearTimeout(hard);
-    await rm(this.#profile, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+    await rm(this.#profile, { recursive: true, force: true, maxRetries: 5 }).then(() => open.delete(this.#profile), () => {}); // what is still there goes at the end
   }
 }
 

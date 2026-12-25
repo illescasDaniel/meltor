@@ -44,7 +44,7 @@
 <main>
 <section class="studio" id="film" aria-label="The film and its source">
   <div class="stage">
-    <video id="player" muted loop playsinline preload="metadata" poster="media/poster.webp" width="1920" height="1080" aria-label="A 38-second film made with Meltor: a melting play button, big words, a landscape of cubes, a glass play button in a rain of balls, turning circles that draw a melting play button, a grid of dots, a terminal, then all of them at once">
+    <video id="player" muted loop playsinline preload="metadata" poster="media/poster.webp" width="1920" height="1080" aria-label="A 42-second film made with Meltor: a melting play button, big words, a landscape of cubes, a glass play button in a rain of balls, turning circles that draw a melting play button, a page whose tiles change their sizes, a grid of dots, a terminal, then all of them at once">
       <source src="media/film-av1.mp4" type='video/mp4; codecs="av01.0.09M.10, mp4a.40.2"'>
       <source src="media/film.mp4" type="video/mp4">
     </video>
@@ -95,13 +95,13 @@ export const countdown = (from: number): Clip => ({
     <li>
       <div class="say"><h3>Write</h3><p>Files, scenes and seconds. No frame numbers, no project file to edit by hand, and types that catch a wrong option.</p></div>
 <pre data-lang="ts">
-v.track("c").add(cubes, { start: 29, duration: 5 });
+v.track("c").add(cubes, { start: 33, duration: 5 });
 </pre>
     </li>
     <li>
       <div class="say"><h3>Check</h3><p>Errors come before the render, in a second or two. They name the clip, the file and the moment, and say how to fix it.</p></div>
       <pre class="code out" tabindex="0"><code><b>meltor video.ts --check</b>
-<em>error: track "c", clip 1 at 29 s (cubes): it needs 5 s of source, which is 4 s long. Shorten it, or set hold: true to stay on the last frame</em></code></pre>
+<em>error: track "c", clip 1 at 33 s (cubes): it needs 5 s of source, which is 4 s long. Shorten it, or set hold: true to stay on the last frame</em></code></pre>
     </li>
     <li>
       <div class="say"><h3>Look</h3><p>Single frames as pictures, without a full render. The agent sees the title that runs off the screen and fixes it before you do.</p></div>
@@ -157,6 +157,7 @@ npm install meltor-plugin-threejs three
 npm install meltor-plugin-vhs
 npm install meltor-plugin-blender
 npm install meltor-plugin-manim
+npm install meltor-plugin-html
 npm install meltor-plugin-voice && npx meltor-plugin-voice setup
 npm install meltor-plugin-remotion remotion \
   @remotion/bundler @remotion/renderer react react-dom

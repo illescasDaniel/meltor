@@ -1,0 +1,9 @@
+{
+  "name": "meltor-example-html",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@danielxir96/meltor": "0.2.6",
+    "meltor-plugin-html": "0.1.0"
+  }
+}

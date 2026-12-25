@@ -14,6 +14,7 @@ const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/
 const LANGUAGES = {
   ts: [["c", /\/\/.*|\/\*\*?[^]*?\*\//], ["s", /"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/], ["k", /\bfrom(?=\s+["'])|\b(?:import|export|default|const|function|return|as|async|await|new|type)\b/], ["n", /\b\d[\d_.]*\b/], ["f", /\b[a-zA-Z]\w*(?=\()/]],
   py: [["c", /#.*/], ["s", /"(?:[^"\\]|\\.)*"/], ["k", /\b(?:from|import|class|def|return|for|in|with|as|self)\b/], ["n", /\b\d[\d_.]*\b/], ["f", /\b[a-zA-Z]\w*(?=\()/]],
+  html: [["c", /<!--[^]*?-->/], ["s", /"[^"]*"/], ["k", /<\/?[a-z][\w-]*|@[a-z-]+/], ["n", /\b\d[\d.]*(?:px|s|%)?/], ["f", /\b[a-z-]+(?=: )/]],
   tape: [["s", /"[^"]*"/], ["k", /\b(?:Set|Type|Enter|Sleep|Hide|Show)\b/], ["n", /\b\d+(?:ms|s)?\b/]],
   sh: [["c", /#.*/], ["k", /^(?:npm|npx|meltor)\b/m]],
 };
