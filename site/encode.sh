@@ -22,6 +22,8 @@ done <<'LOOPS'
 cubes 4 1.8
 words 4 0.6
 glass 4 2.2
+circles 4 2.6
+page 4 3.6
 check 5 4.5
 LOOPS
 

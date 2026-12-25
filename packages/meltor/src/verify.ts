@@ -10,6 +10,7 @@ import type { Engine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { LUT_MIME, lutSize, PQ_CODECS, streamMetadata, topBoxes } from "./hdr10.ts";
 import { soundFrom } from "./media.ts";
+import { pictureOf } from "./picture.ts";
 import { exec, lastLines, must, start } from "./process.ts";
 
 export type Transfer = "sdr" | "hlg" | "pq";
@@ -23,8 +24,9 @@ interface Stream {
   color_primaries?: string; color_transfer?: string; color_space?: string; tags?: Record<string, string>;
   side_data_list?: { side_data_type: string; max_luminance?: string; max_content?: number; max_average?: number }[];
 }
-const streams = async (engine: Engine, file: string): Promise<Stream[]> =>
-  (JSON.parse((await must(`reading ${file}`, engine.ffprobe, ["-v", "error", "-count_packets", "-show_streams", "-of", "json", file])).stdout.toString()) as { streams?: Stream[] }).streams ?? [];
+const read = async (engine: Engine, file: string): Promise<{ streams?: Stream[]; format?: { tags?: Record<string, string> } }> =>
+  JSON.parse((await must(`reading ${file}`, engine.ffprobe, ["-v", "error", "-count_packets", "-show_streams", "-show_format", "-of", "json", file])).stdout.toString()) as Awaited<ReturnType<typeof read>>;
+const streams = async (engine: Engine, file: string): Promise<Stream[]> => (await read(engine, file)).streams ?? [];
 
 export interface Expected {
   /** Default: what the file says it is. */
@@ -39,12 +41,12 @@ const transferOf = (v: Stream): Transfer => (v.color_transfer === TRANSFERS.pq.t
 const sideData = (v: Stream, type: string) => v.side_data_list?.find((s) => s.side_data_type === type);
 const isTable = (s: Stream): boolean => s.codec_type === "attachment" && s.tags?.["mimetype"] === LUT_MIME;
 
-/** What a finished file is, to expect the same of a copy with other sound. `others`: streams that such a copy leaves out. */
-export async function traits(engine: Engine, file: string): Promise<{ transfer: Transfer; frames: number; lut: boolean; metadata: boolean; others: string[] }> {
-  const all = await streams(engine, file), v = all.find((s) => s.codec_type === "video"), sound = all.find((s) => s.codec_type === "audio");
+/** What a finished file is, to expect the same of a copy with other sound. `others`: streams that such a copy leaves out. `picture`: see picture.ts. */
+export async function traits(engine: Engine, file: string): Promise<{ transfer: Transfer; frames: number; lut: boolean; metadata: boolean; others: string[]; picture: string | undefined }> {
+  const { streams: all = [], format } = await read(engine, file), v = all.find((s) => s.codec_type === "video"), sound = all.find((s) => s.codec_type === "audio");
   if (!v) throw new MeltorError(`${file} has no picture`);
   return {
-    transfer: transferOf(v), frames: Number(v.nb_read_packets), lut: all.some(isTable), metadata: !!sideData(v, MASTERING),
+    transfer: transferOf(v), frames: Number(v.nb_read_packets), lut: all.some(isTable), metadata: !!sideData(v, MASTERING), picture: pictureOf(format?.tags),
     others: all.filter((s) => s !== v && s !== sound && s.codec_type !== "attachment").map((s) => `${s.codec_type} stream ${s.index}`),
   };
 }

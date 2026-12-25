@@ -1,0 +1,83 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="meltor" content="duration=4">
+<style>
+  /* One CSS grid. On every beat (half a second) other tracks grow, and everything in the tiles follows. */
+  @font-face { font-family: Text; src: url("/familjen-grotesk.woff2"); font-weight: 400 700 }
+  @font-face { font-family: Logo; src: url("/climate-crisis.woff2") }
+  @font-face { font-family: Code; src: url("/commit-mono.woff2") }
+  * { box-sizing: border-box; margin: 0 }
+  body {
+    --go: cubic-bezier(.7, 0, .15, 1);
+    height: 100vh; overflow: hidden; padding: 28px; display: grid; gap: 28px; background: #14202A; color: #14202A;
+    font: 700 60px/1 Text; letter-spacing: -.03em; grid-template: 1fr 1fr 1fr / 1fr 1fr 1fr 1fr;
+    animation: tracks 4s both;
+  }
+  @keyframes tracks {
+    0%, 6% { grid-template: 1fr 1fr 1fr / 1fr 1fr 1fr 1fr; animation-timing-function: var(--go) }
+    18.75%, 25% { grid-template: 3.2fr 1fr 1fr / 3.4fr 1fr 1fr 1fr; animation-timing-function: var(--go) }
+    37.5%, 43.75% { grid-template: 1fr 3.2fr 1fr / 1fr 1fr 1fr 3.6fr; animation-timing-function: var(--go) }
+    56.25%, 62.5% { grid-template: 1fr 1fr 3.2fr / 1fr 3.2fr 1.6fr 1fr; animation-timing-function: var(--go) }
+    75%, 100% { grid-template: 1.1fr 2.2fr 1.1fr / 1fr 1.5fr 1.5fr 1fr }
+  }
+  section { position: relative; overflow: hidden; border-radius: 40px; container-type: size; display: grid; place-items: center; animation: in .5s var(--go) both; animation-delay: calc(var(--i) * 25ms - 300ms) }
+  @keyframes in { from { scale: .4; opacity: 0 } }
+
+  .type { background: #FF8A1F }
+  .type b { font: 400 min(62cqw, 92cqh)/1 Logo; animation: melt 2s ease-in-out infinite alternate }
+  @keyframes melt { from { font-variation-settings: "YEAR" 1979 } to { font-variation-settings: "YEAR" 2030 } }
+
+  .dial { background: #12313D }
+  .dial i { width: 78cqmin; aspect-ratio: 1; border-radius: 50%; background: conic-gradient(#19C3B1 var(--turn), #ffffff1c 0); mask: radial-gradient(circle, #0000 52%, #000 52.6%); animation: turn 4s var(--go) both }
+  @property --turn { syntax: "<angle>"; inherits: false; initial-value: 0deg }
+  @keyframes turn { to { --turn: 360deg } }
+
+  .wave { background: #19C3B1 }
+  .wave div { display: flex; align-items: end; gap: 3cqw; width: 84cqw; height: 72cqh }
+  .wave i { flex: 1; border-radius: 99px; background: #14202A; animation: bar .5s ease-in-out infinite alternate; animation-delay: calc(var(--k) * -137ms) }
+  @keyframes bar { from { height: 12% } to { height: 100% } }
+
+  .switch { background: #B79CFF }
+  .switch i { width: 74cqmin; height: 38cqmin; padding: 4cqmin; border-radius: 99px; background: #14202A; animation: ground 1s steps(1) infinite }
+  .switch i::after { content: ""; display: block; height: 100%; aspect-ratio: 1; border-radius: 50%; background: #fff; animation: knob 1s var(--go) infinite }
+  @keyframes ground { 25% { background: #E5484D } 75% { background: #14202A } }
+  @keyframes knob { 0%, 10% { translate: 0 } 40%, 60% { translate: 36cqmin } 90%, 100% { translate: 0 } }
+
+  .words { background: #FFE9CF; place-items: start }
+  .words p { padding: 7cqmin 8cqw; font-size: min(11cqw, 27cqh); text-wrap: balance }
+
+  .code { background: #0D171E; color: #DCE8EB; letter-spacing: 0; white-space: pre }
+  .code span { font: 400 min(6cqw, 20cqh)/1.5 Code }
+  .code em { color: #FFC46B; font-style: normal }
+
+  .cube { background: #E5484D; perspective: 160cqmin }
+  .cube i { width: 52cqmin; aspect-ratio: 1; border-radius: 9cqmin; background: linear-gradient(135deg, #FFC46B, #FF8A1F); box-shadow: 0 8cqmin 16cqmin #0006; animation: flip 2s var(--go) infinite }
+  @keyframes flip { to { transform: rotate3d(1, 1, 0, 180deg) } }
+
+  .line { background: #FFC46B }
+  .line svg { width: 88cqw; height: 84cqh }
+  .line path { fill: none; stroke: #14202A; stroke-width: 6; stroke-linecap: round; stroke-dasharray: 1 2; animation: draw 1.5s .4s var(--go) both }
+  @keyframes draw { from { stroke-dashoffset: 1.05 } to { stroke-dashoffset: 0 } }
+
+  .name { background: #E9F0F1; grid-column: span 2 }
+  .name b { font-size: min(27cqw, 74cqh); letter-spacing: -.05em }
+</style>
+
+<section class="type"><b>a</b></section>
+<section class="dial"><i></i></section>
+<section class="wave"></section>
+<section class="switch"><i></i></section>
+<section class="cube"><i></i></section>
+<section class="name"><b>HTML</b></section>
+<section class="words"><p>Everything a browser can lay out</p></section>
+<section class="line"><svg viewBox="0 0 100 50"><path pathLength="1" d="M4 44 C18 44 18 10 32 10 S46 34 58 34 S74 6 96 6"/></svg></section>
+<section class="code"><span>@keyframes <em>tracks</em> {
+  to { <em>grid-template</em>: … }
+}</span></section>
+<section class="type" style="background: #12313D; color: #FF8A1F"><b>g</b></section>
+<section class="dial" style="background: #FF8A1F"><i style="background: conic-gradient(#14202A var(--turn), #0002 0)"></i></section>
+
+<script>
+  document.querySelector(".wave").innerHTML = "<div>" + Array.from({ length: 9 }, (_, k) => `<i style="--k: ${(k * 5) % 9}"></i>`).join("") + "</div>";
+  document.querySelectorAll("section").forEach((s, i) => s.style.setProperty("--i", i));
+</script>

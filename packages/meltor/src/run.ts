@@ -3,8 +3,8 @@ import { existsSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { RenderContext } from "./clip.ts";
-import { Clips, type Job, type Unused } from "./clips.ts";
+import { isSoundClip, type RenderContext, type SoundClip, soundId } from "./clip.ts";
+import { Clips, type Job, type SoundJob, type Unused } from "./clips.ts";
 import { type Engine, findEngine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { gpuLock, type Lock } from "./lock.ts";
@@ -17,9 +17,11 @@ import { checkReplacement, measureSound, replaceSound, type SoundReport } from "
 import { roundEven, short, toFrames } from "./time.ts";
 import { type Still, Timeline, UnknownLength } from "./timeline.ts";
 import { validate } from "./validate.ts";
+import { svgTextWarnings } from "./svg-text.ts";
 import { finish, toneMap } from "./verify.ts";
-import { isVideoFile, type Video } from "./video.ts";
+import { isVideoFile, type Video, type VideoFile } from "./video.ts";
 import { readLut } from "./hdr10.ts";
+import { type Element, parseXml } from "./xml.ts";
 
 export interface RunOptions {
   out?: string;
@@ -42,7 +44,9 @@ export interface RunOptions {
 }
 
 /** Runs a video file and returns what it describes. */
-export async function loadVideo(file: string): Promise<Video> {
+export const loadVideo = async (file: string): Promise<Video> => (await importVideo(file)).load();
+
+async function importVideo(file: string): Promise<VideoFile> {
   const path = resolve(file);
   if (!existsSync(path)) throw new MeltorError(`${path} does not exist`);
   if (/\.[jt]sx$/.test(path)) throw new MeltorError(`${basename(path)}: Node can't run ${extname(path)} files. Write the video in a .ts file and pass scenes as paths: remotion("./scene.tsx")`);
@@ -52,7 +56,12 @@ export async function loadVideo(file: string): Promise<Video> {
     throw new MeltorError(`${path} could not be loaded: ${e instanceof Error ? (e.stack ?? e.message).split("\n").slice(0, 6).join("\n") : String(e)}`);
   }
   if (!isVideoFile(module.default)) throw new MeltorError(`${path} must export a video by default: export default video({ size: "4k" }, (v) => { ... })`);
-  return module.default.load();
+  return module.default;
+}
+
+/** All clips of a video that are only sound. */
+function soundClips(video: Video): SoundClip[] {
+  return [...video.timed, ...video.tracks.flatMap((t) => [...t.items.map((p) => p.source), ...(t.voice?.cuts.map((c) => c.path) ?? [])]).filter(isSoundClip)];
 }
 
 type Log = (line: string) => void;
@@ -115,19 +124,41 @@ export class Run {
   #gpu = (): Promise<Lock> => (this.#lock ??= gpuLock(this.log));
   async #free(): Promise<void> { const l = this.#lock; this.#lock = undefined; if (l) await (await l).release(); }
 
-  /** `prepare`: clips may first make files they need, such as the words of a recording. */
-  async #open(prepare = false): Promise<{ timeline: Timeline; clips: Clips; jobs: Job[] }> {
-    const video = await loadVideo(this.file), { width, height, fps, color } = video.format;
+  /**
+   * `make`: clips that are only sound are made now, because the length of the others and their place can depend on them.
+   * `prepare`: clips with a picture may first make files they need, such as the words of a recording.
+   */
+  async #open(make = false, before?: (video: Video) => void, prepare = make): Promise<{ timeline: Timeline; clips: Clips; jobs: Job[] }> {
+    const file = await importVideo(this.file);
+    let video = await file.load();
+    before?.(video);
+    const { width, height, fps, color } = video.format;
     await mkdir(this.work, { recursive: true });
     if (!existsSync(join(this.work, ".gitignore"))) await writeFile(join(this.work, ".gitignore"), "*\n");
     this.log(`${basename(this.file)}: ${width}x${height}, ${short(fps[0] / fps[1])} fps, ${color.toUpperCase()}`);
     const clips = new Clips({ engine: this.engine, dir: dirname(this.file), work: this.work, video: video.format, log: this.log, scenes: this.#o.scenes, memoryMax: this.#o.render?.memoryMax, ...(this.#o.browser ? { browser: this.#o.browser } : {}) });
+    video = await this.#sounds(file, video, clips, make);
     const timeline = new Timeline(video, dirname(this.file), this.engine, clips);
     await timeline.open(prepare ? this.#gpu : undefined);
     const jobs = [...timeline.jobs.values()];
     const names = this.#o.force;
-    if (Array.isArray(names)) for (const n of names) if (!jobs.some((j) => j.clip.name === n)) throw new MeltorError(`--force ${n}: no such clip. Clips: ${[...new Set(jobs.map((j) => j.clip.name))].join(", ") || "none"}`);
+    const known = new Set([...jobs, ...clips.sounds.values()].map((j) => j.clip.name));
+    if (Array.isArray(names)) for (const n of names) if (!known.has(n)) throw new MeltorError(`--force ${n}: no such clip. Clips: ${[...known].join(", ") || "none"}`);
     return { timeline, clips, jobs };
+  }
+
+  /** Finds the finished sounds, or makes them, and builds the video again with their times if it asks for them. */
+  async #sounds(file: VideoFile, first: Video, clips: Clips, make: boolean): Promise<Video> {
+    let video = first;
+    for (let round = 1; ; round++) {
+      const jobs: SoundJob[] = [];
+      for (const c of soundClips(video)) if (!clips.sounds.has(soundId(c))) jobs.push(await clips.planSound(c));
+      const todo = make ? jobs.filter((j) => !j.done || this.#forced(j.clip.name)) : [];
+      if (todo.length) await clips.makeSounds(todo, this.#gpu);
+      if (!jobs.some((j) => j.done) || !video.timed.size) return video;
+      if (round === 10) throw new MeltorError(`${basename(this.file)} asks for other sound clips each time it runs. Make them the same way every time`);
+      video = await file.load((c) => clips.sounds.get(soundId(c))?.done?.timing);
+    }
   }
 
   #forced = (name: string): boolean => this.#o.force === true || !!this.#o.force?.includes(name);
@@ -146,6 +177,12 @@ export class Run {
   /** List what would run and check everything that can be checked without a render. */
   async check(): Promise<{ render: string[] }> {
     const { timeline, clips, jobs } = await this.#open(), render: string[] = [];
+    for (const j of clips.sounds.values()) {
+      const again = !j.done || this.#forced(j.clip.name);
+      if (again) render.push(j.clip.name);
+      this.log(`  sound "${j.clip.name}" (${j.clip.plugin}, ${j.clip.file}): ${again ? `make, ${j.why || "forced"}` : "current"}; ${j.done ? "" : "about "}${(j.done?.timing ?? j.clip.estimate).duration.toFixed(1)} s`);
+    }
+    const guessed = [...clips.sounds.values()].filter((j) => !j.done).length;
     for (const j of jobs) {
       const again = !j.done || this.#forced(j.clip.name);
       if (again) render.push(j.clip.name);
@@ -156,8 +193,9 @@ export class Run {
       const project = await timeline.build({ lock: this.#gpu, dry: true });
       const mlt = await this.#write(project, join(this.work, `${this.name}.check.mlt`));
       await this.#validate(mlt);
+      (await svgTextWarnings((await readProject(mlt)).root, this.work)).forEach((w) => this.log(w));
       await rm(mlt);
-      this.log(`timeline: ${project.length} frames, ${short(project.toSeconds(project.length))} s, ${project.tracks.length} tracks; no errors`);
+      this.log(`timeline: ${project.length} frames, ${short(project.toSeconds(project.length))} s, ${project.tracks.length} tracks; no errors${guessed ? `. ${guessed} sound${guessed === 1 ? " is" : "s are"} not made yet, so times are a guess` : ""}`);
     } catch (e) {
       if (!(e instanceof UnknownLength)) throw e;
       this.log(`timeline not checked: ${e.message}`);
@@ -179,7 +217,7 @@ export class Run {
         if (remove) for (const f of u.files) await rm(f, { force: true });
         this.log(`  ${size(u.bytes).padStart(9)}  ${u.name}, last used ${new Date(u.used).toLocaleString("sv").slice(0, 16)}`);
       }
-      const what = `${unused.length} unused clip${unused.length === 1 ? "" : "s"}, ${size(unused.reduce((n, u) => n + u.bytes, 0))}`, waiting = jobs.filter((j) => !j.done).map((j) => j.clip.name);
+      const what = `${unused.length} unused clip${unused.length === 1 ? "" : "s"}, ${size(unused.reduce((n, u) => n + u.bytes, 0))}`, waiting = [...jobs, ...clips.sounds.values()].filter((j) => !j.done).map((j) => j.clip.name);
       if (!unused.length) this.log("no unused clips");
       else if (remove) this.log(`deleted ${what}`);
       else this.log(`${what}, in ${join(this.work, "clips")}. Delete them with --clean --delete, unless another video file or a saved .mlt uses them`);
@@ -191,8 +229,7 @@ export class Run {
   /** Render the clips that need it and write the project. Returns its path. */
   async project(to = join(this.work, `${this.name}.mlt`), before?: (video: Video) => void): Promise<{ mlt: string; project: Project }> {
     try {
-      const { timeline, clips, jobs } = await this.#open(true);
-      before?.(timeline.video);
+      const { timeline, clips, jobs } = await this.#open(true, before);
       const current = jobs.filter((j) => j.done && !this.#forced(j.clip.name));
       if (jobs.length) this.log(`${current.length} of ${jobs.length} clips are current`);
       const draws = jobs.some((j) => j.clip.gpu && !current.includes(j));
@@ -222,19 +259,19 @@ export class Run {
   }
 
   /**
-   * The project for its sound only. Plugin clips have no sound, so they are not rendered, and media files that are not
+   * The project for its sound only. Plugin clips with a picture have no sound, so they are not rendered, and media files that are not
    * converted for the picture yet are read as they are.
    */
-  async #forSound<T>(use: (mlt: string, settings: RenderSettings) => Promise<T>): Promise<T> {
-    const { timeline } = await this.#open();
-    let project: Project;
+  async #forSound<T>(use: (mlt: string, settings: RenderSettings, picture: () => Promise<Element>) => Promise<T>): Promise<T> {
+    let timeline: Timeline, project: Project;
+    try { ({ timeline } = await this.#open(true, undefined, false)); } finally { await this.#free(); }
     try { project = await timeline.build({ lock: this.#gpu, dry: true }); } catch (e) {
       throw e instanceof UnknownLength ? new MeltorError(`${message(e)}. Until then the sound after it has no place: render it first, or give it a duration`) : e;
     }
     const mlt = await this.#write(project, join(this.work, `${this.name}.sound.mlt`));
     try {
       await this.#validate(mlt);
-      return await use(mlt, await withRange(mlt, this.#o.render ?? {}, this.#o.range));
+      return await use(mlt, await withRange(mlt, this.#o.render ?? {}, this.#o.range), async () => parseXml((await timeline.build({ lock: this.#gpu, dry: "names" })).toXml()));
     } finally { await rm(mlt, { force: true }); }
   }
 
@@ -246,7 +283,7 @@ export class Run {
   /** Write the picture of `old`, a finished render of this video, with the sound the video has now. Returns the new file. */
   async replaceSound(old: string): Promise<string> {
     const from = resolve(old), out = await replacementFile(this.file, from, this.#o);
-    await this.#forSound((mlt, settings) => replaceSound(this.engine, mlt, from, out, settings, this.work, this.log));
+    await this.#forSound(async (mlt, settings, picture) => replaceSound(this.engine, mlt, from, out, settings, this.work, this.log, await picture()));
     this.log(`done: ${out}`);
     return out;
   }

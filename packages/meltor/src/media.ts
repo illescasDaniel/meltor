@@ -35,6 +35,9 @@ export async function probe(engine: Engine, file: string): Promise<MediaInfo> {
   };
 }
 
+/** Sizes NVENC can encode as 4:2:0. */
+export const videoSize = (w: number, h: number): boolean => w % 2 === 0 && h % 2 === 0 && Math.min(w, h) >= 160 && Math.max(w, h) <= 8192;
+
 export async function countFrames(engine: Engine, file: string): Promise<number> {
   const r = await exec(engine.ffprobe, ["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", file]);
   const n = parseInt(r.stdout.toString(), 10);
@@ -73,7 +76,7 @@ const HEVC = (hlg: boolean) => ["-c:v", "hevc_nvenc", "-preset", "p6", "-rc", "v
 
 export interface Conversion {
   /** `matrix`: how to read a file that doesn't say its YUV matrix. */
-  source: Pick<ClipOutput, "color" | "alpha"> & { fps: number | Rate; matrix?: "bt709" | "smpte170m" };
+  source: Pick<ClipOutput, "color" | "alpha" | "intermediate"> & { fps: number | Rate; matrix?: "bt709" | "smpte170m" };
   video: VideoFormat;
   /** A file of the user's: take only this part of it, keep its sound, and go by its timestamps (it may have a variable rate). */
   part?: { from: number; frames: number };
@@ -83,7 +86,7 @@ const close = (a: Rate, b: Rate, tolerance: number) => Math.abs((a[0] * b[1]) / 
 
 /** Can the timeline use this file as it is? */
 export function fits({ source, video }: Conversion): boolean {
-  return source.color === video.color && !source.matrix && !source.alpha && close(rate(source.fps), video.fps, 1e-6);
+  return source.color === video.color && !source.matrix && !source.alpha && !source.intermediate && close(rate(source.fps), video.fps, 1e-6);
 }
 
 /**

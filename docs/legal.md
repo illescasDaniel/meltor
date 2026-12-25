@@ -12,7 +12,8 @@
 |---|---|---|
 | Meltor and its plugins | free ([MIT](../LICENSE), a small part GPL) | yours |
 | melty, the video engine | free (GPL) | yours |
-| Three.js, React, VHS | free (MIT) | yours |
+| Three.js, React, VHS, Manim | free (MIT) | yours |
+| VoxCPM2, the model of the voice plugin | free (Apache 2.0), with [rules for cloned voices](#cloned-voices) | yours |
 | Blender | free (GPL) | yours |
 | **Remotion** | **free for some, paid for others**: [see below](#remotion) | yours |
 
@@ -48,16 +49,26 @@ Meltor contains no Remotion code. You install it yourself, and its licence is be
 
 Read it from Blender: [licence](https://www.blender.org/about/license/), [questions and answers](https://www.blender.org/support/faq/).
 
+## Cloned voices
+
+`meltor-plugin-voice` speaks in a voice cloned from a recording.
+
+- **Clone only your own voice, or one you have permission for.** A voice belongs to a person, and in many countries the law protects it. A recording that you may play is not a permission to clone who speaks in it.
+- **Say that the speech is made by AI**, in the video or its description. The [page of the model](https://huggingface.co/openbmb/VoxCPM2) asks for a clear label. YouTube and laws such as the EU's AI Act can ask for one too.
+- **Not for impersonation, fraud or disinformation.** The model's authors forbid that.
+- **To earn money:** allowed. The model and its code are under the Apache 2.0 licence, which puts no conditions on the sound.
+
 ## If you share more than the video
 
 | You share | What to do |
 |---|---|
 | the finished video | nothing |
-| your `video.ts`, or your Three.js, HTML or VHS scenes | nothing: your code, your choice |
+| your `video.ts`, or your Three.js, HTML, VHS or Manim scenes | nothing: your code, your choice |
 | Remotion scenes | the people who run them need to follow Remotion's licence themselves |
 | Blender scenes in TypeScript or Python | put them under the GPL |
 | a `.blend` file without scripts | nothing: your file, your choice |
 | Meltor, or a changed version | keep the text of its [MIT licence](../LICENSE) with it |
+| a project with the recording of a voice | ask the person first: with it, anyone can clone the voice |
 | `meltor-plugin-blender`, or a changed version | the same, and its Python script stays under the [GPL](../packages/meltor-plugin-blender/python/LICENSE), with its source |
 | melty or Blender themselves, for example inside your own product | follow the GPL: include its text and offer the source code |
 
@@ -72,6 +83,9 @@ Meltor writes AV1 video and Opus sound, formats that were made to be used withou
 - **The browser** that draws the scenes, `chrome-headless-shell`, is downloaded from Google and comes with its own licence file. For Remotion scenes, Remotion downloads its own build of it from its servers.
 - **Remotion** is installed by the user. None of its code is here.
 - **Blender** is installed by the user. None of its code is here, and the types in `bpy.ts` hold names and signatures but not Blender's descriptions. The files that use Blender's API are under the licence that Blender asks for, GPL-2.0-or-later: the plugin's script that runs inside Blender (`python/meltor_blender.py`), the one that writes the types (`scripts/bpy-types.py`) and two scenes, `wave.ts` in the demo and `glass.ts` in the website's film. The plugin's TypeScript code runs outside Blender, as a separate program, and is MIT. That is our reading: Blender's pages don't describe this case.
+- **Manim** is installed by the user. None of its code is here. It is MIT ([3Blue1Brown and the Manim Community Developers](https://github.com/ManimCommunity/manim/blob/main/LICENSE.community), read on 2026-12-25), so `python/meltor_manim.py`, which runs inside it, and scenes that import it can have any licence. LaTeX and FFmpeg, which it can use, are separate programs of the user's.
+
+- **The voice plugin** has none of the programs and models it uses. Its setup downloads them to the user's computer from their authors: Python and packages from PyPI, among them [VoxCPM](https://github.com/OpenBMB/VoxCPM) (Apache 2.0), [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT), PyTorch (BSD) and NVIDIA's CUDA libraries (NVIDIA's own licence); [uv](https://github.com/astral-sh/uv) (MIT or Apache 2.0); and the weights of VoxCPM2 (Apache 2.0) and Whisper small (MIT) from Hugging Face, read on 2026-12-25. The voice in `examples/voice` is made up: the model drew it from a description. The voice on the website is Daniel's, with Daniel's permission.
 
 The rule behind the separate programs: the licence of a program does [not cover what it produces](https://www.gnu.org/licenses/gpl-faq.html#WhatCaseIsOutputGPL), and programs that talk through pipes and command lines are [normally separate works](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation).
 
