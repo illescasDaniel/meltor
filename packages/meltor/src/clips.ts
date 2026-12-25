@@ -8,16 +8,17 @@
  */
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { type Clip, type ClipOutput, type ClipSource, type PlanContext, type RenderContext, type SoundClip, soundId, type SoundTiming, type VideoFormat, type Word } from "./clip.ts";
 import { type Engine, findBrowser } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import type { Lock } from "./lock.ts";
-import { type Conversion, blackBlocks, convert, countFrames, fits, probe } from "./media.ts";
+import { type Conversion, blackBlocks, convert, countFrames, fits, probe, videoSize } from "./media.ts";
 import { autoScenes, defaultMemoryMax, roomForScene } from "./melt.ts";
 import { isStopping, Turns } from "./process.ts";
+import { drawSvg } from "./svg-text.ts";
 import { type Rate, rate, short, toSeconds } from "./time.ts";
 
 /** Raise it when Meltor changes how finished clips look (codec, colour): every clip is then rendered again. */
@@ -93,6 +94,8 @@ export class Clips {
   readonly sounds = new Map<string, SoundJob>();
   /** Converted media files that were asked for, without their extension. */
   readonly #media = new Set<string>();
+  /** SVG files that are drawn already. */
+  readonly #svgs = new Map<string, string>();
   /** One conversion at a time: each holds gigabytes of frames. */
   readonly #converting = new Turns(1);
 
@@ -341,7 +344,7 @@ export class Clips {
   }
 
   /** Convert one part of a media file of the user's to the video's colour, once. */
-  async media(path: string, source: Conversion["source"], from: number, frames: number, lock: () => Promise<Lock>, dry: Dry = false, sound = false): Promise<string | undefined> {
+  async media(path: string, source: Conversion["source"], from: number, frames: number, lock: () => Promise<Lock>, dry: Dry = false, sound = false, shown = path): Promise<string | undefined> {
     const { engine, video, log } = this.#o;
     // The last one: files with sound that were converted before Meltor cut it by its timestamps are converted again.
     const key = sha(JSON.stringify([RECIPE, await this.#hash(path), source, video, from, frames, ...(sound ? ["sound 2"] : [])])).slice(0, 16);
@@ -352,7 +355,7 @@ export class Clips {
     if (dry) return dry === "names" ? out : undefined;
     await mkdir(this.#dir, { recursive: true });
     await lock();
-    log(`converting ${relative(this.#o.dir, path)} (${source.color.toUpperCase()}, ${frames === 1 ? "one frame" : `${short(toSeconds(frames, video.fps))} s`}) for the ${video.color.toUpperCase()} video`);
+    log(`converting ${relative(this.#o.dir, shown)} (${source.color.toUpperCase()}, ${frames === 1 ? "one frame" : `${short(toSeconds(frames, video.fps))} s`}) for the ${video.color.toUpperCase()} video`);
     const part = `${base}.part.mov`;
     await convert(engine, path, part, { source, video, part: { from: toSeconds(from, video.fps), frames } });
     const got = await countFrames(engine, part);
@@ -361,6 +364,21 @@ export class Clips {
     const done: Record_ = { state: "ok", name: basename(path), inputs: {}, output: { ...video, color: video.color }, frames: got, size: (await stat(out)).size };
     await writeFile(record, JSON.stringify(done, null, 1));
     return out;
+  }
+
+  /** An SVG file as a clip of one frame. It is drawn every time, because its picture also depends on the system's fonts and on other files. */
+  async svg(path: string, lock: () => Promise<Lock>, dry: Dry = false): Promise<string> {
+    const known = this.#svgs.get(path);
+    if (known) return known;
+    const { engine, work, video, log } = this.#o;
+    await mkdir(work, { recursive: true });
+    const dir = await mkdtemp(join(work, "svg-"));
+    try {
+      const { png, width, height, opaque } = await drawSvg(engine, path, dir, log);
+      const file = (await this.media(png, { color: "sdr", alpha: !opaque || !videoSize(width, height), fps: video.fps }, 0, 1, lock, dry, false, path))!;
+      if (!dry) this.#svgs.set(path, file);
+      return file;
+    } finally { await rm(dir, { recursive: true, force: true }); }
   }
 
   /**

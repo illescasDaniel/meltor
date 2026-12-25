@@ -45,7 +45,7 @@ function pattern(o: Partial<Clip> & { source?: string; frames?: number; options?
 }
 
 /** Like `meltor video.ts --mlt`, without the checks of the finished project. */
-async function run(build: Build, { force = false, dry = false, color = "sdr" as "sdr" | "hlg", scenes = undefined as number | undefined } = {}): Promise<{ jobs: Job[];  project: Project; rendered: string[]; why: string[]; log: string[]; clips: Clips }> {
+async function run(build: Build, { force = false, dry = false as boolean | "names", color = "sdr" as "sdr" | "hlg", scenes = undefined as number | undefined } = {}): Promise<{ jobs: Job[];  project: Project; rendered: string[]; why: string[]; log: string[]; clips: Clips }> {
   const v = await video({ size: [320, 180], fps: 30, color }, build).load(), log: string[] = [];
   renders = [];
   const clips = new Clips({ engine: engine!, dir, work: join(dir, ".meltor"), video: v.format, scenes, log: (l) => log.push(l) });
@@ -101,6 +101,21 @@ test("a converted clip of a detailed picture is not held to the bitrate of NVENC
   await convert(engine!, noise, out, { source: { color: "sdr", alpha: false, fps: [60, 1] }, video: { width: 640, height: 360, fps: [60, 1], color: "hlg" } });
   // One second. The level of this size allows a few Mbit; this noise takes far more.
   assert.ok((await stat(out)).size > 3e6, `${(await stat(out)).size} bytes`);
+});
+
+test("in an HLG video an SVG file becomes a clip, in an SDR one MLT reads it", { skip }, async (t) => {
+  await fresh(t);
+  await writeFile(join(dir, "card.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="20" fill="#fff"/></svg>`); // transparent: converted without a graphics card
+  const build: Build = (v) => { v.track("a").add("card.svg", { duration: 1 }).add("card.svg", { duration: 1 }); }, resource = (p: Project) => [...p.toXml().matchAll(/name="resource">([^<]*card[^<]*)</g)].map((m) => basename(m[1]!));
+  const hlg = await run(build, { color: "hlg" });
+  assert.match(resource(hlg.project).join(), /^(card\.svg\.png-[0-9a-f]{16}\.mov),\1$/);
+  assert.equal(hlg.log.filter((l) => l.startsWith("converting card.svg (SDR, one frame)")).length, 1, hlg.log.join("\n"));
+  assert.deepEqual((await run(build, { color: "hlg" })).log, []);
+  assert.deepEqual((await readdir(join(dir, ".meltor"))), ["clips"]);
+  for (const o of [{}, { color: "hlg" as const, dry: true }]) assert.deepEqual(resource((await run(build, o)).project), ["card.svg", "card.svg"]);
+  // The same names without the finished files, for --replace-sound.
+  await rm(join(dir, ".meltor/clips"), { recursive: true });
+  assert.deepEqual(resource((await run(build, { color: "hlg", dry: "names" })).project), resource(hlg.project));
 });
 
 test("a file that is only a step on the way is always encoded, others that fit are kept", { skip }, async (t) => {

@@ -31,6 +31,7 @@ What was tested, with numbers: [evaluation.md](evaluation.md).
 - Manim clips are SDR and drawn on the processor. Tried with Manim 0.18.1, 0.19.0, 0.20.1 and 0.22.1; 0.30, an alpha now, is refused.
 - The voice plugin follows the pace of its recording and can't be told to speak slower. It was tried in English, with one graphics card. Its check hears wrong or missing words, not a strange tone: listen before you publish.
 - VHS needs an FFmpeg with x264 on `PATH`, which the engine's is not. Everything else uses the engine's.
-- SVG images are read by MLT itself: at the bottom of an HLG video they shift the colours of the layers above.
+- A transparent image or clip in an HLG video shifts the colours of the layers above it where nothing else is below it. Put something opaque at the bottom, such as a black image.
+- Text in an SVG image needs fontconfig (`fc-match`, `fc-list`) and a font on the system; without them there is a warning. The engine's Qt has no fontconfig, so a render reads a copy of the file with the fonts that Meltor chose (`svg-text.ts`). A letter that no font has is an empty box, with a warning. Emoji are drawn in colour, but the engine leaves them out in rotated or skewed text; Meltor warns when a file has both.
 - Saturated colours in transparent clips are up to about 2.5 % off in an HLG video (pure red 670 instead of 689 of 1023).
 - Not tried: other NVIDIA cards than an RTX 4070 laptop, other distributions than CachyOS, a machine without systemd.
