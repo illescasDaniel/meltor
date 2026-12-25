@@ -14,6 +14,7 @@
 | melty, the video engine | free (GPL) | yours |
 | Three.js, React, VHS, Manim | free (MIT) | yours |
 | VoxCPM2, the model of the voice plugin | free (Apache 2.0), with [rules for cloned voices](#cloned-voices) | yours |
+| Cohere Transcribe 2, the model of the captions plugin | free (Apache 2.0) | yours |
 | Blender | free (GPL) | yours |
 | **Remotion** | **free for some, paid for others**: [see below](#remotion) | yours |
 
@@ -86,6 +87,7 @@ Meltor writes AV1 video and Opus sound, formats that were made to be used withou
 - **Manim** is installed by the user. None of its code is here. It is MIT ([3Blue1Brown and the Manim Community Developers](https://github.com/ManimCommunity/manim/blob/main/LICENSE.community), read on 2026-12-25), so `python/meltor_manim.py`, which runs inside it, and scenes that import it can have any licence. LaTeX and FFmpeg, which it can use, are separate programs of the user's.
 
 - **The voice plugin** has none of the programs and models it uses. Its setup downloads them to the user's computer from their authors: Python and packages from PyPI, among them [VoxCPM](https://github.com/OpenBMB/VoxCPM) (Apache 2.0), [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT), PyTorch (BSD) and NVIDIA's CUDA libraries (NVIDIA's own licence); [uv](https://github.com/astral-sh/uv) (MIT or Apache 2.0); and the weights of VoxCPM2 (Apache 2.0) and Whisper small (MIT) from Hugging Face, read on 2026-12-25. The voice in `examples/voice` is made up: the model drew it from a description. The voice on the website is Daniel's, with Daniel's permission.
+- **The captions plugin** has no model in it. Its setup downloads the weights of [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (Apache 2.0) from Hugging Face, converted for [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT), which npm installs. The font of its styles, [Archivo](https://github.com/Omnibus-Type/Archivo), is under the OFL 1.1.
 
 The rule behind the separate programs: the licence of a program does [not cover what it produces](https://www.gnu.org/licenses/gpl-faq.html#WhatCaseIsOutputGPL), and programs that talk through pipes and command lines are [normally separate works](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation).
 

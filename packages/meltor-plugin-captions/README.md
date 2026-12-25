@@ -4,6 +4,7 @@ Word-by-word captions for a [Meltor](https://www.npmjs.com/package/@danielxir96/
 
 ```bash
 npm install meltor-plugin-captions
+npx meltor-plugin-captions setup      # the speech model, 2.4 GB: shows the size and asks first
 ```
 
 ```ts
@@ -19,6 +20,18 @@ export default video({ size: "4k" }, (v) => {
 ```
 
 `captions()` gets the same cuts as `v.voice()`, or one file that starts at second 0. Each recording is heard once and whole, so a cut can move without listening again, and a word that a cut leaves out is not shown.
+
+## A voice that Meltor made
+
+A sentence of [meltor-plugin-voice](../meltor-plugin-voice/README.md) comes with the times of its words. `captions()` takes them from `v.timing()`: nothing listens, and no speech model is needed.
+
+```ts
+const line = me.say("Prices fell in May, and stayed low.");
+v.audio("voice").add(line, { start: 2 });
+v.track("captions").add(captions(v.timing(line)), { start: 2 });
+```
+
+Here `names` still changes words, and there is no word file to correct. An `srt` file would count from the start of the sentence.
 
 ## Correct the words
 
@@ -56,7 +69,7 @@ const { words } = await listen(["takes/hello.mov"]);   // [[{ text, start, end }
 
 ## The speech model
 
-[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (Apache-2.0), run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT) with Vulkan or on the processor; no Python. The first use downloads it into Meltor's data folder.
+[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (Apache-2.0), run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT) with Vulkan or on the processor; no Python. `setup` downloads the large one from Hugging Face into Meltor's data folder and checks its sha256, `setup --small` the small one, and `npx meltor-plugin-captions remove` deletes them. For a script or an AI agent, `--yes` answers the question; ask the owner of the computer first.
 
 | | Download | Memory | A minute of sound on an RTX 4070 laptop | without its graphics card |
 |---|---|---|---|---|

@@ -3,9 +3,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rename as move, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Clip, MeltorError, type PlanContext } from "@danielxir96/meltor";
+import { type Clip, MeltorError, type PlanContext, type Timing } from "@danielxir96/meltor";
 import { html } from "meltor-plugin-html";
-import { listen, type ModelName } from "./listen.ts";
+import { listen } from "./listen.ts";
+import { installed, type ModelName } from "./setup.ts";
 import { type Card, type Cut, cards, changes, onTimeline, readWords, rename, srt, type Word, writeWords } from "./words.ts";
 
 export type { Card, Cut, Word } from "./words.ts";
@@ -38,10 +39,15 @@ export interface CaptionOptions {
   name?: string;
 }
 
-/** `voice`: a file that starts at second 0, or the cuts that `v.voice()` gets. */
-export function captions(voice: string | readonly Cut[], options: CaptionOptions = {}): Clip {
-  const cuts = typeof voice === "string" ? [{ path: voice, duration: Infinity }] : voice;
-  if (!cuts.length) throw new MeltorError("captions(): there are no cuts");
+/**
+ * `voice`: a file that starts at second 0, the cuts that `v.voice()` gets, or `v.timing(clip)` of a sentence that a plugin speaks.
+ * The words of the last one are known, so nothing listens and no word file is written: `start` in add() is the sentence's own.
+ */
+export function captions(voice: string | readonly Cut[] | Pick<Timing, "words" | "duration">, options: CaptionOptions = {}): Clip {
+  const made = typeof voice === "object" && "words" in voice ? voice : undefined;
+  if (made && !made.words.length) throw new MeltorError("captions(): the plugin that makes this sound gives no times of its words");
+  const cuts: readonly Cut[] = typeof voice === "string" ? [{ path: voice, duration: Infinity }] : made ? [] : voice as readonly Cut[];
+  if (!made && !cuts.length) throw new MeltorError("captions(): there are no cuts");
   const { style, color, size = 1, position, names = {}, language, srt: srtFile, folder = "captions", model, name = "captions" } = options;
   if (position !== undefined && !(position >= 0 && position <= 1)) throw new MeltorError(`captions(): position is ${position}, not a number from 0 (top) to 1 (bottom)`);
   const own = style !== undefined && !(style in STYLES), PAGE = fileURLToPath(new URL("../page/captions.html", import.meta.url));
@@ -52,6 +58,7 @@ export function captions(voice: string | readonly Cut[], options: CaptionOptions
   if (twice) throw new MeltorError(`captions(): ${twice.join(" and ")} would share a file for their words. Give one another name`);
 
   const read = (ctx: PlanContext): Word[] => {
+    if (made) return rename(made.words, names);
     const words = new Map(paths.map((p) => { const f = wordFile(ctx, p); return [p, rename(readWords(readFileSync(f, "utf8"), relative(ctx.dir, f)), names)]; }));
     return onTimeline(cuts, (p) => words.get(p)!);
   };
@@ -64,18 +71,19 @@ export function captions(voice: string | readonly Cut[], options: CaptionOptions
     const { rules: _, ...props } = ctx ? look(ctx) : { rules: undefined };
     return html(own ? style : PAGE, { name, alpha: true, ...(own ? {} : { assets: [] }), props: { ...props, cards: shown, ...(times ? { times } : {}) } });
   };
-  const made = (ctx: PlanContext): Card[] => cards(read(ctx), look(ctx).rules);
+  const shownCards = (ctx: PlanContext): Card[] => cards(read(ctx), look(ctx).rules);
   const base = page();
 
   return {
     ...base,
     plugin: "meltor-plugin-captions 0.1.0",
     recipe: `meltor-plugin-captions 0.1.0, ${base.recipe}`,
-    options: { cuts, style, color, size, position, words: options.words, names },
+    options: { ...(made ? { spoken: made.words, duration: made.duration } : { cuts }), style, color, size, position, words: options.words, names },
     /** The first time, listen; then only the files with the words count. */
     async prepare(ctx, gpu) {
       const missing = paths.filter((p) => !existsSync(wordFile(ctx, p)));
       if (missing.length) {
+        installed(model ?? "large"); // before the wait for the graphics card
         await gpu();
         const heard = await listen(missing.map((p) => ctx.resolve(p)), { language, model, ffmpeg: ctx.engine.ffmpeg, log: ctx.log });
         for (const [i, p] of missing.entries()) await write(wordFile(ctx, p), writeWords(heard.words[i]!, { source: basename(p), model: heard.model }));
@@ -86,21 +94,21 @@ export function captions(voice: string | readonly Cut[], options: CaptionOptions
     inputs: async (ctx) => [...await base.inputs(ctx), ...paths.map((p) => { const f = wordFile(ctx, p); return existsSync(f) ? f : ctx.resolve(p); })],
     output: (ctx) => {
       const { width, height, fps: [n, d] } = ctx.video;
-      let end = 0;
+      let end = made?.duration ?? 0;
       for (const c of cuts) end = (c.start ?? end) + c.duration;
       const frames = Number.isFinite(end) ? Math.round((end * n) / d) : ctx.frames;
       if (!frames) throw new MeltorError("captions() of a whole file need a duration in add()");
       return { width, height, frames, color: "sdr", alpha: true };
     },
     async render(out, ctx) {
-      const shown = made(ctx);
+      const shown = shownCards(ctx);
       if (own) return page(ctx, shown).render(out, ctx); // it may move all the time
       // The styles here change only with a word, about three times a second: draw each picture once.
       const at = changes(shown, ctx.output.frames!, ctx.video.fps[0] / ctx.video.fps[1]);
       await page(ctx, shown, at.map((f) => (f * ctx.video.fps[1]) / ctx.video.fps[0])).render(out, Object.create(ctx, { output: { value: { ...ctx.output, frames: at.length } } }) as typeof ctx); // a copy would read ctx.frames, and then the length counts
       return { holds: at.map((f, i) => (at[i + 1] ?? ctx.output.frames!) - f) };
     },
-    still: (second, out, ctx) => page(ctx, made(ctx)).still!(second, out, ctx),
+    still: (second, out, ctx) => page(ctx, shownCards(ctx)).still!(second, out, ctx),
   };
 }
 

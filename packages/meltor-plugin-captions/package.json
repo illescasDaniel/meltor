@@ -45,13 +45,16 @@
       "default": "./dist/listen.js"
     }
   },
+  "bin": {
+    "meltor-plugin-captions": "dist/cli.js"
+  },
   "files": [
     "dist",
     "page",
     "!dist/.tsbuildinfo"
   ],
   "peerDependencies": {
-    "@danielxir96/meltor": "^0.1.0 || ^0.2.0"
+    "@danielxir96/meltor": "^0.2.6"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "6.0.0",
