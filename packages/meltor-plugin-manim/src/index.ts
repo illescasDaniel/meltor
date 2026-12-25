@@ -61,7 +61,7 @@ export function manim(path: string, options: ManimOptions = {}): Clip {
     },
     output: async (ctx) => {
       const s = scene(ctx);
-      return { width: s.width, height: s.height, frames: (await sceneInfo(ctx, s)).frames, color: "sdr", ...(s.alpha ? { alpha: true } : {}) };
+      return { width: s.width, height: s.height, frames: (await sceneInfo(ctx, s)).frames, color: "sdr", intermediate: true, ...(s.alpha ? { alpha: true } : {}) };
     },
     render: (out, ctx) => draw(ctx, scene(ctx), out),
     still: (second, out, ctx) => draw(ctx, scene(ctx), out, second),

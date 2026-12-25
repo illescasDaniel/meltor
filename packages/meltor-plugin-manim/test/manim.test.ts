@@ -79,7 +79,7 @@ describe("scenes", { concurrency: 4 }, () => {
   test("a transparent scene: exact length, exact colours, and the same pictures from any number of processes", { skip }, async () => {
     const path = await file("move.py", scene(`${SQUARE}s.set_fill("#336699", 0.5)\nself.add(s)\nself.play(s.animate(rate_func=linear).shift(RIGHT * 3), run_time=0.5)\nself.wait(0.5)`));
     const ctx = await output(manim(path, { alpha: true }));
-    assert.deepEqual(ctx.output, { width: 64, height: 36, frames: 30, color: "sdr", alpha: true, fps: [30, 1] });
+    assert.deepEqual(ctx.output, { width: 64, height: 36, frames: 30, color: "sdr", intermediate: true, alpha: true, fps: [30, 1] });
     const all = await film(manim(path, { alpha: true, processes: 1 }), "one.mov");
     assert.equal(all.length, 30);
     assert.deepEqual(pixel(all[0]!, 2, 2), [0, 0, 0, 0]);
@@ -98,12 +98,12 @@ describe("scenes", { concurrency: 4 }, () => {
     const clip = manim(await file("solid.py", scene('self.camera.background_color = "#19C3B1"\nself.wait(0.2)')));
     for (const color of ["sdr", "hlg"] as const) {
       const ctx = await output(clip, { ...VIDEO, color }), out = join(dir, `solid-${color}.mp4`);
-      assert.equal(ctx.output.color, "sdr");
+      assert.deepEqual([ctx.output.color, ctx.output.intermediate], ["sdr", true]);
       await clip.render(out, ctx);
       const { stdout } = await must("ffprobe", engine!.ffprobe, ["-v", "error", "-count_packets", "-show_entries", "stream=codec_name,pix_fmt,color_space,nb_read_packets", "-of", "json", out]);
-      const { color_space = "unknown", ...stream } = JSON.parse(stdout.toString()).streams[0];
-      assert.deepEqual([stream, color_space], [{ codec_name: "ffv1", pix_fmt: "yuv444p10le", nb_read_packets: "6" }, color === "hlg" ? "bt709" : "unknown"]);
-      const matrix = color === "hlg" ? "bt709" : "smpte170m", raw = await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-i", out, "-frames:v", "1", "-vf", `scale=in_color_matrix=${matrix}:in_range=tv,format=rgba`, "-f", "rawvideo", "-"]);
+      const { color_space, ...stream } = JSON.parse(stdout.toString()).streams[0];
+      assert.deepEqual([stream, color_space], [{ codec_name: "ffv1", pix_fmt: "yuv444p10le", nb_read_packets: "6" }, "bt709"]);
+      const raw = await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-i", out, "-frames:v", "1", "-vf", "scale=in_color_matrix=bt709:in_range=tv,format=rgba", "-f", "rawvideo", "-"]);
       assert.ok([0x19, 0xc3, 0xb1].every((x, i) => Math.abs(raw.stdout[i]! - x) <= 1), `${color}: ${[...raw.stdout.subarray(0, 3)]}`);
     }
   });

@@ -17,6 +17,11 @@ export interface ClipOutput {
   color: Color;
   /** The file has transparency (write ProRes 4444; Meltor stores it smaller). */
   alpha?: boolean;
+  /**
+   * What `render` writes is only a step on the way, lossless and large: Meltor always encodes the clip that it keeps, also
+   * when size, rate and colour are right already. Default: a file that fits is kept as it is.
+   */
+  intermediate?: boolean;
 }
 
 export interface PlanContext {

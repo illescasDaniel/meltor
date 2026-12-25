@@ -132,7 +132,7 @@ export async function draw(ctx: RenderContext, s: Scene, out: string, second?: n
       if (quarter > shown && quarter < 4) ctx.log(`${(shown = quarter) * 25} %`);
     }, 500);
     try {
-      const encoder = must("encoding the scene", engine.ffmpeg, ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", s.alpha ? "rgba" : "rgb0", "-s", `${s.width}x${s.height}`, "-framerate", `${n}/${d}`, "-i", pipe, ...codec(ctx), out], { signal: stop.signal }).catch(fail);
+      const encoder = must("encoding the scene", engine.ffmpeg, ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", s.alpha ? "rgba" : "rgb0", "-s", `${s.width}x${s.height}`, "-framerate", `${n}/${d}`, "-i", pipe, ...codec(s.alpha), out], { signal: stop.signal }).catch(fail);
       await Promise.all(turns.map((_, worker) => run(ctx, s, dir, { mode: "render", worker, workers, pipe, turns, frames }, stop.signal).catch(fail)));
       await close();
       await encoder;
@@ -145,11 +145,10 @@ export async function draw(ctx: RenderContext, s: Scene, out: string, second?: n
  * Lossless, and made on the processor: these clips don't hold the lock of the graphics card while they are drawn, and an
  * encoder on the card can fail when another program has filled its memory. Meltor makes the clip that it keeps from this file.
  */
-function codec({ output, video }: RenderContext): string[] {
+function codec(alpha: boolean): string[] {
   // The threads limit the memory for 4K frames.
-  if (output.alpha) return ["-vf", "setparams=color_primaries=bt709:color_trc=bt709", "-c:v", "png", "-pred", "sub", "-compression_level", "1", "-threads", "16", "-color_primaries", "bt709", "-color_trc", "bt709"];
-  // In an SDR video Meltor would keep a Rec.709 file as it is. It converts one that doesn't name its YUV matrix, and reads that as BT.601.
-  const hlg = video.color === "hlg", [matrix, tags] = hlg ? ["bt709", ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]] : ["smpte170m", ["-colorspace", "unknown"]];
-  return ["-vf", `scale=out_color_matrix=${matrix}:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv444p10le${hlg ? "" : ",setparams=colorspace=unknown"}`,
-    "-c:v", "ffv1", "-level", "3", "-g", "1", "-slices", "24", "-coder", "rice", "-context", "0", "-threads", "16", ...tags, "-f", "matroska"];
+  if (alpha) return ["-vf", "setparams=color_primaries=bt709:color_trc=bt709", "-c:v", "png", "-pred", "sub", "-compression_level", "1", "-threads", "16", "-color_primaries", "bt709", "-color_trc", "bt709"];
+  return ["-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv444p10le",
+    "-c:v", "ffv1", "-level", "3", "-g", "1", "-slices", "24", "-coder", "rice", "-context", "0", "-threads", "16",
+    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-f", "matroska"];
 }

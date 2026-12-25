@@ -13,5 +13,5 @@
   "os": ["linux"],
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }, "./package.json": "./package.json" },
   "files": ["dist", "python/*.py", "!dist/.tsbuildinfo"],
-  "peerDependencies": { "@danielxir96/meltor": "^0.1.0 || ^0.2.0" }
+  "peerDependencies": { "@danielxir96/meltor": "^0.2.6" }
 }
