@@ -12,7 +12,7 @@
 |---|---|---|
 | Meltor and its plugins | free ([MIT](../LICENSE), a small part GPL) | yours |
 | melty, the video engine | free (GPL) | yours |
-| Three.js, React, VHS | free (MIT) | yours |
+| Three.js, React, VHS, Manim | free (MIT) | yours |
 | Blender | free (GPL) | yours |
 | **Remotion** | **free for some, paid for others**: [see below](#remotion) | yours |
 
@@ -53,7 +53,7 @@ Read it from Blender: [licence](https://www.blender.org/about/license/), [questi
 | You share | What to do |
 |---|---|
 | the finished video | nothing |
-| your `video.ts`, or your Three.js or VHS scenes | nothing: your code, your choice |
+| your `video.ts`, or your Three.js, VHS or Manim scenes | nothing: your code, your choice |
 | Remotion scenes | the people who run them need to follow Remotion's licence themselves |
 | Blender scenes in TypeScript or Python | put them under the GPL |
 | a `.blend` file without scripts | nothing: your file, your choice |
@@ -72,6 +72,7 @@ Meltor writes AV1 video and Opus sound, formats that were made to be used withou
 - **The browser** that draws the scenes, `chrome-headless-shell`, is downloaded from Google and comes with its own licence file. For Remotion scenes, Remotion downloads its own build of it from its servers.
 - **Remotion** is installed by the user. None of its code is here.
 - **Blender** is installed by the user. None of its code is here, and the types in `bpy.ts` hold names and signatures but not Blender's descriptions. The files that use Blender's API are under the licence that Blender asks for, GPL-2.0-or-later: the plugin's script that runs inside Blender (`python/meltor_blender.py`), the one that writes the types (`scripts/bpy-types.py`) and two scenes, `wave.ts` in the demo and `glass.ts` in the website's film. The plugin's TypeScript code runs outside Blender, as a separate program, and is MIT. That is our reading: Blender's pages don't describe this case.
+- **Manim** is installed by the user. None of its code is here. It is MIT ([3Blue1Brown and the Manim Community Developers](https://github.com/ManimCommunity/manim/blob/main/LICENSE.community), read on 2026-12-25), so `python/meltor_manim.py`, which runs inside it, and scenes that import it can have any licence. LaTeX and FFmpeg, which it can use, are separate programs of the user's.
 
 The rule behind the separate programs: the licence of a program does [not cover what it produces](https://www.gnu.org/licenses/gpl-faq.html#WhatCaseIsOutputGPL), and programs that talk through pipes and command lines are [normally separate works](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation).
 

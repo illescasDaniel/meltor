@@ -1,0 +1,17 @@
+{
+  "name": "meltor-plugin-manim",
+  "version": "0.1.0",
+  "description": "Meltor plugin: Manim scenes, maths and explainer animations written in Python, as video clips",
+  "keywords": ["meltor", "meltor-plugin", "manim", "maths", "math", "latex", "python", "animation", "video"],
+  "license": "MIT",
+  "author": "Daniel Illescas Romero",
+  "repository": { "type": "git", "url": "git+https://github.com/illescasDaniel/meltor.git", "directory": "packages/meltor-plugin-manim" },
+  "homepage": "https://github.com/illescasDaniel/meltor/tree/main/packages/meltor-plugin-manim#readme",
+  "bugs": "https://github.com/illescasDaniel/meltor/issues",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "os": ["linux"],
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }, "./package.json": "./package.json" },
+  "files": ["dist", "python/*.py", "!dist/.tsbuildinfo"],
+  "peerDependencies": { "@danielxir96/meltor": "^0.2.6" }
+}

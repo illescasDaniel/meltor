@@ -12,8 +12,9 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
   - `browser/` shared by the plugins that draw scenes (`@danielxir96/meltor/browser`): bundling, Chrome over its debugging pipe, the graphics-card check, `SceneFile`.
 - `packages/meltor-plugin-{remotion,threejs,vhs}/` one function each.
 - `packages/meltor-plugin-blender/` `render.ts` starts Blender with `python/meltor_blender.py` and, for a TypeScript scene, a Node process (`runner.ts`) whose `bpy` (`bridge.ts`) is a proxy that waits for Blender over two FIFOs. `src/bpy.ts` is generated: `scripts/bpy-types.py` says how. Its tests need Blender. Files that use Blender's API (`bpy`), scenes too, are GPL-2.0-or-later and say so in their first line; the rest is MIT ([why](docs/legal.md#blender)).
+- `packages/meltor-plugin-manim/` `render.ts` starts `manim render python/meltor_manim.py`: once to learn a scene's length and files, then in several processes that take turns to write raw frames into one FIFO. The script replaces methods of Manim's Cairo renderer (0.18 to 0.22; 0.30 is built differently). Its tests need Manim (`MELTOR_MANIM`).
 - `docs/` options, plugins, tests; `assets/` pictures of the README; `scripts/npm-docs.mjs` copies the README and the documentation into the npm package.
-- `examples/demo/` all plugins in one video, with generated media (`node make-media.ts`).
+- `examples/demo/` all plugins but Manim in one video, with generated media (`node make-media.ts`); `examples/manim/` Manim scenes, opaque and transparent.
 - `site/` the website, https://illescasdaniel.github.io/meltor/: `index.html` and `public/` by hand, `plugins.mjs` the plugins it shows, `film/` the film on it (made with Meltor), `build.mjs` puts it together in `_site/`.
 
 ## Work on it
@@ -40,7 +41,7 @@ npm run meltor -- examples/demo/video.ts --check
 ```bash
 npm run build && npm run site          # http://localhost:4173
 (cd site/film && node make-music.ts)   # once: the film's music
-npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a change in site/film; needs an FFmpeg with x264 and SVT-AV1
+npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a change in site/film; needs an FFmpeg with x264 and SVT-AV1, and Blender, VHS and Manim for the shots
 ```
 
 - The code panel, the timeline and `llms.txt` are made from `site/film/video.ts` and the documentation, so in `video.ts` every `.add(` stays on a line of its own, with a duration.
