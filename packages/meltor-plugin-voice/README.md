@@ -58,7 +58,7 @@ Two voices in one video are two calls of `voice()`.
 | VoxCPM2 | 5.0 GB | 5.0 GB |
 | Whisper small | 0.5 GB | 0.5 GB |
 
-- An NVIDIA card with about 4 GB of free memory. Without one it runs on the processor, more than ten times slower than the speech.
+- An NVIDIA card with about 4 GB of free memory, and about 11 GB of free RAM while it speaks. Without one it runs on the processor, more than ten times slower than the speech.
 - Linux on x86-64. No Python of your own is needed: `setup` brings one and changes nothing else on your computer.
 
 All versions are fixed and every file is checked by its sha256. If `setup` is interrupted, run it again: it goes on where it was. Everything is in `~/.local/share/meltor/voice` (with `MELTOR_HOME` in another folder, together with Meltor's engine), and `npx meltor-plugin-voice remove` deletes it. Models that are in Hugging Face's cache already are used from there and stay there. For a script or an AI agent, `--yes` answers the question; ask the owner of the computer first.

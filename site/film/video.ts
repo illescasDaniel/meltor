@@ -18,8 +18,8 @@ const page = html("./scenes/page.html", fonts);
 const frames = remotion("./scenes/frames.tsx", fonts);
 const check = vhs("./scenes/check.tape");
 const me = voice(narrator);
-const nobody = me.say("Nobody recorded this. I typed it.", { name: "nobody" });
-const every = me.say("And the captions find every word by themselves.", { name: "every-word" });
+const nobody = me.say("Nobody recorded this. I typed it.", { name: "nobody", seed: 3 });
+const every = me.say("And the captions find every word by themselves.", { name: "every", seed: 6 });
 
 export default video({ size: "4k", fps: 60 }, (v) => {
   // These two shots know when each word is said.
