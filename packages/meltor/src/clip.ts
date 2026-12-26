@@ -17,6 +17,11 @@ export interface ClipOutput {
   color: Color;
   /** The file has transparency (write ProRes 4444; Meltor stores it smaller). */
   alpha?: boolean;
+  /**
+   * What `render` writes is only a step on the way, lossless and large: Meltor always encodes the clip that it keeps, also
+   * when size, rate and colour are right already. Default: a file that fits is kept as it is.
+   */
+  intermediate?: boolean;
 }
 
 export interface PlanContext {
@@ -39,7 +44,8 @@ export interface RenderContext extends PlanContext {
   output: ClipOutput & { fps: number | Rate };
 }
 
-export interface Clip {
+/** What clips with a picture and clips with sound have in common: what decides if one has to be made again. */
+export interface ClipSource {
   /** Short name for messages and file names, e.g. the scene's file name without its extension. */
   name: string;
   /** The plugin's name and version. Without a `recipe`, another version renders the clip again. */
@@ -48,25 +54,63 @@ export interface Clip {
   recipe?: string;
   /** The file the clip is made from, for messages. */
   file: string;
-  /** Everything besides files that changes the picture (plugin options, props). Must survive JSON. */
+  /** Everything besides files that changes the result (plugin options, props). Must survive JSON. */
   options?: unknown;
   /** Every file or folder that decides if the clip must render again. Absolute paths, or relative to the video file. */
   inputs(ctx: PlanContext): Promise<string[]> | string[];
-  /** Size, length and colour of what render() writes. Asked only when the clip has to be rendered. */
-  output: ClipOutput | ((ctx: PlanContext) => Promise<ClipOutput> | ClipOutput);
   /** Uses the graphics card: Meltor runs these under a lock other programs can take too, and at most two at a time. */
   gpu: boolean;
+}
+
+export interface Clip extends ClipSource {
+  /**
+   * Make files that the clip needs before Meltor looks at its inputs, such as the words of a recording. Called before a render and
+   * stills, not with --check, and each time: return at once if there is nothing to do. `gpu()` waits for the graphics card.
+   */
+  prepare?(ctx: PlanContext, gpu: () => Promise<void>): Promise<void>;
+  /** Size, length and colour of what render() writes. Asked only when the clip has to be rendered. */
+  output: ClipOutput | ((ctx: PlanContext) => Promise<ClipOutput> | ClipOutput);
   /** `render` may run next to that of another clip with `parallel`, of another scene file. Only for clips with `gpu`. */
   parallel?: boolean;
   /** false: the frames are not browser screenshots, so don't look for the black blocks a missing browser tile leaves. */
   tiles?: boolean;
   /** The black areas in this clip are real picture: skip that check. */
   allowBlack?: boolean;
-  /** Write the whole clip to `out` (.mp4, or .mov with alpha). */
-  render(out: string, ctx: RenderContext): Promise<void>;
+  /**
+   * Write the whole clip to `out` (.mp4, or .mov with alpha). A clip with alpha that stands still most of the time can write each
+   * different picture once and answer with `holds`: for how many frames each of them stays. They add up to the clip's length.
+   */
+  render(out: string, ctx: RenderContext): Promise<{ holds: readonly number[] } | void>;
   /** Write one frame as a PNG to `out`, in the clip's own size. */
   still?(second: number, out: string, ctx: RenderContext): Promise<void>;
 }
+
+/** A spoken word, in seconds from the start of its clip. */
+export interface Word { text: string; start: number; end: number }
+export interface SoundTiming { duration: number; words?: readonly Word[] }
+
+/** A clip that is only sound, such as a spoken sentence. It goes on an audio track or into voice(). */
+export interface SoundClip extends ClipSource {
+  kind: "sound";
+  /** A guess of its length, and of the times of its words: `--check` and v.timing() go by it until the clip is made. */
+  estimate: SoundTiming;
+  /** Clips with the same maker are made in one call, so that a large model is loaded once. */
+  maker: SoundMaker;
+}
+
+export interface SoundPart {
+  clip: SoundClip;
+  /** Write a WAV here. */
+  out: string;
+  /** Call it when `out` is finished, with the times of its words if they are known. The clip is kept even if a later one fails. */
+  done(words?: readonly Word[]): Promise<void>;
+}
+export interface SoundMaker { make(parts: readonly SoundPart[], ctx: PlanContext): Promise<void> }
+
+export const isSoundClip = (x: unknown): x is SoundClip =>
+  typeof x === "object" && x !== null && (x as SoundClip).kind === "sound" && typeof (x as SoundClip).maker?.make === "function";
+/** The same for two clips that say the same thing: the build function makes new ones each time it runs. */
+export const soundId = (c: SoundClip): string => JSON.stringify([c.name, c.recipe ?? c.plugin, c.file, c.options ?? null]);
 
 export const isClip = (x: unknown): x is Clip =>
   typeof x === "object" && x !== null && typeof (x as Clip).render === "function" && typeof (x as Clip).name === "string";

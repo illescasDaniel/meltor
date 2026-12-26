@@ -1,5 +1,5 @@
 Set Shell "bash"
-Set FontSize 50
+Set FontSize 48
 Set LineHeight 1.3
 Set Padding 130
 Set TypingSpeed 28ms

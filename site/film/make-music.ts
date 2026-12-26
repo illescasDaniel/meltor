@@ -1,7 +1,7 @@
-// The film's music, made of sine waves, saws and noise: 120 beats per minute, 34 seconds. Writes media/music.wav.
+// The film's music, made of sine waves, saws and noise: 120 beats per minute, 50 seconds. Writes media/music.wav.
 import { mkdirSync, writeFileSync } from "node:fs";
 
-const RATE = 48000, LENGTH = 34, N = RATE * LENGTH, BEAT = 0.5;
+const RATE = 48000, LENGTH = 50, N = RATE * LENGTH, BEAT = 0.5;
 const L = new Float32Array(N), R = new Float32Array(N), wetL = new Float32Array(N), wetR = new Float32Array(N);
 let seed = 7;
 const noise = () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x3fffffff - 1; };
@@ -40,8 +40,8 @@ const boom = (at: number) => play(at, 2.4, 0.8, 0, 0.4, (t) => Math.sin(TAU * (3
 const rise = (at: number, length: number) => { let a = 0; play(at, length, 0.3, 0, 0.5, (t) => { const k = t / length; a += (0.02 + 0.5 * k * k) * (noise() - a); return a * k * k; }); };
 
 const CHORDS = [[57, 60, 64, 71], [53, 57, 60, 67], [48, 55, 64, 71], [55, 59, 62, 69]]; // Am9, Fmaj9, Cmaj7, G9
-for (let bar = 0; bar < 17; bar++) {
-  const at = bar * 2, chord = CHORDS[(bar < 12 ? bar : bar - 2) % 4]!, intro = bar < 2, wall = bar >= 12 && bar < 15, end = bar >= 15;
+for (let bar = 0; bar < 25; bar++) {
+  const at = bar * 2, chord = CHORDS[bar % 4]!, intro = bar < 2, speech = bar >= 12 && bar < 16, wall = bar >= 20 && bar < 23, end = bar >= 23;
   for (const [i, note] of chord.entries()) { // the pad, quieter under every kick
     const s = saws([hz(note), hz(note) * 1.006, hz(note) * 0.995], (t) => (intro ? 300 + 450 * (bar + t / 2) : 1100 + 500 * Math.sin(t)));
     play(at, 2.15, 0.17, (i - 1.5) * 0.45, 0.5, (t) => s(t) * Math.min(1, t * 12, (2.15 - t) * 7) * (intro || end ? 1 : 0.35 + 0.65 * Math.min(1, (t % BEAT) * 3.2)));
@@ -53,17 +53,18 @@ for (let bar = 0; bar < 17; bar++) {
   }
   if (!intro && !end) for (let b = 0; b < 4; b++) {
     kick(at + b * BEAT);
+    if (speech) continue; // only what doesn't cover the words
     if (b % 2) clap(at + b * BEAT);
     hat(at + b * BEAT + 0.25, 0.3, 0.25);
     if (bar > 3) { hat(at + b * BEAT + 0.125, 0.12, -0.35); hat(at + b * BEAT + 0.375, 0.16, 0.4); }
   }
-  if (bar > 0) for (let s = 0; s < 16; s++) if (([0, 3, 6, 8, 10, 11, 14].includes(s) || (wall && s % 2 === 0)) && !(end && s > 8)) {
+  if (bar > 0 && !speech) for (let s = 0; s < 16; s++) if (([0, 3, 6, 8, 10, 11, 14].includes(s) || (wall && s % 2 === 0)) && !(end && s > 8)) {
     pluck(at + s * 0.125, chord[(s * 3 + bar) % 4]! + 12 + (s % 5 === 3 ? 12 : 0), intro ? 0.15 : 0.24, Math.sin(s * 1.9) * 0.6);
   }
 }
-for (const at of [0, 4, 8, 12, 16, 20, 24, 30]) boom(at);
-kick(30, 0.9);
-rise(2, 2); rise(22.5, 1.5); rise(28.5, 1.5);
+for (const at of [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 46]) boom(at);
+kick(46, 0.9);
+rise(2, 2); rise(38.5, 1.5); rise(44.5, 1.5);
 
 /** A small room: four combs, then two all-passes. */
 function room(x: Float32Array, shift: number): Float32Array {

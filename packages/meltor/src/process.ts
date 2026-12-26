@@ -20,6 +20,8 @@ export function start(program: string, args: readonly string[], options: SpawnOp
 
 /** For when Meltor itself is stopped: a render that goes on alone would keep the graphics card busy. No program starts after this. */
 export function stopAll(): void { stopping = true; for (const p of running) p.kill(); }
+/** stopAll() doesn't end this one any more. */
+export function leave(p: ChildProcess): void { running.delete(p); }
 export const isStopping = (): boolean => stopping;
 
 /** Run a program to its end and collect what it prints. Never throws for a non-zero exit code. */

@@ -1,13 +1,13 @@
 /** From the description of a video to an MLT project: finds files, asks lengths, converts colours, checks the timing. */
 import { existsSync } from "node:fs";
 import { extname, resolve } from "node:path";
-import type { Clip, ClipOutput } from "./clip.ts";
-import type { Clips, Job } from "./clips.ts";
+import { type Clip, type ClipOutput, isSoundClip, type SoundClip, soundId } from "./clip.ts";
+import type { Clips, Dry, Job, SoundJob } from "./clips.ts";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
-import { fade, type Filter, graphicsWhite, rect, volume } from "./filters.ts";
+import { fade, type Filter, rect, volume } from "./filters.ts";
 import type { Lock } from "./lock.ts";
-import { type MediaInfo, probe } from "./media.ts";
+import { type MediaInfo, probe, videoSize } from "./media.ts";
 import { each } from "./process.ts";
 import { type Cut, type Entry, Project } from "./project.ts";
 import { roundEven, short, toFrames, toSeconds } from "./time.ts";
@@ -25,7 +25,7 @@ export interface Still {
   /** A file with the frame `at` of a clip that is not rendered; undefined if it can't give one. */
   picture(job: Job, output: ClipOutput, at: number): Promise<string | undefined>;
 }
-interface BuildOptions { lock: () => Promise<Lock>; dry?: boolean; still?: Still }
+interface BuildOptions { lock: () => Promise<Lock>; dry?: Dry; still?: Still }
 interface Span { start: number; from: number; frames: number }
 
 export class Timeline {
@@ -44,15 +44,15 @@ export class Timeline {
   #where = (p: Placement): string => `track "${p.track}", clip ${p.index + 1}${p.options.start === undefined ? "" : ` at ${short(p.options.start)} s`}`;
 
   /** Find and read every source, and see which plugin clips need a render. */
-  async open(): Promise<void> {
+  async open(prepare?: () => Promise<Lock>): Promise<void> {
     const uses = new Map<string, string[]>(), placements = new Map<Clip, Placement[]>();
     const use = (path: string, where: string) => uses.set(this.#path(path), [...(uses.get(this.#path(path)) ?? []), where]);
     for (const t of this.video.tracks) {
       for (const p of t.items) {
         if (typeof p.source === "string") use(p.source, this.#where(p));
-        else placements.set(p.source, [...(placements.get(p.source) ?? []), p]);
+        else if (!isSoundClip(p.source)) placements.set(p.source, [...(placements.get(p.source) ?? []), p]);
       }
-      t.voice?.cuts.forEach((c, i) => use(c.path, `voice "${t.name}", cut ${i + 1}`));
+      t.voice?.cuts.forEach((c, i) => typeof c.path === "string" && use(c.path, `voice "${t.name}", cut ${i + 1}`));
     }
     const missing = [...uses].filter(([f]) => !existsSync(f));
     if (missing.length) throw new MeltorError(`${missing.length === 1 ? "a file is" : `${missing.length} files are`} missing:\n${missing.map(([f, w]) => `  ${f} (${w.slice(0, 3).join("; ")}${w.length > 3 ? "; ..." : ""})`).join("\n")}`);
@@ -60,8 +60,16 @@ export class Timeline {
     const { fps } = this.video.format;
     for (const [clip, all] of placements) {
       const ends = all.map((p) => (p.options.duration === undefined ? undefined : toFrames(p.options.from ?? 0, fps) + this.#frames(p.options.start ?? 0, p.options.duration)));
-      this.jobs.set(clip, await this.#clips.plan(clip, ends.includes(undefined) ? undefined : Math.max(...(ends as number[]))));
+      const frames = ends.includes(undefined) ? undefined : Math.max(...(ends as number[]));
+      if (prepare) await this.#clips.prepare(clip, frames, prepare);
+      this.jobs.set(clip, await this.#clips.plan(clip, frames));
     }
+  }
+
+  /** The file of a sound clip and its length: a guess while it isn't made, as in a check. */
+  #made(clip: SoundClip): { path: string; duration: number; job: SoundJob } {
+    const job = this.#clips.sounds.get(soundId(clip))!, { fps } = this.video.format;
+    return { job, path: job.done ? job.file : `${clip.name}-not-made.wav`, duration: toSeconds(toFrames((job.done?.timing ?? clip.estimate).duration, fps), fps) };
   }
 
   #frames(start: number, duration: number): number {
@@ -73,8 +81,8 @@ export class Timeline {
     const { format, title, tracks, gain } = this.video, { fps } = format;
     const project = new Project({ ...format, hlg: format.color === "hlg", ...(title === undefined ? {} : { title }) });
     project.gain = gain;
-    const heard = new Set([...tracks.filter((t) => t.kind === "audio").flatMap((t) => t.items.map((p) => this.#path(p.source as string))),
-      ...tracks.flatMap((t) => t.voice?.cuts.map((c) => this.#path(c.path)) ?? [])]);
+    const files = [...tracks.filter((t) => t.kind === "audio").flatMap((t) => t.items.map((p) => p.source)), ...tracks.flatMap((t) => t.voice?.cuts.map((c) => c.path) ?? [])];
+    const heard = new Set(files.filter((f) => typeof f === "string").map(this.#path));
     for (const t of tracks.toSorted((a, b) => Number(a.kind !== "video") - Number(b.kind !== "video"))) {
       if (t.voice) { this.#voice(project, t.voice); continue; }
       if (!t.items.length) continue;
@@ -92,7 +100,7 @@ export class Timeline {
         const what = `${this.#where(p)} (${source.name})`, other = placed.find((x) => start < x.end && x.start < start + frames);
         if (other) throw new MeltorError(`${what}: it is on screen from ${short(toSeconds(start, fps))} to ${short(toSeconds(start + frames, fps))} s, but ${other.what} on the same track is there from ${short(toSeconds(other.start, fps))} to ${short(toSeconds(other.end, fps))} s. Move it, or use another track`);
         const at = await source.place({ start, from, frames }, options);
-        project.add(track, { ...at, start, frames, filters: this.#filters(p, source.qimage), audio: this.#sound(p, t.kind === "audio", source.audio, heard), image: source.qimage });
+        project.add(track, { ...at, start, frames, filters: this.#filters(p), audio: this.#sound(p, t.kind === "audio", source.audio, heard), image: source.qimage });
         end = start + frames;
         placed.push({ start, end, what });
       }
@@ -106,10 +114,9 @@ export class Timeline {
     return has && (p.options.audio ?? !heard.has(this.#path(p.source as string)));
   }
 
-  #filters(p: Placement, qimage: boolean): Filter[] {
+  #filters(p: Placement): Filter[] {
     const o = p.options, f = typeof o.fade === "number" ? { in: o.fade, out: o.fade } : o.fade;
-    const auto = qimage && this.video.format.color === "hlg" && o.color !== "as-is";
-    return [...(auto ? [graphicsWhite()] : []), ...(o.rect ? [rect(o.rect)] : []), ...(o.filters ?? []),
+    return [...(o.rect ? [rect(o.rect)] : []), ...(o.filters ?? []),
       ...(f ? [fade(f.in ?? 0, f.out ?? 0)] : []), ...(o.volume ? [volume(o.volume)] : [])];
   }
 
@@ -120,6 +127,10 @@ export class Timeline {
     place(at: Span, options: BuildOptions): Promise<Pick<Entry, "path" | "from" | "sourceFrames">>;
   }> {
     const { format } = this.video, { fps } = format;
+    if (isSoundClip(p.source)) {
+      const { path, duration } = this.#made(p.source), frames = toFrames(duration, fps);
+      return { name: p.source.name, image: false, qimage: false, audio: true, frames, place: async ({ from }) => ({ path, from, sourceFrames: frames }) };
+    }
     if (typeof p.source !== "string") {
       const clip = p.source, job = this.jobs.get(clip)!, output = await this.#clips.describe(job), frames = job.done?.frames ?? (output.frames === undefined ? undefined : Math.round((output.frames * fps[0]) / fps[1] / ratio(output.fps)));
       if (frames === undefined && p.options.duration === undefined) throw new UnknownLength(`${this.#where(p)}: the length of clip "${clip.name}" is known only after it is rendered`);
@@ -130,7 +141,7 @@ export class Timeline {
           const k = still ? frameOf(still, at) : undefined, other = k === undefined ? undefined : await still!.picture(job, output, k);
           if (other) return { path: other, from: 0, sourceFrames: 1 };
           if (!dry) throw new MeltorError(`clip "${clip.name}" (${clip.file}) is not rendered`);
-          return { path: `${clip.name}-not-rendered.mp4`, from: at.from };
+          return { path: this.#clips.fileOf(job, output), from: at.from, ...(frames === undefined ? {} : { sourceFrames: frames }) };
         },
       };
     }
@@ -140,12 +151,13 @@ export class Timeline {
     const length = roundEven((info.duration * fps[0]) / fps[1]), hlg = format.color === "hlg";
     // movit takes images as Rec.709 pictures and changes the colours of everything above one at the bottom, so in an HLG
     // video they become one-frame clips.
-    const qimage = !audioTrack && v!.image && (p.options.color === "as-is" || !hlg || v!.codec === "svg");
+    const qimage = !audioTrack && v!.image && (p.options.color === "as-is" || !hlg);
     if (audioTrack || p.options.color === "as-is" || qimage) return { name, image: qimage, qimage, audio: info.audio, frames: length, place: async ({ from }) => ({ path, from, ...(qimage ? {} : { sourceFrames: length }) }) };
     if (v!.transfer === "smpte2084") throw new MeltorError(`${this.#where(p)} (${name}): it is HDR10 (PQ). Convert it to HLG first, or set color: "as-is" to use it without any conversion`);
+    if (v!.codec === "svg") return { name, image: true, qimage, audio: false, frames: Infinity, place: async (_, { lock, dry, still }) => ({ path: dry === true && !still ? path : await this.#clips.svg(path, lock, still ? false : dry), from: 0, sourceFrames: 1 }) };
     if (v!.image) {
       const source = { color: "sdr" as const, alpha: v!.alpha || !videoSize(v!.width, v!.height), fps };
-      return { name, image: true, qimage, audio: false, frames: Infinity, place: async (_, { lock, dry, still }) => ({ path: (await this.#clips.media(path, source, 0, 1, lock, dry && !still)) ?? path, from: 0, sourceFrames: 1 }) };
+      return { name, image: true, qimage, audio: false, frames: Infinity, place: async (_, { lock, dry, still }) => ({ path: (await this.#clips.media(path, source, 0, 1, lock, !still && dry)) ?? path, from: 0, sourceFrames: 1 }) };
     }
     const source = { color: v!.transfer === "arib-std-b67" ? "hlg" as const : "sdr" as const, alpha: v!.alpha, fps: v!.fps, ...(v!.matrix === "unknown" ? { matrix: v!.height < 720 ? "smpte170m" as const : "bt709" as const } : {}) };
     if (source.color === "hlg" && !hlg) throw new MeltorError(`${this.#where(p)} (${name}): it is HLG but the video is SDR. Set color: "hlg" in video(), or color: "as-is" on the clip`);
@@ -155,7 +167,7 @@ export class Timeline {
       place: async (at, { lock, dry, still }) => {
         if (!convert) return { path, from: at.from, sourceFrames: length };
         const k = still && frameOf(still, at), [from, frames] = k === undefined ? [at.from, Math.min(at.frames, Math.max(1, length - at.from))] : [Math.min(k, length - 1), 1];
-        const converted = await this.#clips.media(path, source, from, frames, lock, dry && k === undefined, info.audio);
+        const converted = await this.#clips.media(path, source, from, frames, lock, k === undefined && dry, info.audio);
         // Not converted yet: the file itself, from the same second, so that its sound is right.
         return converted ? { path: converted, from: 0, sourceFrames: frames } : { path, from: at.from, sourceFrames: length };
       },
@@ -166,12 +178,14 @@ export class Timeline {
     const { fps } = this.video.format;
     let end = 0; // seconds
     const placed = cuts.map((c, i): Cut => {
-      const start = c.start ?? end, info = this.media.get(this.#path(c.path))!, from = c.from ?? 0, where = `voice "${name}", cut ${i + 1} (${c.path})`;
+      const made = isSoundClip(c.path) ? this.#made(c.path) : undefined, path = made?.path ?? this.#path(c.path as string);
+      const start = c.start ?? end, info = made ? { audio: true, duration: made.duration } : this.media.get(path)!, from = c.from ?? 0, where = `voice "${name}", cut ${i + 1} (${made?.job.clip.name ?? c.path})`;
+      const duration = c.duration ?? info.duration - from;
       if (!info.audio) throw new MeltorError(`${where}: it has no sound`);
-      if (from + c.duration > info.duration + toSeconds(SLACK, fps)) throw new MeltorError(`${where}: it needs ${short(from + c.duration)} s of source, which is ${short(info.duration)} s long`);
+      if (duration <= 0 || from + duration > info.duration + toSeconds(SLACK, fps)) throw new MeltorError(`${where}: it needs ${short(from + duration)} s of source, which is ${short(info.duration)} s long`);
       if (toFrames(start, fps) < toFrames(end, fps)) throw new MeltorError(`${where}: it starts at ${short(start)} s, but the cut before it ends at ${short(end)} s`);
-      end = start + c.duration;
-      return { path: this.#path(c.path), start: toFrames(start, fps), end: toFrames(end, fps), from: toFrames(from, fps) };
+      end = start + duration;
+      return { path, clean: !!made, start: toFrames(start, fps), end: toFrames(end, fps), from: toFrames(from, fps) };
     });
     project.voice(name, placed, options);
   }
@@ -182,6 +196,4 @@ export class UnknownLength extends MeltorError {}
 
 /** The frame of the source that the still shows, if the clip is on screen then. */
 const frameOf = ({ frame }: Still, { start, from, frames }: Span): number | undefined => (frame >= start && frame < start + frames ? from + frame - start : undefined);
-/** Sizes NVENC can encode as 4:2:0. */
-const videoSize = (w: number, h: number): boolean => w % 2 === 0 && h % 2 === 0 && Math.min(w, h) >= 160 && Math.max(w, h) <= 8192;
 const ratio = (fps: ClipOutput["fps"]): number => (typeof fps === "number" ? fps : fps ? fps[0] / fps[1] : 1);

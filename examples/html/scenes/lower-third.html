@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="meltor" content="duration=4, alpha">
+<style>
+  body { margin: 0; overflow: hidden; font-family: system-ui, sans-serif }
+  div { position: absolute; left: 110px; bottom: 100px; padding: 26px 56px 30px 44px; color: #fff; background: rgb(18 14 32 / .86); border-left: 12px solid #ffd166; border-radius: 6px 22px 22px 6px;
+    animation: in .7s cubic-bezier(.2, .9, .25, 1) both, out .45s ease-in calc(var(--end) - .45s) forwards }
+  b { display: block; font-size: 60px; line-height: 1.2 }
+  span { display: block; font-size: 36px; color: #ffd166 }
+  b, span { animation: in .7s cubic-bezier(.2, .9, .25, 1) .12s backwards }
+  @keyframes in { from { transform: translateX(-90px); opacity: 0 } }
+  @keyframes out { to { transform: translateX(-90px); opacity: 0 } }
+</style>
+<div><b></b><span></span></div>
+<script>
+  document.body.style.setProperty("--end", meltor.duration + "s");
+  document.querySelector("b").textContent = meltor.props.name;
+  document.querySelector("span").textContent = meltor.props.role;
+</script>

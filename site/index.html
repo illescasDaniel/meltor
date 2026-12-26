@@ -44,7 +44,7 @@
 <main>
 <section class="studio" id="film" aria-label="The film and its source">
   <div class="stage">
-    <video id="player" muted loop playsinline preload="metadata" poster="media/poster.webp" width="1920" height="1080" aria-label="A 34-second film made with Meltor: a melting play button, big words, a landscape of cubes, a glass play button in a rain of balls, a grid of dots, a terminal, then all of them at once">
+    <video id="player" muted loop playsinline preload="metadata" poster="media/poster.webp" width="1920" height="1080" aria-label="A {{total}}-second film made with Meltor: a melting play button, big words, a landscape of cubes, a glass play button in a rain of balls, turning circles that draw a melting play button, a page whose tiles change their sizes, a crossed-out microphone above a line of code, large captions that follow a voice, over rings that spread with every word, a grid of dots, a terminal, then all of them at once">
       <source src="media/film-av1.mp4" type='video/mp4; codecs="av01.0.09M.10, mp4a.40.2"'>
       <source src="media/film.mp4" type="video/mp4">
     </video>
@@ -65,7 +65,7 @@
       <div class="scrub"><div class="playhead" id="playhead"></div><input type="range" id="seek" min="0" max="{{total}}" step="0.05" value="0" aria-label="Position in the film, in seconds"></div>
     </div>
   </div>
-  <p class="caption">An AI agent wrote this film: the edit, the scenes and the music. Meltor rendered it in 4K at 60 frames per second. Pick a clip or a line of code to jump to its shot.</p>
+  <p class="caption">An AI agent wrote this film: the edit, the scenes and the music. The voice in it is made by AI too, a clone of Daniel’s, with Daniel’s permission. Meltor rendered it in 4K at 60 frames per second. Pick a clip or a line of code to jump to its shot.</p>
 </section>
 
 <section class="plugins" id="plugins">
@@ -95,13 +95,13 @@ export const countdown = (from: number): Clip => ({
     <li>
       <div class="say"><h3>Write</h3><p>Files, scenes and seconds. No frame numbers, no project file to edit by hand, and types that catch a wrong option.</p></div>
 <pre data-lang="ts">
-v.track("c").add(cubes, { start: 25, duration: 5 });
+v.track("c").add(cubes, { start: 41, duration: 5 });
 </pre>
     </li>
     <li>
       <div class="say"><h3>Check</h3><p>Errors come before the render, in a second or two. They name the clip, the file and the moment, and say how to fix it.</p></div>
       <pre class="code out" tabindex="0"><code><b>meltor video.ts --check</b>
-<em>error: track "c", clip 1 at 25 s (cubes): it needs 5 s of source, which is 4 s long. Shorten it, or set hold: true to stay on the last frame</em></code></pre>
+<em>error: track "c", clip 1 at 41 s (cubes): it needs 5 s of source, which is 4 s long. Shorten it, or set hold: true to stay on the last frame</em></code></pre>
     </li>
     <li>
       <div class="say"><h3>Look</h3><p>Single frames as pictures, without a full render. The agent sees the title that runs off the screen and fixes it before you do.</p></div>
@@ -113,14 +113,15 @@ v.track("c").add(cubes, { start: 25, duration: 5 });
     <li>
       <div class="say"><h3>Render</h3><p>Only clips that changed are rendered again. The finished file is checked too: frame count, colours and loudness.</p></div>
       <pre class="code out" tabindex="0"><code><b>meltor video.ts --overwrite</b>
-7 of 8 clips are current
+12 of 13 clips are current
 rendering clip "check" (changed: scenes/check.tape)
-  check: 336 frames in 14 s (24.1 fps)
-rendering 2040 frames (34 s), SDR
-picture: 7 pieces of up to 600 frames, 2 at a time
-picture: 55 s (37.1 fps)
-sound: -15 LUFS, gain +1.00 dB
-<strong>checked: 3840x2160 av1, 2040 frames, SDR; loudness -14.2 LUFS, peak -0.9 dBFS</strong>
+  check: 334 frames in 15 s (22.9 fps)
+rendering 3000 frames (50 s), SDR
+picture: 10 pieces of up to 600 frames, 3 at a time
+picture: 57 s (52.6 fps)
+sound: -15 LUFS, peak -1.2 dBFS, gain +1.00 dB, then peak -0.2 dBFS; the limiter keeps it to -1 dBFS
+sound: peak -0.5 dBFS as Opus, so the limiter goes down to -1.6 dBFS
+<strong>checked: 3840x2160 av1, 3000 frames, SDR; picture and sound at most 0.00 s apart in the file; loudness -14.2 LUFS, peak -1.1 dBFS</strong>
 <strong>done: video.mp4</strong></code></pre>
     </li>
   </ol>
@@ -155,6 +156,10 @@ npx meltor setup      # the video engine and a browser
 npm install meltor-plugin-threejs three
 npm install meltor-plugin-vhs
 npm install meltor-plugin-blender
+npm install meltor-plugin-manim
+npm install meltor-plugin-html
+npm install meltor-plugin-voice && npx meltor-plugin-voice setup
+npm install meltor-plugin-captions && npx meltor-plugin-captions setup
 npm install meltor-plugin-remotion remotion \
   @remotion/bundler @remotion/renderer react react-dom
 </pre>
@@ -167,6 +172,9 @@ npm install meltor-plugin-remotion remotion \
         <li>Node 22.18 or newer</li>
         <li>For terminal recordings, VHS and FFmpeg</li>
         <li>For Blender scenes, <a href="https://www.blender.org/download/">Blender</a>, tested with version 5.3</li>
+        <li>For Manim scenes, <a href="https://docs.manim.community/en/stable/installation.html">Manim Community</a> 0.18 to 0.22, and LaTeX if they have formulas</li>
+        <li>For a voice, 13 GB of disk space, 11 GB of free RAM and 4 GB of free graphics memory</li>
+        <li>For captions of a recording, a speech model of 2.4 GB. With less than 3.5 GB of free graphics memory it runs on the processor</li>
       </ul>
       <p>Tested on one machine so far, a laptop with an RTX 4070. If yours behaves differently, <a href="https://github.com/illescasDaniel/meltor/issues">open an issue</a>.</p>
       <p>Meltor is free and open source, under the MIT licence, and your videos are yours. A few files that use Blender’s API are under the GPL. Remotion has <a href="https://remotion.dev/license">its own licence</a>, and larger companies may have to pay for it.</p>

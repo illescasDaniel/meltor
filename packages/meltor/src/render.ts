@@ -19,10 +19,12 @@ import { addMetadata, CHECK_FRAMES, checkHdr10, encodeArgs, finishAv1, type HdrM
 import { countFrames, probe, MAXRATE } from "./media.ts";
 import { autoJobs, bytes, endSlice, lowMemory, memorySlice, startMelt } from "./melt.ts";
 import { describeLevels, encodeSound, levels, mux, planSound, type SoundPlan, startMix } from "./mix.ts";
+import { pictureId, pictureTag } from "./picture.ts";
 import { pqEngine, pqInOnePass } from "./pq.ts";
 import { isStopping, lastLines, must } from "./process.ts";
 import { Project } from "./project.ts";
 import { hasGpuShadows, shadowsToGpu } from "./shadows.ts";
+import { svgFonts } from "./svg-text.ts";
 import { roundEven, short } from "./time.ts";
 import { type Element, element, elements, formatXml, parseXml, properties, property, setProperty, walk } from "./xml.ts";
 import { loudness } from "./verify.ts";
@@ -324,12 +326,12 @@ export async function runPieces(pieces: readonly Piece[], jobs: number, run: (pi
 
 // ---- the render
 
-async function picture(engine: Engine, mlt: string, out: string, frames: number, info: ProjectInfo, encode: Encode, plan: Plan, work: string, log: Log): Promise<void> {
+async function picture(engine: Engine, mlt: string, out: string, frames: number, info: ProjectInfo, encode: Encode, plan: Plan, work: string, fonts: string | undefined, log: Log): Promise<void> {
   const low = lowMemory(plan.memoryMax);
   if (low) log(low);
   const jobs = plan.jobs || await autoJobs(plan.memoryMax, log), first = plan.frames?.[0] ?? 0;
   const spans = planPieces(frames, jobs, roundEven(CHUNK_SECONDS * info.fps)).map(([a, b]) => [a + first, b + first] as const);
-  const run = (memory: { slice?: string | undefined; memoryMax?: string }) => (p: Piece, fd: number) => startMelt(engine, pictureArgs(mlt, p.out, encode, info.hlg, p.span), { log: fd, decoderThreads: plan.decoderThreads, ...memory });
+  const run = (memory: { slice?: string | undefined; memoryMax?: string }) => (p: Piece, fd: number) => startMelt(engine, pictureArgs(mlt, p.out, encode, info.hlg, p.span), { log: fd, decoderThreads: plan.decoderThreads, fonts, ...memory });
   const count = (f: string) => (existsSync(f) ? countFrames(engine, f) : Promise.resolve(-1));
   if (spans.length === 1) {
     await rm(out, { force: true });
@@ -397,11 +399,13 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   const folder = dirname(resolve(mlt)), name = basename(mlt, ".mlt");
   await mkdir(work, { recursive: true });
   log(`rendering ${frames} frames (${short(frames / info.fps)} s), ${info.hlg ? (plan.pq ? "HLG to HDR10" : "HLG") : "SDR"}`);
+  const made = pictureTag(out, await pictureId(engine, root, folder, plan.frames)); // before the render: a file may change while it runs
   const soundMlt = join(work, `${name}.sound.mlt`), pictureMlt = join(work, `${name}.picture.mlt`), wav = join(work, "sound.wav"), opus = join(work, "sound.mka"), video = join(work, "picture.mp4");
   await writeFile(soundMlt, formatXml(renderCopy(root, folder, false)));
   const copy = renderCopy(root, folder, true);
   if (extendHeld(copy, engine.holdsFrames) && !engine.holdsFrames) log("warning: this engine is older than melty v0.2.1: keyframes stop where a clip's source ends, also in stills of clips that are not rendered");
   if (hasGpuShadows(engine)) await shadowsToGpu(copy, engine, log);
+  const fonts = await svgFonts(copy, folder, join(work, "svg"), log);
   let twice: string | undefined, melty = engine;
   if (plan.pq) {
     twice = plan.vcodec === "av1_nvenc" ? pqInOnePass(copy) : plan.vcodec;
@@ -414,7 +418,7 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
 
   const t0 = Date.now(), seconds = () => (Date.now() - t0) / 1000, sound = await startMix(engine, soundMlt, wav, join(work, "melt-sound.log"), plan);
   try {
-    await picture(melty, pictureMlt, video, frames, info, twice ? plan.hlg : plan, plan, work, log);
+    await picture(melty, pictureMlt, video, frames, info, twice ? plan.hlg : plan, plan, work, fonts, log);
     log(`picture: ${seconds().toFixed(0)} s (${(frames / seconds()).toFixed(1)} fps)`);
     await sound.done();
   } finally { await sound.stop(); }
@@ -430,7 +434,7 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
     await rm(video);
     log(`HDR10 ${twice ? `(${plan.vcodec})` : "metadata"}: ${((Date.now() - t1) / 1000).toFixed(0)} s`);
   }
-  await mux(engine, finished, opus, out, frames, await attachLut(plan, work, log));
+  await mux(engine, finished, opus, out, frames, [...made, ...await attachLut(plan, work, log)]);
   for (const f of [finished, wav, opus]) await rm(f); // as big as the video; the logs stay
   await rm(join(work, "pq-engine"), { recursive: true, force: true });
   return { ...plan, total: frames, info };

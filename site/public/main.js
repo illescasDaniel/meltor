@@ -48,7 +48,7 @@ player.addEventListener("pause", () => { $("play").classList.remove("playing"); 
 let stopped = false; // by the visitor
 const start = () => { stopped = false; return player.play().catch(() => {}); };
 const toggle = () => { if (player.paused) start(); else { stopped = true; player.pause(); } };
-const sound = (on) => { player.muted = !on; $("sound").setAttribute("aria-pressed", String(on)); };
+const sound = (on) => { if (on) quiet(); player.muted = !on; $("sound").setAttribute("aria-pressed", String(on)); };
 $("play").addEventListener("click", toggle);
 player.addEventListener("click", toggle);
 $("sound").addEventListener("click", () => sound(player.muted));
@@ -66,6 +66,38 @@ for (const v of document.querySelectorAll(".loop")) {
   if (calm.matches) v.controls = true;
   watcher.observe(v);
 }
+
+// Sentences to listen to, one at a time. A word lights up when it is said.
+const speaker = new Audio(), speakers = [...document.querySelectorAll("[data-speak]")];
+let said;
+const spoken = (b) => [...b.closest("li").querySelectorAll("[data-at]")];
+function follow() {
+  if (!said) return;
+  for (const w of spoken(said)) w.classList.toggle("said", speaker.currentTime >= Number(w.dataset.at));
+  if (!speaker.paused) requestAnimationFrame(follow);
+}
+function quiet() {
+  if (!said) return;
+  said.closest("li").classList.remove("speaking");
+  said.classList.remove("playing");
+  said.setAttribute("aria-label", said.getAttribute("aria-label").replace("Stop", "Play"));
+  said = undefined;
+  speaker.pause();
+}
+speaker.addEventListener("ended", quiet);
+for (const b of speakers) b.addEventListener("click", () => {
+  const again = said === b;
+  quiet();
+  if (again) return;
+  if (!player.muted) sound(false);
+  said = b;
+  b.closest("li").classList.add("speaking");
+  b.classList.add("playing");
+  b.setAttribute("aria-label", b.getAttribute("aria-label").replace("Play", "Stop"));
+  speaker.src = b.dataset.speak;
+  speaker.play().then(follow, () => { if (said === b) quiet(); });
+  follow();
+});
 
 // The hero melts over the studio while you scroll.
 const drips = document.querySelector(".drips"), shape = drips.firstElementChild, wordmark = $("wordmark");

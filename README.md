@@ -45,7 +45,7 @@ meltor video.ts --preset youtube     # HDR10 with an SDR look for normal screens
 
 `video.ts` names media files, scenes and times → plugins render the clips that changed → Meltor writes an MLT project and checks it → picture (on the graphics card, in pieces) and sound (to -14 LUFS, peaks to -1 dBFS) are rendered at the same time → they are joined, and the file is checked.
 
-- **Clips from code.** Plugins turn [Remotion](https://www.npmjs.com/package/meltor-plugin-remotion) scenes, plain [Three.js](https://www.npmjs.com/package/meltor-plugin-threejs) scenes, [Blender](packages/meltor-plugin-blender) scenes in TypeScript and [VHS](https://www.npmjs.com/package/meltor-plugin-vhs) terminal recordings into clips. A plugin is one function, so [writing your own](docs/plugins.md) is easy.
+- **Clips from code.** Plugins turn [Remotion](https://www.npmjs.com/package/meltor-plugin-remotion) scenes, plain [Three.js](https://www.npmjs.com/package/meltor-plugin-threejs) scenes, [HTML](packages/meltor-plugin-html) pages, [Blender](packages/meltor-plugin-blender) scenes in TypeScript, [Manim](packages/meltor-plugin-manim) scenes in Python and [VHS](https://www.npmjs.com/package/meltor-plugin-vhs) terminal recordings into clips. The [voice](packages/meltor-plugin-voice) plugin speaks your text in a cloned voice, and pictures can wait for its words. The [captions](packages/meltor-plugin-captions) plugin shows each word of a voice while it is said. A plugin is one function, so [writing your own](docs/plugins.md) is easy.
 - **Only what changed is rendered.** A clip renders again when its code, an imported file, an asset, its options or a package it uses changes. An outdated or half-written clip is never used.
 - **HDR done right.** 10-bit HLG or SDR in, AV1 out. SDR scenes, images and footage are converted for an HLG video, transparency included.
 - **It checks its work.** Frame count, colour tags, HDR metadata, loudness and peaks, and black blocks that a browser sometimes leaves in a scene. Errors name the clip, the file and the second.
@@ -66,8 +66,12 @@ npx meltor setup
 ```bash
 npm install meltor-plugin-remotion remotion @remotion/bundler @remotion/renderer react react-dom
 npm install meltor-plugin-threejs three
+npm install meltor-plugin-html
 npm install meltor-plugin-vhs
 npm install meltor-plugin-blender
+npm install meltor-plugin-manim
+npm install meltor-plugin-voice && npx meltor-plugin-voice setup   # 10 GB: it shows the sizes and asks first
+npm install meltor-plugin-captions && npx meltor-plugin-captions setup   # 2.4 GB: it shows the size and asks first
 ```
 
 | Package | Clips from | Code |
@@ -75,8 +79,12 @@ npm install meltor-plugin-blender
 | [`@danielxir96/meltor`](https://www.npmjs.com/package/@danielxir96/meltor) | the library and the `meltor` command | [packages/meltor](packages/meltor) |
 | [`meltor-plugin-remotion`](https://www.npmjs.com/package/meltor-plugin-remotion) | Remotion scenes, also with Three.js | [packages/meltor-plugin-remotion](packages/meltor-plugin-remotion) |
 | [`meltor-plugin-threejs`](https://www.npmjs.com/package/meltor-plugin-threejs) | plain Three.js scenes | [packages/meltor-plugin-threejs](packages/meltor-plugin-threejs) |
+| [`meltor-plugin-html`](packages/meltor-plugin-html) | HTML, CSS and JavaScript: titles, lower thirds, charts | [packages/meltor-plugin-html](packages/meltor-plugin-html) |
 | [`meltor-plugin-vhs`](https://www.npmjs.com/package/meltor-plugin-vhs) | VHS terminal recordings | [packages/meltor-plugin-vhs](packages/meltor-plugin-vhs) |
 | [`meltor-plugin-blender`](https://www.npmjs.com/package/meltor-plugin-blender) | Blender scenes in TypeScript or Python, `.blend` files | [packages/meltor-plugin-blender](packages/meltor-plugin-blender) |
+| [`meltor-plugin-manim`](https://www.npmjs.com/package/meltor-plugin-manim) | Manim scenes: maths and explainers in Python | [packages/meltor-plugin-manim](packages/meltor-plugin-manim) |
+| [`meltor-plugin-voice`](https://www.npmjs.com/package/meltor-plugin-voice) | text, spoken in a voice cloned from a recording | [packages/meltor-plugin-voice](packages/meltor-plugin-voice) |
+| [`meltor-plugin-captions`](packages/meltor-plugin-captions) | the words of a voice, each shown while it is said | [packages/meltor-plugin-captions](packages/meltor-plugin-captions) |
 
 ### With an AI assistant
 
@@ -94,11 +102,11 @@ Put this into the `AGENTS.md` or `CLAUDE.md` of your project:
 ## Requirements
 
 - Linux x86-64 and an NVIDIA card that encodes AV1 (RTX 40 or newer), with its driver.
-- Node 22.18 or newer (it runs `.ts` files by itself). `tar` and `flock` (util-linux), which every distribution has.
+- Node 22.18 or newer (it runs `.ts` files by itself). `tar`, and `flock` and `setpriv` (util-linux), which every distribution has.
 - An X server, or XWayland under Wayland: the engine needs it for the graphics card.
 - With systemd, all renderers together get a memory limit, so a big video can't take the desktop down.
 
-No Python and no FFmpeg of your own: the engine brings what it needs. Two plugins need more: VHS recordings need VHS itself and an FFmpeg with x264 on `PATH`, Blender scenes need Blender.
+No Python and no FFmpeg of your own: the engine brings what it needs. Three plugins need more: VHS recordings need VHS itself and an FFmpeg with x264 on `PATH`, Blender scenes need Blender, Manim scenes need Manim (and LaTeX for formulas). The voice plugin installs its own Python and model (13 GB on disk), the captions plugin a speech model (2.4 GB).
 
 Tested on one machine: an RTX 4070 laptop with CachyOS. Other limits are in [docs/status.md](docs/status.md#known-limits).
 
@@ -123,6 +131,6 @@ CI runs them on Node 22.18 and 24. It has no graphics card, so full renders are 
 
 ## Licences
 
-**[Your videos and the law, in plain words](docs/legal.md)**: what you may do with your videos, who has to pay for Remotion, and what to know before you share Blender scenes.
+**[Your videos and the law, in plain words](docs/legal.md)**: what you may do with your videos, who has to pay for Remotion, what to know before you share Blender scenes, and whose voice you may clone.
 
 Meltor and its plugins are [MIT](LICENSE), except the files that use Blender's API, which are [GPL-2.0-or-later](packages/meltor-plugin-blender/python/LICENSE). The tools they use have their own licences: melty and Blender are GPL and run as separate programs, and [Remotion's licence](https://www.remotion.dev/docs/license) is free for individuals, non-profits and businesses with up to 3 people. You install Blender and Remotion yourself; nothing of them is in Meltor.

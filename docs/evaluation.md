@@ -150,3 +150,29 @@ Both files pass every check, with the same sound and light levels. Their picture
 ## Not tested
 
 The files were checked by numbers, and 12 frames of the long video by eye. Nobody has opened a project of this version in Shotcut's window, and no SVG image was tried in an HLG video. See also the [known limits](status.md#known-limits).
+
+## HTML pages (not published yet, 2026-12-25)
+
+RTX 4070 laptop, 4K, Meltor's browser. Other programs were using the computer (load 7 to 10 of 32 threads), so take these as rough numbers. "Tabs" draw at the same time.
+
+| How the picture leaves the browser | 1 tab | More tabs |
+|---|---|---|
+| Screenshot, PNG | 8 fps | 12 (4 tabs) |
+| Screenshot, JPEG at quality 100 | 17 | 24 (4 tabs) |
+| Canvas, RGBA | 18 | 38 (4 tabs) |
+| **Canvas, YUV 4:2:0 made by the graphics card** (the plugin, opaque) | 40 | **59** (3 tabs) |
+| Transparent, screenshot PNG | 23 | 31 (4 tabs) |
+| **Transparent, canvas** (the plugin, a lower third, encoder included) | 30 | **44** (3 tabs) |
+
+The screenshot rows are the capture alone, with a simpler page than the plugin's rows. A whole clip, with the start of the browser and the encoder: 34 to 52 fps opaque, over several runs. For transparent clips a fast PNG replaces ProRes 4444 as the file in between: 104 instead of 16 fps in FFmpeg, and without loss.
+
+- Colours: six patches, opaque and transparent, are within 2 of 1023 of Rec.709 in the finished SDR video.
+- The same frames from one tab, from three and drawn alone are bit-identical in the tests (160x90) and in 158 runs of a page full of effects in 720p. In 4K there are [two exceptions](status.md#known-limits).
+
+### Full graphics memory
+
+Chrome leaves out parts of a page when the graphics memory is full, and reports nothing. Tried on purpose, with a program that takes the memory (8 GB card, 6.9 GB free; a page full of effects, every fifth frame compared without losses):
+
+- Without a check, 140 runs with different amounts of memory left gave 1338 wrong pictures. One tab instead of three needs only 0.4 GB less. In 56 runs in 4K where the memory was taken for a while or for good at a random moment, 10 had wrong pictures, all with 620 MiB or less free at some moment.
+- With the check (`packages/meltor/src/browser/memory.ts`), 49 runs, most at random moments: of 44 with HTML pages and Remotion scenes, 42 had only right pictures, and 2 ended with an error that says how much is free and needed. In 2 of 5 with a Three.js scene, one or two frames differed a little (up to 13 of 255); that scene does the same with all the memory free.
+- What it costs: nvidia-smi uses 9 % of one processor core while a scene is drawn. The same clips take as long as before.

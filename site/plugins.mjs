@@ -1,6 +1,7 @@
 /**
  * The plugins on the page, in order. To show a new one: add it here, use it in film/video.ts, render the film and run
  * encode.sh. `color` also marks its clips on the timeline.
+ * One that makes only sound (`sound`) gets sentences to play instead of a loop, which voice/make.ts speaks.
  */
 export const plugins = [
   {
@@ -41,6 +42,32 @@ export default ({ bpy }) => {
 };`,
   },
   {
+    package: "meltor-plugin-manim", name: "Manim", clip: "circles", color: "chalk",
+    text: "Maths and diagrams that move, in Python: scenes with Manim, which you install yourself. Here 60 circles, one on the edge of the other, draw a line.",
+    file: "scenes/wave.py", lang: "py",
+    code: `from manim import *
+
+class Wave(Scene):
+    def construct(self):
+        axes = Axes([0, 9], [-2, 2])
+        wave = axes.plot(np.sin, color=ORANGE)
+        self.play(Create(axes), run_time=1)
+        self.play(Create(wave), run_time=2)`,
+  },
+  {
+    package: "meltor-plugin-html", name: "HTML", clip: "page", color: "lilac",
+    text: "Plain HTML, CSS and JavaScript, no framework needed. CSS animations, timers and videos follow the film's clock, and each frame waits for its fonts and pictures. Here one CSS grid moves its tracks.",
+    file: "scenes/title.html", lang: "html",
+    code: `<meta name="meltor" content="duration=3, alpha">
+<style>
+  h1 { animation: rise 0.6s ease-out both }
+  @keyframes rise {
+    from { opacity: 0; translate: 0 80px }
+  }
+</style>
+<h1>Any page can be a clip</h1>`,
+  },
+  {
     package: "meltor-plugin-vhs", name: "VHS", clip: "check", color: "amber",
     text: "Terminal recordings from a script. The commands really run, and the clip is recorded again when the script changes.",
     file: "scenes/check.tape", lang: "tape",
@@ -49,5 +76,34 @@ Set TypingSpeed 28ms
 Type "meltor video.ts --check"
 Enter
 Sleep 5s`,
+  },
+  {
+    package: "meltor-plugin-voice", name: "Voice", sound: true, color: "leaf",
+    text: "A narrator from a recording of about 15 seconds: your own voice, or one you have permission to use. It runs on your graphics card, so no recording leaves your computer. Every sentence is transcribed to check that all of it was said.",
+    file: "video.ts",
+    code: `const me = voice({
+  reference: "me.wav",
+  transcript: "What I say in it.",
+});
+const line = me.say("Prices fell in May.");
+
+v.audio("voice").add(line);
+v.track("main").add(chart, {
+  start: v.timing(line).at("fell"),
+});`,
+  },
+  {
+    package: "meltor-plugin-captions", name: "Captions", clip: "captions", color: "candy",
+    text: "Each word on screen while it is said. Your computer listens to the recording, without an account or a cloud, and keeps the words in a file you can correct. A sentence from the voice plugin brings its own words, so nothing has to listen.",
+    file: "video.ts",
+    code: `const cuts = [
+  { path: "hello.mov", duration: 14 },
+  { path: "demo.mov", duration: 31 },
+];
+v.voice("voice", cuts);
+v.track("captions").add(captions(cuts, {
+  names: { "cloud code": "Claude Code" },
+  srt: "video.en.srt",   // for YouTube
+}));`,
   },
 ];

@@ -1,5 +1,6 @@
 /** Reading and converting media files with the engine's ffmpeg. */
 import { availableParallelism } from "node:os";
+import { pipeline } from "node:stream/promises";
 import type { ClipOutput, VideoFormat } from "./clip.ts";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
@@ -33,6 +34,9 @@ export async function probe(engine: Engine, file: string): Promise<MediaInfo> {
     } } : {}),
   };
 }
+
+/** Sizes NVENC can encode as 4:2:0. */
+export const videoSize = (w: number, h: number): boolean => w % 2 === 0 && h % 2 === 0 && Math.min(w, h) >= 160 && Math.max(w, h) <= 8192;
 
 export async function countFrames(engine: Engine, file: string): Promise<number> {
   const r = await exec(engine.ffprobe, ["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", file]);
@@ -72,7 +76,7 @@ const HEVC = (hlg: boolean) => ["-c:v", "hevc_nvenc", "-preset", "p6", "-rc", "v
 
 export interface Conversion {
   /** `matrix`: how to read a file that doesn't say its YUV matrix. */
-  source: Pick<ClipOutput, "color" | "alpha"> & { fps: number | Rate; matrix?: "bt709" | "smpte170m" };
+  source: Pick<ClipOutput, "color" | "alpha" | "intermediate"> & { fps: number | Rate; matrix?: "bt709" | "smpte170m" };
   video: VideoFormat;
   /** A file of the user's: take only this part of it, keep its sound, and go by its timestamps (it may have a variable rate). */
   part?: { from: number; frames: number };
@@ -82,7 +86,7 @@ const close = (a: Rate, b: Rate, tolerance: number) => Math.abs((a[0] * b[1]) / 
 
 /** Can the timeline use this file as it is? */
 export function fits({ source, video }: Conversion): boolean {
-  return source.color === video.color && !source.matrix && !source.alpha && close(rate(source.fps), video.fps, 1e-6);
+  return source.color === video.color && !source.matrix && !source.alpha && !source.intermediate && close(rate(source.fps), video.fps, 1e-6);
 }
 
 /**
@@ -114,6 +118,29 @@ export async function convert(engine: Engine, input: string, out: string, c: Con
   const part = c.part && { in: ["-ss", String(c.part.from)], sound: [...sound!.seek, "-vn", "-i", input], out: ["-map", "1:a:0?", "-af", sound!.filter, "-c:a", "pcm_s24le", "-frames:v", String(c.part.frames), "-t", String((c.part.frames * d) / n)] };
   await must(`converting ${input}`, engine.ffmpeg, ["-v", "error", "-y", ...(part?.in ?? []), ...(source.alpha ? THREADS : []), "-i", input, ...(part?.sound ?? []),
     "-filter_complex", `[0:v:0]${source.matrix ? `setparams=colorspace=${source.matrix},` : ""}${time},${color}[v]`, "-map", "[v]", "-r", `${n}/${d}`, ...codec, ...(source.alpha ? THREADS : []), ...(part?.out ?? ["-an"]), out]);
+}
+
+/** A converted clip with alpha whose picture `i` stays for `holds[i]` frames. The same PNG is written again, not made again. */
+export async function hold(engine: Engine, input: string, out: string, holds: readonly number[], fps: Rate): Promise<void> {
+  const from = start(engine.ffmpeg, ["-v", "error", "-i", input, "-map", "0:v:0", "-c", "copy", "-f", "image2pipe", "-"], { stdio: ["ignore", "pipe", "pipe"] });
+  const to = start(engine.ffmpeg, ["-v", "error", "-y", "-f", "png_pipe", "-framerate", fps.join("/"), "-i", "-", "-c", "copy", out], { stdio: ["pipe", "ignore", "pipe"] });
+  let said = "", n = 0;
+  const ends = [from, to].map((p) => { p.stderr!.on("data", (d) => { said += d; }); return new Promise<number>((done) => { p.on("error", (e) => { said ||= e.message; done(1); }); p.on("close", (c) => done(c ?? 1)); }); });
+  const pictures = async function* (): AsyncGenerator<Buffer> {
+    let have: Buffer = Buffer.alloc(0);
+    for await (const pictures of from.stdout!) {
+      have = Buffer.concat([have, pictures as Buffer]);
+      // A PNG: 8 bytes, then chunks of length, name, data and checksum; the last one is IEND.
+      for (let at = 8; at + 8 <= have.length;) {
+        const last = have.toString("latin1", at + 4, at + 8) === "IEND";
+        at += 12 + have.readUInt32BE(at);
+        if (at > have.length) break;
+        if (last) { const png = have.subarray(0, at), times = holds[n++] ?? 0; have = have.subarray(at); at = 8; for (let i = 0; i < times; i++) yield png; }
+      }
+    }
+  };
+  await pipeline(pictures, to.stdin!).catch((e: Error) => { said ||= e.message; from.kill(); });
+  if ((await Promise.all(ends)).some(Boolean) || n !== holds.length) throw new MeltorError(`holding the pictures of ${input}: ${lastLines(said) || `${n} pictures instead of ${holds.length}`}`);
 }
 
 /** One still picture (sRGB PNG) of a clip as a video of one frame, coloured like the rendered clip. MLT holds that frame. */

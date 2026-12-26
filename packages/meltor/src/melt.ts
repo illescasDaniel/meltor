@@ -30,13 +30,17 @@ export interface MeltOptions {
   memoryMax?: string | undefined;
   /** Decoder threads per source file; 0: one per core. */
   decoderThreads: number;
+  /** A folder with the only fonts its Qt knows, for text in SVG files. Bold of a font without it is then drawn at any size, not only below 64 pixels. */
+  fonts?: string | undefined;
+  /** Needs no display. It has no OpenGL then: only for work on the processor. */
+  offscreen?: boolean;
 }
 
-export function startMelt(engine: Engine, args: readonly string[], { log, slice, memoryMax, decoderThreads }: MeltOptions): ChildProcess {
+export function startMelt(engine: Engine, args: readonly string[], { log, slice, memoryMax, decoderThreads, fonts, offscreen }: MeltOptions): ChildProcess {
   // With --scope, systemd-run becomes the program: signals reach melt itself.
   const cap = slice ? [`--slice=${slice}`] : memoryMax && which("systemd-run") ? ["-p", `MemoryMax=${memoryMax}`, "-p", "MemorySwapMax=0"] : undefined;
   const [program, ...rest] = [...(cap ? ["systemd-run", "--user", "--scope", "-q", ...cap] : []), engine.melt, ...args] as [string, ...string[]];
-  return start(program, rest, { stdio: ["ignore", log, log], env: { ...meltEnv(engine), ...(decoderThreads ? { MLT_AVFORMAT_THREADS: String(decoderThreads) } : {}) } });
+  return start(program, rest, { stdio: ["ignore", log, log], env: { ...meltEnv(engine), ...(decoderThreads ? { MLT_AVFORMAT_THREADS: String(decoderThreads) } : {}), ...(fonts ? { QT_QPA_FONTDIR: fonts, QT_NO_SYNTHESIZED_BOLD_LIMIT: "1" } : {}), ...(offscreen ? { QT_QPA_PLATFORM: "offscreen" } : {}) } });
 }
 
 /** A systemd slice with one memory cap for all melts of a render; undefined without systemd. */
