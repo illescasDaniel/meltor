@@ -26,7 +26,9 @@ glass 4 2.2
 circles 4 2.6
 page 4 3.6
 check 5 4.5
-captions 4 2 28
+lips 4 2 28
+heard 4 3.6
+captions 4 2 32
 LOOPS
 
 still poster 3 1920 & jobs+=($!)

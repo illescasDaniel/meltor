@@ -36,7 +36,7 @@ A clip that is only sound, such as a spoken sentence, is a `SoundClip`: `kind: "
 
 A clip with a picture can be made from such sounds, as a talking face is from a sentence. List them in `sounds`: Meltor makes them first. `ctx.sound(clip)` then has the length, the words and the finished `file`; put that file into `inputs`, so that a changed sentence draws the clip again. Before the sound is made, as with `--check`, there is no `file`, and the times are the estimate.
 
-A plugin whose work is done by a model in Python finds its setup in `@danielxir96/meltor/python`: `PythonSetup` installs a fixed Python, packages and models after it showed the sizes and asked, checks every file by its sha256, and stores packages that several plugins use once. `pythonCommand` is its command with `setup` and `remove`, and `runPython` runs a script on a job. [The voice plugin](../packages/meltor-plugin-voice/src) uses all three.
+A plugin whose work is done by a model in Python finds its setup in `@danielxir96/meltor/python`: `PythonSetup` installs a fixed Python, packages and models after it showed the sizes and asked, checks every file by its sha256, and stores packages that several plugins use once. `pythonCommand` is its command with `setup` and `remove`, and `runPython` runs a script on a job. [The talking-head plugin](../packages/meltor-plugin-talking-head/src) uses all three.
 
 Add `still(second, out, ctx)`, which writes one PNG, to make `--stills` quick. `@danielxir96/meltor/browser` has the parts for plugins that draw in a browser: bundling, the page, the check that the graphics card is used.
 

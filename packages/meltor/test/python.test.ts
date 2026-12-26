@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { type Model, PythonSetup } from "../src/python.ts";
+import { dropLeftovers, type Model, PythonSetup } from "../src/python.ts";
 
 const kept = { ...process.env }, data = Buffer.from("weights ".repeat(100));
 let dir = "", home = "", url = "";
@@ -38,7 +38,7 @@ const setup = async (p: PythonSetup, what: "setup" | "remove" = "setup") => { co
 
 test("the second plugin downloads only its own packages, and the last one that goes takes the shared folder", async () => {
   const a = await plugin("one", ["torch", "a"]), b = await plugin("two", ["torch", "b", "c"]);
-  assert.match(await setup(a), /Python 3\.12\.1 with PyTorch: 2\.1 GB to download[^]*A model: 0\.0 GB[^]*Be good\.[^]*one is ready/);
+  assert.match(await setup(a), /Python 3\.12\.1 with PyTorch: 2\.1 GB to download[^]*A model: 0 MB[^]*Be good\.[^]*one is ready/);
   assert.match(await asked(), /venv .*\npip install .*--no-deps --require-hashes/);
   assert.match(await setup(b), /with PyTorch: 2\.0 GB to download, .*another plugin has the rest/);
   assert.deepEqual(a.installed(), { python: join(home, "one/env/bin/python"), models: [join(home, "one/models/m-12345678")] });
@@ -53,6 +53,17 @@ test("the second plugin downloads only its own packages, and the last one that g
   assert.match(await asked(), /venv [^]*cache clean --quiet c\n$/);
   assert.match(await setup(later, "remove"), /deleted .*two\ndeleted .*python$/);
   assert.deepEqual(await readdir(home), []);
+});
+
+test("nothing is made before the answer, and what uv left when it was stopped is deleted", async () => {
+  await assert.rejects((await plugin("no", ["x"])).setup({ log: () => {} }), /run it again with --yes/);
+  assert.ok(!existsSync(join(home, "no")));
+  const cache = join(dir, "cache");
+  await dropLeftovers(cache); // there is none yet
+  for (const f of [".tmpA1b2/torch", "archive-v0/x"]) await mkdir(join(cache, f), { recursive: true });
+  await writeFile(join(cache, ".lock"), "");
+  await dropLeftovers(cache);
+  assert.deepEqual((await readdir(cache)).toSorted(), [".lock", "archive-v0"]);
 });
 
 test("a file can be made from a download, which then goes; one of another size is an error", async () => {

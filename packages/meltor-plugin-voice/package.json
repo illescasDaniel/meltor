@@ -1,7 +1,6 @@
 {
   "name": "meltor-plugin-voice",
   "version": "0.1.0",
-  "private": true,
   "description": "Meltor plugin: narration from text, in a voice cloned from a recording, with the time of every word",
   "keywords": ["meltor", "meltor-plugin", "voice", "voice-cloning", "narration", "text-to-speech", "tts", "voxcpm", "video"],
   "license": "MIT",
@@ -15,5 +14,6 @@
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }, "./package.json": "./package.json" },
   "bin": { "meltor-plugin-voice": "dist/cli.js" },
   "files": ["dist", "python/*.py", "python/requirements.txt", "!dist/.tsbuildinfo"],
+  "dependencies": { "meltor-plugin-speech": "^0.1.0" },
   "peerDependencies": { "@danielxir96/meltor": "^0.2.6" }
 }

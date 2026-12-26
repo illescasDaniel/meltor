@@ -1,12 +1,10 @@
-"""Says the lines of a job file with VoxCPM2 and checks them by transcription. One JSON object per line goes to stdout.
+"""Says the lines of a job file with VoxCPM2. One JSON object per line goes to stdout, and an answer to each take comes from stdin.
 
 The model is changed in memory to need less graphics memory (3.7 GiB instead of 6.3): the weights of its two language models
 are kept in 8 bits, their cache is shorter, and the reference is encoded on the processor.
 """
-import difflib
 import json
 import os
-import re
 import sys
 
 NEEDS = 3.9                 # GiB of free graphics memory
@@ -111,40 +109,6 @@ def trim(wav, pause, lead=0.05, tail=0.08):
     return np.concatenate([wav, np.zeros(max(0, int((pause - tail) * RATE)), wav.dtype)])
 
 
-plain = lambda s: re.sub(r"[\W_]+", "", s.lower())
-
-
-def listen(listener, wav, text):
-    """The words of `text` with the times they are said at, and what was heard differently."""
-    import librosa
-    segments, _ = listener.transcribe(librosa.resample(wav, orig_sr=RATE, target_sr=16000), word_timestamps=True, beam_size=5)
-    heard = [w for s in segments for w in s.words if plain(w.word)]
-    want = text.split()
-    times, wrong, missed = [None] * len(want), [], 0
-    for kind, a, b, c, d in difflib.SequenceMatcher(None, [plain(w) for w in want], [plain(w.word) for w in heard], autojunk=False).get_opcodes():
-        if kind == "equal":
-            for k in range(b - a):
-                times[a + k] = (heard[c + k].start, heard[c + k].end)
-            continue
-        said, got = " ".join(want[a:b]), " ".join(w.word.strip() for w in heard[c:d])
-        if b > a and d > c:  # another word was heard there: share its time by letters
-            start, end, letters, at = heard[c].start, heard[d - 1].end, sum(len(w) for w in want[a:b]), 0
-            for k in range(a, b):
-                n = len(want[k])
-                times[k] = (start + (end - start) * at / letters, start + (end - start) * (at + n) / letters)
-                at += n
-        # Numbers are often written another way, and words split or joined: "4K", "four K"; "voice over", "voiceover".
-        if plain(said) != plain(got) and not re.search(r"\d", said + got) and plain(said + got):
-            wrong.append((said, got))
-            missed += max(b - a, d - c)
-    end = 0.0
-    words = []
-    for w, t in zip(want, times):
-        start, end = t if t else (end, end)
-        words.append({"text": w, "start": round(float(start), 3), "end": round(float(end), 3)})
-    return words, wrong, missed
-
-
 def main(job):
     import soundfile
     import time
@@ -152,28 +116,20 @@ def main(job):
         job = json.load(f)
     lines, t = job["lines"], time.time()
     voice = load(job["model"])
-    from faster_whisper import WhisperModel
-    listener = WhisperModel(job["listener"], device="cpu", compute_type="int8")  # on the processor
     tell(log=f"voice loaded in {time.time() - t:.0f} s")
     for ref, transcript in {(l["reference"], l["transcript"]) for l in lines}:
         seconds = soundfile.info(ref).duration
         tell(log=f"{os.path.basename(ref)}: {seconds:.1f} s, {len(transcript.split()) / seconds * 60:.0f} words a minute. The narration follows that pace")
     for i, line in enumerate(lines):
-        t, best = time.time(), None
-        count = len(line["text"].split())
         for take in range(TAKES):
+            t = time.time()
             wav = trim(speak(voice, line, line["seed"] + 1000 * take), line["pause"])
-            words, wrong, missed = listen(listener, wav, line["text"])
-            if best is None or missed < best[3]:
-                best = (wav, words, wrong, missed, take + 1)
-            if missed <= max(1, count // 12):  # one word is mostly a name that the listener doesn't know
+            file = f"{job['takes']}/{i}-{take}.wav"
+            soundfile.write(file, wav, RATE, subtype="PCM_24")
+            tell(line=i, take=file, last=take == TAKES - 1, spoken=len(wav) / RATE - line["pause"], took=time.time() - t)
+            # Meltor listens to it now, and wants another take or the next line.
+            if sys.stdin.readline().strip() != "again":
                 break
-        wav, words, wrong, missed, take = best
-        soundfile.write(line["out"], wav, RATE, subtype="PCM_24")
-        spoken = len(wav) / RATE - line["pause"]
-        tell(log=f"{spoken:.1f} s of speech in {time.time() - t:.1f} s, {count / spoken * 60:.0f} words a minute{f', take {take}' if take > 1 else ''}: {line['text'][:50]}")
-        warning = "; ".join(f'heard "{got}" for "{said}"' if got and said else f'did not hear "{said}"' if said else f'heard "{got}" too' for said, got in wrong)
-        tell(line=i, words=words, **({"warning": warning + ". Listen to it; another seed gives another take"} if wrong else {}))
 
 
 if __name__ == "__main__":

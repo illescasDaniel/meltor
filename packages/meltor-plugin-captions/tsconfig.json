@@ -1,1 +1,1 @@
-{ "extends": "../../tsconfig.base.json", "compilerOptions": { "rootDir": "src", "outDir": "dist", "tsBuildInfoFile": "dist/.tsbuildinfo" }, "include": ["src"], "references": [{ "path": "../meltor" }, { "path": "../meltor-plugin-html" }] }
+{ "extends": "../../tsconfig.base.json", "compilerOptions": { "rootDir": "src", "outDir": "dist", "tsBuildInfoFile": "dist/.tsbuildinfo" }, "include": ["src"], "references": [{ "path": "../meltor" }, { "path": "../meltor-plugin-html" }, { "path": "../meltor-plugin-speech" }] }

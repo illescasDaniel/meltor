@@ -7,7 +7,7 @@ downloads and stores them once.
 The voice (`voxcpm` lists a web page, training and a denoiser):
 
     uv venv -p 3.12 env
-    uv pip install -p env torch torchaudio transformers einops librosa soundfile safetensors pydantic tqdm huggingface-hub sentencepiece faster-whisper
+    uv pip install -p env torch torchaudio transformers einops librosa soundfile safetensors pydantic tqdm huggingface-hub sentencepiece
     uv pip install -p env --no-deps voxcpm
     env/bin/python scripts/requirements.py packages/meltor-plugin-voice/python/requirements.txt
 

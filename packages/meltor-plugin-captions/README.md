@@ -60,22 +60,10 @@ Correct a word there and render: only the captions are drawn again, nothing is h
 
 A style of your own is a page of [meltor-plugin-html](../meltor-plugin-html/README.md) that gets `meltor.props.cards`: `[{ start, end, words: [{ text, start, end }] }]`, in seconds of the clip. [The built-in one](page/captions.html) is a good start.
 
-## The words alone
-
-```ts
-import { listen } from "meltor-plugin-captions/listen";
-const { words } = await listen(["takes/hello.mov"]);   // [[{ text, start, end }, ...]]
-```
-
 ## The speech model
 
-[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (Apache-2.0), run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT) with Vulkan or on the processor; no Python. `setup` downloads the large one from Hugging Face into Meltor's data folder and checks its sha256, `setup --small` the small one, and `npx meltor-plugin-captions remove` deletes them. For a script or an AI agent, `--yes` answers the question; ask the owner of the computer first.
+[meltor-plugin-speech](../meltor-plugin-speech/README.md) listens, and is installed with this plugin. It also gives you the words alone, in a script or on the command line. The setup here is the same as its own: `setup` downloads the large model (2.4 GB) and checks it, `setup --small` the small one (0.5 GB), and `npx meltor-plugin-captions remove` deletes them. For a script or an AI agent, `--yes` answers the question; ask the owner of the computer first.
 
-| | Download | Memory | A minute of sound on an RTX 4070 laptop | without its graphics card |
-|---|---|---|---|---|
-| `large` | 2.4 GB | 3.2 GB | 0.9 s | 6 s |
-| `small` | 0.5 GB | 1.6 GB | 0.4 s | 2 s |
-
-It uses the graphics card if 3.5 GB of its memory are free, and the processor if not.
+It uses the graphics card if 3.5 GB of its memory are free, and the processor if not. A minute of sound takes about a second on an RTX 4070 laptop, and 6 s on its processor.
 
 MIT. The font of the styles is [Archivo](https://github.com/Omnibus-Type/Archivo) (OFL-1.1).

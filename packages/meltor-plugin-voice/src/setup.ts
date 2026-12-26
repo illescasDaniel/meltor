@@ -1,6 +1,7 @@
-/** What the voice needs besides Node: a Python of its own with fixed packages, and two models at fixed revisions. */
+/** What the voice needs besides Node: a Python of its own with fixed packages, its model at a fixed revision, and the ears of meltor-plugin-speech. */
 import { fileURLToPath } from "node:url";
 import { type Model, PythonSetup } from "@danielxir96/meltor/python";
+import { downloadSize, installed as heard, type ModelName, setup as setupSpeech } from "meltor-plugin-speech";
 
 export const SPEAKER: Model = {
   folder: "voxcpm2", repo: "openbmb/VoxCPM2", revision: "7936080b41163874f38610f46f438e2c0757f9fd", what: "VoxCPM2, the model that speaks (Apache-2.0)", files: [
@@ -12,19 +13,29 @@ export const SPEAKER: Model = {
     { name: "model.safetensors", size: 4580080592, sha256: "f7f964cfa9da23653baec6e6f7750719977ad944ed9f95fe52fe3a620506891d" },
   ],
 };
-export const LISTENER: Model = {
-  folder: "whisper-small", repo: "Systran/faster-whisper-small", revision: "536b0662742c02347bc0e980a01041f333bce120", what: "Whisper small, which checks what was said (MIT)", files: [
-    { name: "config.json", size: 2370, sha256: "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828" },
-    { name: "tokenizer.json", size: 2203239, sha256: "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab" },
-    { name: "vocabulary.txt", size: 459861, sha256: "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913" },
-    { name: "model.bin", size: 483546902, sha256: "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671" },
-  ],
-};
+
+/** What checks the sentences: the large model if it is there, for the captions, else the small one. */
+function ears(): ModelName | undefined {
+  return (["large", "small"] as const).find((m) => { try { return heard(m); } catch { return false; } });
+}
 
 export const tools = new PythonSetup({
   command: "meltor-plugin-voice", what: "the voice", folder: "voice", variable: "MELTOR_VOICE_PYTHON",
-  python: "3.12.13", requirements: fileURLToPath(new URL("../python/requirements.txt", import.meta.url)), disk: 7_500_000_000, test: "import torch, voxcpm, faster_whisper",
-  models: [SPEAKER, LISTENER],
+  python: "3.12.13", requirements: fileURLToPath(new URL("../python/requirements.txt", import.meta.url)), disk: 7_225_000_000, test: "import torch, voxcpm",
+  models: [SPEAKER],
+  also: {
+    what: "Cohere Transcribe 2, small, which checks what was said (Apache-2.0)", there: () => !!ears(), size: () => downloadSize("small"),
+    setup: (log) => setupSpeech({ model: "small", yes: true, log }),
+    stays: "the model that checks what was said is also for captions. To delete it: npx meltor-plugin-speech remove",
+  },
+  // Environments from before the first release: this list of packages, and the one that had Whisper too.
+  before: { mark: "meltor-plugin-voice.txt", texts: ["9cabcff5c238097ebf0efe24938009563335f1b7fe174e5036b3c91ffc9687d9", "019aeaa1b337fe0808620e16694a05ad1f82f720e5f2630d337bf242940f3711"] },
   notice: "Clone only your own voice, or one you have permission for, and say that the speech is made by AI. The model's authors forbid impersonation, fraud and disinformation.",
   stays: "Finished sentences stay in the work folders of your videos.",
 });
+
+/** What a sentence is made with. MELTOR_VOICE_PYTHON is another Python that has the packages. */
+export function installed(): { python: string; model: string; ears: ModelName } {
+  const { python, models: [model] } = tools.installed();
+  return { python, model: model!, ears: ears()! };
+}

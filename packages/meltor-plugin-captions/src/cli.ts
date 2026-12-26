@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { MeltorError } from "@danielxir96/meltor";
-import { remove, setup } from "./setup.ts";
+import { MeltorError, stoppable } from "@danielxir96/meltor";
+import { remove, setup } from "meltor-plugin-speech";
 
 const HELP = `meltor-plugin-captions: word-by-word captions from the voice of a video
 
@@ -19,7 +19,10 @@ try {
   if (values.help || !what) { console.log(HELP); process.exitCode = values.help ? 0 : 2; }
   else if (rest.length || (what !== "setup" && what !== "remove")) throw new MeltorError(`${positionals.join(" ")}: expected setup or remove`);
   else if (what === "remove") await remove({ yes: !!values.yes });
-  else await setup({ yes: !!values.yes, model: values.small ? "small" : "large" });
+  else {
+    stoppable();
+    await setup({ command: "meltor-plugin-captions", yes: !!values.yes, model: values.small ? "small" : "large" });
+  }
 } catch (e) {
   const known = e instanceof MeltorError || (e as { code?: string }).code?.startsWith("ERR_PARSE_ARGS");
   console.error(`error: ${known ? (e as Error).message : e instanceof Error ? e.stack : String(e)}`);

@@ -2,20 +2,17 @@
  * For plugins whose work is done by a model in Python: a Python of their own with fixed packages, and models at fixed revisions,
  * installed on request. Every file is checked by its sha256. Packages that two plugins use are downloaded and stored once.
  */
-import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, readFileSync, statSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
-import { createInterface as byLine } from "node:readline";
-import { createInterface } from "node:readline/promises";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { basename, join } from "node:path";
+import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import type { PlanContext } from "./clip.ts";
+import { ask, download, freeSpace, GB, stoppable } from "./download.ts";
 import { dataDir } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
-import { must, start } from "./process.ts";
+import { must, start, stopAll } from "./process.ts";
 
 type Log = (line: string) => void;
 export interface Download { name: string; size: number; sha256: string; /** Default: the file `name` of the model's `repo`. */ url?: string }
@@ -48,6 +45,10 @@ export interface PythonOptions {
   /** Python code that fails if the packages don't work. */
   test: string;
   models: readonly Model[];
+  /** Something that another plugin installs, asked for in the same question. */
+  also?: { what: string; there(): boolean; size(): { size: number; left: number }; setup(log: Log): Promise<void>; /** Shown when the rest is deleted. */ stays: string };
+  /** Environments that were made without this file: they stay valid when the file `mark` in them has one of these texts. */
+  before?: { mark: string; texts: readonly string[] };
   /** Shown before the question. */
   notice: string;
   /** Shown when everything is deleted, e.g. "Finished sentences stay in the work folders of your videos." */
@@ -64,7 +65,6 @@ const UV: Download & { version: string } = {
 const TOOLS = 52_000_000;
 const MARK = "meltor-packages.txt";
 
-const GB = (n: number): string => `${(n / 1e9).toFixed(1)} GB`;
 const lines = (requirements: string): string[] => requirements.split("\n").filter((l) => l.includes("=="));
 const bytes = (line: string): number => Number(/# (\d+)$/.exec(line)?.[1] ?? 0);
 const sum = (ns: readonly number[]): number => ns.reduce((a, b) => a + b, 0);
@@ -91,37 +91,40 @@ export class PythonSetup {
     return [this.#own(m), ...(m.repo ? [join(hub, `models--${m.repo.replace("/", "--")}`, "snapshots", m.revision)] : [])].find(whole);
   }
   #environment(): string | undefined {
-    try { return readFileSync(join(this.home, "env", MARK), "utf8") === this.#wanted && existsSync(this.#python) ? this.#python : undefined; } catch { return undefined; }
+    const has = (file: string, texts: readonly string[]) => { try { return texts.includes(readFileSync(join(this.home, "env", file), "utf8")); } catch { return false; } }, { before } = this.#o;
+    return existsSync(this.#python) && (has(MARK, [this.#wanted]) || (before && has(before.mark, before.texts))) ? this.#python : undefined;
   }
 
   /** What a clip is made with: Python, and the folder of each model, in their order. */
   installed(): { python: string; models: string[] } {
     const { variable, what, command } = this.#o, chosen = process.env[variable], models = this.#o.models.map((m) => this.#find(m)), python = chosen || this.#environment();
     if (chosen && !existsSync(chosen)) throw new MeltorError(`${variable}: ${chosen} does not exist`);
-    if (!python || models.some((m) => !m)) throw new MeltorError(`${what} is not installed, or only in part. Run: npx ${command} setup (it shows the sizes and asks before it downloads)`);
+    if (!python || models.some((m) => !m) || this.#o.also?.there() === false) throw new MeltorError(`${what} is not installed, or only in part. Run: npx ${command} setup (it shows the sizes and asks before it downloads)`);
     return { python, models: models as string[] };
   }
 
   /** Installs what is missing. After an interruption it goes on where it was. */
   async setup({ yes = false, log = console.log }: SetupOptions = {}): Promise<void> {
-    const { command, python: version, disk } = this.#o, dir = this.home, models = this.#o.models.filter((m) => !this.#find(m)), chosen = process.env[this.#o.variable], env = !chosen && !this.#environment();
+    const { command, python: version, disk, also } = this.#o, more = also && !also.there() ? also.size() : undefined, dir = this.home, models = this.#o.models.filter((m) => !this.#find(m)), chosen = process.env[this.#o.variable], env = !chosen && !this.#environment();
     for (const m of this.#o.models) { const at = this.#find(m); if (at) log(`${m.what}: already in ${at}`); }
+    if (also && !more) log(`${also.what}: already installed`);
     if (!env) log(`Python with PyTorch: already in ${chosen || join(dir, "env")}`);
-    if (env || models.length) {
+    if (env || models.length || more) {
       const all = (m: Model) => [...m.files, ...(m.made ? [m.made.from] : [])], size = (m: Model) => sum(all(m).map((f) => f.size)), left = (m: Model) => sum(all(m).map((f) => f.size - got(join(this.#own(m), f.name))));
-      await mkdir(dir, { recursive: true });
       const others = await this.#others(), wanted = lines(this.#wanted), missing = wanted.filter((l) => !others.has(l)), part = sum(missing.map(bytes)) / (sum(wanted.map(bytes)) || 1);
       const packages = env ? { download: sum(missing.map(bytes)) + (others.size ? 0 : TOOLS), disk: disk * part } : { download: 0, disk: 0 };
-      const { bavail, bsize } = await statfs(dir), free = bavail * bsize, need = sum(models.map((m) => left(m) + (m.made?.size ?? 0))) + packages.disk, spare = sum(models.map((m) => m.made?.from.size ?? 0));
-      log(`To install in ${dir}:`);
+      const free = await freeSpace(dir), need = sum(models.map((m) => left(m) + (m.made?.size ?? 0))) + packages.disk + (more?.left ?? 0), spare = sum(models.map((m) => m.made?.from.size ?? 0));
+      log(`To install in ${dataDir()}:`);
       if (env) log(`  Python ${version} with PyTorch: ${GB(packages.download)} to download, ${GB(packages.disk)} on disk${part < 0.9 ? " (another plugin has the rest)" : ""}`);
       for (const m of models) log(`  ${m.what}: ${GB(size(m))}${m.made ? ` to download, ${GB(size(m) - m.made.from.size + m.made.size)} on disk` : ""}${left(m) < size(m) ? `, ${GB(left(m))} of it still to download` : ""}`);
-      log(`In all ${GB(sum(models.map(left)) + packages.download)} to download and ${GB(need - spare)} on disk${spare ? ` (${GB(need)} for a while)` : ""}; ${GB(free)} are free. Remove it with: npx ${command} remove`);
+      if (more) log(`  ${also!.what}: ${GB(more.size)}${more.left < more.size ? `, ${GB(more.left)} of it still to download` : ""}`);
+      log(`In all ${GB(sum(models.map(left)) + packages.download + (more?.left ?? 0))} to download and ${GB(need - spare)} on disk${spare ? ` (${GB(need)} for a while)` : ""}; ${GB(free)} are free. Remove it with: npx ${command} remove`);
       log(this.#o.notice);
       if (free < need + 1e9) throw new MeltorError(`not enough space: ${GB(need + 1e9)} have to be free (1 GB to spare). Free some, or set MELTOR_HOME to a folder on another disk, always, and run npx meltor setup there too`);
       if (!await ask("Download and install it?", yes, log)) return;
       if (env) await this.#makeEnvironment(log);
       for (const m of models) await this.#fetch(m, log);
+      if (more) await also!.setup(log);
     }
     // Models of an earlier version of the plugin.
     const keep = new Set(this.#o.models.map((m) => basename(this.#own(m))));
@@ -140,6 +143,7 @@ export class PythonSetup {
     log(`deleted ${dir}`);
     await this.#tidy(had, log);
     for (const m of this.#o.models) { const at = this.#find(m); if (at) log(`not deleted, because other programs may use it: ${at}`); }
+    if (this.#o.also?.there()) log(this.#o.also.stays);
   }
 
   async #fetch(m: Model, log: Log): Promise<void> {
@@ -165,8 +169,11 @@ export class PythonSetup {
     return found;
   }
 
+  /** Links to its files are in every environment. With UV_CACHE_DIR it is the user's own, where nothing is deleted. */
+  get #cache(): string { return process.env["UV_CACHE_DIR"] || join(this.#shared, "cache"); }
+
   #uv(what: string, args: readonly string[], tmp = this.#shared): Promise<void> {
-    const dir = this.#shared, p = start(join(dir, `uv-${UV.version}`, "uv"), args, { stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, UV_CACHE_DIR: join(dir, "cache"), UV_PYTHON_INSTALL_DIR: join(dir, "versions"), UV_NO_CONFIG: "1", TMPDIR: tmp } });
+    const dir = this.#shared, p = start(join(dir, `uv-${UV.version}`, "uv"), args, { stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, UV_CACHE_DIR: this.#cache, UV_PYTHON_INSTALL_DIR: join(dir, "versions"), UV_NO_CONFIG: "1", TMPDIR: tmp } });
     return new Promise((done, fail) => { p.on("close", (c) => (c ? fail(new MeltorError(`${what} failed. What was downloaded is kept: run the setup again to go on`)) : done())); p.on("error", fail); });
   }
 
@@ -180,6 +187,7 @@ export class PythonSetup {
       await rename(`${tools}.part`, tools);
       await rm(packed);
     }
+    if (!process.env["UV_CACHE_DIR"]) await dropLeftovers(this.#cache);
     await mkdir(tmp, { recursive: true }); // on many systems /tmp is in RAM, too small for PyTorch
     const had = await readFile(join(env, MARK));
     log(`Python ${python} and its packages: PyTorch and CUDA are large, so this takes a while`);
@@ -188,6 +196,8 @@ export class PythonSetup {
     await this.#uv("installing the packages", ["pip", "install", "--python", this.#python, "--no-deps", "--require-hashes", "--only-binary", ":all:", "-r", requirements], tmp);
     await must("trying the packages", this.#python, ["-c", test]);
     await writeFile(join(env, MARK), this.#wanted);
+    // What an environment from before had for itself.
+    if (this.#o.before) for (const f of await readdir(this.home)) if (/^(python|cache|tmp|uv[-.].*)$/.test(f)) await rm(join(this.home, f), { recursive: true });
     await this.#tidy(had, log);
     await rm(tmp, { recursive: true, force: true });
   }
@@ -198,25 +208,20 @@ export class PythonSetup {
     for (const l of lines(await readFile(join(this.home, "env", MARK)))) kept.add(l);
     if (!kept.size) { if (existsSync(this.#shared)) { await rm(this.#shared, { recursive: true }); log(`deleted ${this.#shared}`); } return; }
     const gone = lines(had).filter((l) => !kept.has(l)).map((l) => l.split("==")[0]!);
-    if (gone.length && existsSync(join(this.#shared, `uv-${UV.version}`))) await this.#uv("deleting old packages", ["cache", "clean", "--quiet", ...gone]);
+    if (gone.length && !process.env["UV_CACHE_DIR"] && existsSync(join(this.#shared, `uv-${UV.version}`))) await this.#uv("deleting old packages", ["cache", "clean", "--quiet", ...gone]);
   }
+}
+
+/** What uv had begun to unpack when it was stopped. It starts such a package again and never deletes the old part. */
+export async function dropLeftovers(cache: string): Promise<void> {
+  for (const f of await readdir(cache).catch(() => [] as string[])) if (f.startsWith(".tmp")) await rm(join(cache, f), { recursive: true, force: true });
 }
 
 const readFile = async (file: string): Promise<string> => { try { return readFileSync(file, "utf8"); } catch { return ""; } };
 
-export async function ask(question: string, yes: boolean, log: Log): Promise<boolean> {
-  if (yes) return true;
-  if (!process.stdin.isTTY) throw new MeltorError("nobody can answer here. If the owner of this computer agrees, run it again with --yes");
-  const input = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    const agreed = /^y(es)?$/i.test((await input.question(`${question} [y/N] `)).trim());
-    if (!agreed) log("nothing was changed");
-    return agreed;
-  } finally { input.close(); }
-}
-
 /** The command of such a plugin: `setup`, `remove`, `--yes`, `--help`. */
 export async function pythonCommand(tools: PythonSetup, help: string): Promise<void> {
+  stoppable(stopAll); // uv would go on alone
   try {
     const { values, positionals } = parseArgs({ allowPositionals: true, options: { yes: { type: "boolean" }, help: { type: "boolean", short: "h" } } }), [what, ...rest] = positionals;
     if (values.help || !what) { console.log(help); process.exitCode = values.help ? 0 : 2; }
@@ -244,7 +249,7 @@ export async function runPython(python: string, script: string, job: unknown, ct
     p.stderr!.on("data", (d) => { err = (err + d).slice(-8000); });
     const closed = new Promise<number>((done, fail) => { p.on("close", (c, signal) => { stopped = signal === "SIGTERM" || signal === "SIGINT"; done(c ?? 1); }); p.on("error", fail); });
     closed.catch(() => {});
-    for await (const text of byLine({ input: p.stdout! })) {
+    for await (const text of createInterface({ input: p.stdout! })) {
       if (!text.startsWith("{")) continue; // a library's own message
       const line = JSON.parse(text) as Record<string, unknown>;
       if (typeof line["log"] === "string") ctx.log(line["log"]);
@@ -259,43 +264,3 @@ export async function runPython(python: string, script: string, job: unknown, ct
 
 /** Bytes of a file that are there: all of it, or a part. */
 const got = (to: string): number => (statSync(to, { throwIfNoEntry: false }) ?? statSync(`${to}.part`, { throwIfNoEntry: false }))?.size ?? 0;
-
-/** Goes on with what is in `to`.part. The file gets its name when its sha256 is right. */
-export async function download(url: string, to: string, { size, sha256 }: Pick<Download, "size" | "sha256">, log: Log, wait = 3000): Promise<void> {
-  if ((await stat(to).catch(() => undefined))?.size === size) return;
-  await mkdir(dirname(to), { recursive: true });
-  const part = `${to}.part`, big = size > 5e7;
-  for (let failures = 0; ;) {
-    const hash = createHash("sha256");
-    let at = (await stat(part).catch(() => undefined))?.size ?? 0;
-    if (at > size) { await rm(part); at = 0; }
-    if (at) for await (const chunk of createReadStream(part)) hash.update(chunk as Buffer);
-    const before = at;
-    let shown = Math.floor((at / size) * 10);
-    if (big) log(`${basename(to)}: ${at ? `${GB(at)} of ` : ""}${GB(size)}${at ? " are there, going on" : ""}`);
-    try {
-      if (at < size) {
-        const r = await fetch(url, { headers: { "User-Agent": "meltor", ...(at ? { Range: `bytes=${at}-` } : {}) } });
-        if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
-        if (at && r.status !== 206) { await r.body.cancel(); await rm(part); throw new Error("the server can't go on in the middle of a file"); }
-        const count = new Transform({ transform(chunk: Buffer, _, next) {
-          hash.update(chunk);
-          at += chunk.length;
-          if (big && Math.floor((at / size) * 10) > shown) log(`  ${(shown = Math.floor((at / size) * 10)) * 10} %`);
-          next(null, chunk);
-        } });
-        await pipeline(Readable.fromWeb(r.body as Parameters<typeof Readable.fromWeb>[0]), count, createWriteStream(part, { flags: at ? "a" : "w" }));
-        if (at < size) throw new Error("the connection was closed early");
-      }
-    } catch (e) {
-      if (at > before) failures = 0; // it moves on, so a bad connection only takes longer
-      if (++failures === 4) throw new MeltorError(`could not download ${url}: ${e instanceof Error ? e.message : String(e)}. What is there is kept: run the setup again to go on`);
-      await new Promise((done) => setTimeout(done, wait * failures));
-      continue;
-    }
-    const found = hash.digest("hex");
-    if (at !== size || found !== sha256) { await rm(part); throw new MeltorError(`${url}: the file is not the expected one (sha256 ${found}, expected ${sha256}), so it was deleted`); }
-    await rename(part, to);
-    return;
-  }
-}
