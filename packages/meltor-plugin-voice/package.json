@@ -1,7 +1,6 @@
 {
   "name": "meltor-plugin-voice",
   "version": "0.1.0",
-  "private": true,
   "description": "Meltor plugin: narration from text, in a voice cloned from a recording, with the time of every word",
   "keywords": ["meltor", "meltor-plugin", "voice", "voice-cloning", "narration", "text-to-speech", "tts", "voxcpm", "video"],
   "license": "MIT",

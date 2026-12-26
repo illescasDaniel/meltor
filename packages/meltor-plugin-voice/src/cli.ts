@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { MeltorError } from "@danielxir96/meltor";
-import { remove, setup } from "./setup.ts";
+import { remove, setup, stop } from "./setup.ts";
 
 const HELP = `meltor-plugin-voice: narration from text, in a voice cloned from a recording
 
@@ -11,6 +11,12 @@ const HELP = `meltor-plugin-voice: narration from text, in a voice cloned from a
 
   --yes    don't ask
 `;
+
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) process.once(signal, () => {
+  stop();
+  console.error("\nstopped. Run it again to go on");
+  process.exit(code);
+});
 
 try {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { yes: { type: "boolean" }, help: { type: "boolean", short: "h" } } }), [what, ...rest] = positionals;

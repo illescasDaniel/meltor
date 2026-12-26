@@ -87,8 +87,9 @@ export async function setup({ yes = false, log = console.log }: { yes?: boolean;
   if (!env) log(`Python with PyTorch: already in ${dirname(dirname(python()))}`);
   if (env || models.length) {
     const size = (m: Model) => m.files.reduce((n, f) => n + f.size, 0), left = (m: Model) => m.files.reduce((n, f) => n + f.size - got(join(own(m), f.name)), 0), rest = models.reduce((n, m) => n + left(m), 0);
-    await mkdir(dir, { recursive: true });
-    const { bavail, bsize } = await statfs(dir), free = bavail * bsize, need = rest + (env ? ENV.disk : 0);
+    let disk = dir;
+    while (!existsSync(disk)) disk = dirname(disk); // nothing is made before the answer
+    const { bavail, bsize } = await statfs(disk), free = bavail * bsize, need = rest + (env ? ENV.disk : 0);
     log(`To install in ${dir}:`);
     if (env) log(`  Python ${PYTHON} with PyTorch: ${GB(ENV.download)} to download, ${GB(ENV.disk)} on disk`);
     for (const m of models) log(`  ${m.what}: ${GB(size(m))}${left(m) < size(m) ? `, ${GB(left(m))} of it still to download` : ""}`);
@@ -116,6 +117,15 @@ export async function remove({ yes = false, log = console.log }: { yes?: boolean
   for (const m of MODELS) { const at = find(m); if (at) log(`not deleted, because other programs may use it: ${at}`); }
 }
 
+/** What uv had begun to unpack when it was stopped. It starts such a package again and never deletes the old part. */
+export async function dropLeftovers(cache: string): Promise<void> {
+  for (const f of await readdir(cache).catch(() => [] as string[])) if (f.startsWith(".tmp")) await rm(join(cache, f), { recursive: true, force: true });
+}
+
+let child: ReturnType<typeof start> | undefined;
+/** For when the setup is stopped by a signal that only it gets: uv would go on alone. */
+export const stop = (): void => { child?.kill(); };
+
 async function makeEnvironment(log: Log): Promise<void> {
   const dir = home(), tools = join(dir, `uv-${UV.version}`), uv = join(tools, "uv"), packed = join(dir, UV.name), cache = join(dir, "cache"), tmp = join(dir, "tmp");
   if (!existsSync(uv)) {
@@ -126,9 +136,10 @@ async function makeEnvironment(log: Log): Promise<void> {
     await rename(`${tools}.part`, tools);
     await rm(packed);
   }
+  await dropLeftovers(cache);
   await mkdir(tmp, { recursive: true }); // on many systems /tmp is in RAM, too small for PyTorch
   const run = async (what: string, args: readonly string[]) => {
-    const p = start(uv, args, { stdio: ["ignore", "inherit", "inherit"], env: { UV_CACHE_DIR: cache, ...process.env, UV_PYTHON_INSTALL_DIR: join(dir, "python"), UV_NO_CONFIG: "1", TMPDIR: tmp } });
+    const p = child = start(uv, args, { stdio: ["ignore", "inherit", "inherit"], env: { UV_CACHE_DIR: cache, ...process.env, UV_PYTHON_INSTALL_DIR: join(dir, "python"), UV_NO_CONFIG: "1", TMPDIR: tmp } });
     const code = await new Promise<number>((done, fail) => { p.on("close", (c) => done(c ?? 1)); p.on("error", fail); });
     if (code) throw new MeltorError(`${what} failed. What was downloaded is kept: run the setup again to go on`);
   };
