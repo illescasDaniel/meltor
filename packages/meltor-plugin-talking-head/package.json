@@ -13,7 +13,7 @@
     "local-ai",
     "tbdub"
   ],
-  "license": "MIT",
+  "license": "MIT AND Apache-2.0",
   "author": "Daniel Illescas Romero",
   "repository": {
     "type": "git",

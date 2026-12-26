@@ -18,7 +18,7 @@ before(async () => {
   dir = await mkdtemp(join(tmpdir(), "meltor-head-"));
   // Empty files of the right sizes stand in for the models.
   const home = join(dir, "home"), python = join(dir, "python");
-  Object.assign(process.env, { MELTOR_HOME: home, MELTOR_TALKING_HEAD_PYTHON: python, MELTOR_ENGINE: engine?.dir ?? "" });
+  Object.assign(process.env, { MELTOR_HOME: home, MELTOR_TALKING_HEAD_PYTHON: python, MELTOR_ENGINE: engine?.dir ?? "", MELTOR_GPU_LOCK: "none" });
   delete process.env["HF_HUB_CACHE"]; delete process.env["HF_HOME"]; process.env["XDG_CACHE_HOME"] = join(dir, "none");
   for (const m of tools.models) for (const f of [...m.files, ...(m.made ? [m.made] : [])]) {
     const to = join(home, "talking-head/models", `${m.folder}-${m.revision.slice(0, 8)}`, f.name);
@@ -66,6 +66,7 @@ test("size, length and colour", { skip }, async () => {
   assert.deepEqual(await output(of({})), { width: 640, height: 360, frames: 180, color: "sdr" });
   assert.deepEqual(await output(of({ height: 1080 })), { width: 1920, height: 1080, frames: 180, color: "sdr" });
   assert.deepEqual(await output(of({ width: 720, height: 1280, sound: { path: "said.wav", from: 1.5 } })), { width: 720, height: 1280, frames: 90, color: "sdr" });
+  assert.equal((await output(of({ before: 0.5, after: 1 }))).frames, 270);
   const phone = await output(of({ takes: "phone.mp4" }));
   assert.deepEqual([phone.width, phone.height], [360, 640]);
   assert.deepEqual([(await output(of({ takes: "hlg.mp4" }), "hlg")).color, (await output(of({ takes: "hlg.mp4" }))).color, (await output(of({ takes: ["hlg.mp4", "wide.mp4"] }), "hlg")).color], ["hlg", "sdr", "sdr"]);
@@ -94,13 +95,13 @@ export default video({ size: [640, 360], fps: 30 }, (v) => {
   assert.deepEqual((await check.r.check()).render.toSorted(), ["hello", "hello", "three", "three"]);
   assert.deepEqual(await jobs(), []);
   await (await run("hello")).r.project();
-  const [a, b, ...more] = await jobs();
+  const [a, b, ...more] = (await jobs()).toSorted((x, y) => x.frames - y.frames); // clips may start in any order
   assert.deepEqual([a!.frames, b!.frames, more.length], [15, 45, 0]);
   assert.match(a!.sound.path, /\.meltor.*clips\/hello-\w+\.wav$|work.*hello-\w+\.wav$/);
   assert.deepEqual(a!.takes[0], { path: join(dir, "wide.mp4"), start: 0.5, duration: 1, width: 640, height: 360, matrix: "bt709", full: false, hlg: false });
   assert.deepEqual((await (await run("hello")).r.check()).render, []);
   await (await run("hello there")).r.project();
-  assert.deepEqual((await jobs()).map((j) => j.frames), [15, 45, 30]);
+  assert.deepEqual((await jobs()).slice(2).map((j) => j.frames), [30]);
 });
 
 test("the script's own reason is what one reads, and nothing is left behind", { skip }, async () => {

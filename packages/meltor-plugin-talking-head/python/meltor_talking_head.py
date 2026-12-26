@@ -18,7 +18,7 @@ import numpy as np
 
 FPS = 25                    # of TBDub
 FACE = 512
-GPU, RAM = 5.4, 9.0         # GiB that have to be free
+GPU, RAM = 5.4, 9.5         # GiB that have to be free
 
 
 def tell(**what):
@@ -284,7 +284,9 @@ def sound_of(job):
     r = subprocess.run([job["ffmpeg"], "-nostdin", "-v", "error", "-i", s["path"], "-map", "0:a:0", "-af", f"aresample=16000:async=1:first_pts=0,atrim=start={s['from']},asetpts=PTS-STARTPTS", "-t", f"{s['duration']:.6f}", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], capture_output=True)
     if r.returncode or not r.stdout:
         raise SystemExit(f"{os.path.basename(s['path'])}: its sound could not be read. {r.stderr.decode(errors='replace').strip()[-300:]}")
-    return np.frombuffer(r.stdout, np.float32)
+    x = np.frombuffer(r.stdout, np.float32)
+    x = (x - x.mean()) / np.sqrt(x.var() + 1e-7)  # HuBERT's way, without the silence around it
+    return np.concatenate([np.zeros(round(s["before"] * 16000), np.float32), x])
 
 
 def main(job):
@@ -322,7 +324,8 @@ def main(job):
     from taehv import Decoder, Encoder
     t0, sound = time.time(), sound_of(job)
     end = np.linspace(float(sound[-1]), 0, 161, dtype=np.float32)[1:]  # then silence, so that the mouth closes
-    heard = tbdub.hear(models["hubert"], np.concatenate([sound, end, np.zeros(tbdub.FRAMES * 16000 // FPS - len(end), np.float32)]))
+    rest = max(0, (need + tbdub.FRAMES) * 16000 // FPS - len(sound) - len(end))
+    heard = tbdub.hear(models["hubert"], np.concatenate([sound, end, np.zeros(rest, np.float32)]))
     torch.cuda.empty_cache()
     student, encode, decode = tbdub.Student(models["student"], models["prompt"]), Encoder(models["encoder"]), Decoder(models["decoder"])
     film = Film(job, Rife(models["rife_param"], models["rife_bin"]))
@@ -382,7 +385,8 @@ def main(job):
                 tell(log=f"{shown * 10} % drawn")
     film.close()
     seconds["draw"] = time.time() - t0
-    tell(done={k: round(v, 1) for k, v in seconds.items()}, gpu=round(torch.cuda.max_memory_reserved() / 2**30, 2), windows=len(plan))
+    import resource
+    tell(done={k: round(v, 1) for k, v in seconds.items()}, ram=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20, 2), gpu=round(torch.cuda.max_memory_reserved() / 2**30, 2), windows=len(plan))
 
 
 if __name__ == "__main__":

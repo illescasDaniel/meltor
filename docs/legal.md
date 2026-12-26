@@ -15,6 +15,7 @@
 | Three.js, React, VHS, Manim | free (MIT) | yours |
 | VoxCPM2, the model of the voice plugin | free (Apache 2.0), with [rules for cloned voices](#cloned-voices) | yours |
 | Cohere Transcribe 2, the model of the captions plugin | free (Apache 2.0) | yours |
+| TBDub, the model of the talking-head plugin | free (Apache 2.0), with [rules for changed faces](#changed-faces) | yours |
 | Blender | free (GPL) | yours |
 | **Remotion** | **free for some, paid for others**: [see below](#remotion) | yours |
 
@@ -59,6 +60,15 @@ Read it from Blender: [licence](https://www.blender.org/about/license/), [questi
 - **Not for impersonation, fraud or disinformation.** The model's authors forbid that.
 - **To earn money:** allowed. The model and its code are under the Apache 2.0 licence, which puts no conditions on the sound.
 
+## Changed faces
+
+`meltor-plugin-talking-head` makes a person in a recording say something else.
+
+- **Use only your own face, or one you have permission for**, and permission for these words too. A recording that you may show is not a permission to change what is said in it. In many countries the law protects how a person looks and what they are said to have said.
+- **Say that the picture is changed by AI.** YouTube [asks for it](https://support.google.com/youtube/answer/14328491) when realistic content shows a real person saying something they didn't say: answer Yes to "AI use" at the upload. The page makes an exception for a clone of your own voice, and none for your own face (read on 2026-12-26). Laws such as the EU's AI Act can ask for a label too.
+- **Not for impersonation, fraud or disinformation.**
+- **To earn money:** allowed. The licences of the code and the weights put no conditions on the video.
+
 ## If you share more than the video
 
 | You share | What to do |
@@ -69,7 +79,7 @@ Read it from Blender: [licence](https://www.blender.org/about/license/), [questi
 | Blender scenes in TypeScript or Python | put them under the GPL |
 | a `.blend` file without scripts | nothing: your file, your choice |
 | Meltor, or a changed version | keep the text of its [MIT licence](../LICENSE) with it |
-| a project with the recording of a voice | ask the person first: with it, anyone can clone the voice |
+| a project with the recording of a voice or a face | ask the person first: with it, anyone can clone the voice or change what the face says |
 | `meltor-plugin-blender`, or a changed version | the same, and its Python script stays under the [GPL](../packages/meltor-plugin-blender/python/LICENSE), with its source |
 | melty or Blender themselves, for example inside your own product | follow the GPL: include its text and offer the source code |
 
@@ -79,7 +89,7 @@ Meltor writes AV1 video and Opus sound, formats that were made to be used withou
 
 ## For people who work on Meltor
 
-- **Meltor and its plugins are MIT**, except the files that use Blender's API. There is no warranty.
+- **Meltor and its plugins are MIT**, except the files that use Blender's API and `python/tbdub.py` of the talking-head plugin. There is no warranty.
 - **melty** (MLT, movit, Qt, FFmpeg) is GPL. Meltor downloads it and runs it as a separate program. None of its code is here.
 - **The browser** that draws the scenes, `chrome-headless-shell`, is downloaded from Google and comes with its own licence file. For Remotion scenes, Remotion downloads its own build of it from its servers.
 - **Remotion** is installed by the user. None of its code is here.
@@ -88,6 +98,7 @@ Meltor writes AV1 video and Opus sound, formats that were made to be used withou
 
 - **The voice plugin** has none of the programs and models it uses. Its setup downloads them to the user's computer from their authors: Python and packages from PyPI, among them [VoxCPM](https://github.com/OpenBMB/VoxCPM) (Apache 2.0), [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT), PyTorch (BSD) and NVIDIA's CUDA libraries (NVIDIA's own licence); [uv](https://github.com/astral-sh/uv) (MIT or Apache 2.0); and the weights of VoxCPM2 (Apache 2.0) and Whisper small (MIT) from Hugging Face, read on 2026-12-25. The voice in `examples/voice` is made up: the model drew it from a description. The voice on the website is Daniel's, with Daniel's permission.
 - **The captions plugin** has no model in it. Its setup downloads the weights of [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (Apache 2.0) from Hugging Face, converted for [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT), which npm installs. The font of its styles, [Archivo](https://github.com/Omnibus-Type/Archivo), is under the OFL 1.1.
+- **The talking-head plugin** has no weights in it. Two of its files come from other projects: `python/tbdub.py` from [TBDub](https://github.com/TaoLiveAIGC/TBDub) (Apache 2.0, with the licence beside it and the changes named in the file) and `python/taehv.py` from [TAEHV](https://github.com/madebyollin/taehv) (MIT, with its notice). Its setup downloads from their authors: Python and packages as for the voice plugin, with [MediaPipe](https://github.com/google-ai-edge/mediapipe) and [OpenCV](https://github.com/opencv/opencv-python) (Apache 2.0; its package has an FFmpeg under the LGPL inside); the weights of TBDub Student, [HuBERT](https://huggingface.co/facebook/hubert-large-ll60k) and MediaPipe's face models (Apache 2.0), TAEHV and [RIFE](https://github.com/nihui/rife-ncnn-vulkan) 4.6 (MIT), read on 2026-12-26. The face on the website is Daniel's, with Daniel's permission.
 
 The rule behind the separate programs: the licence of a program does [not cover what it produces](https://www.gnu.org/licenses/gpl-faq.html#WhatCaseIsOutputGPL), and programs that talk through pipes and command lines are [normally separate works](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation).
 

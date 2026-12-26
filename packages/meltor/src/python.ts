@@ -104,9 +104,9 @@ export class PythonSetup {
 
   /** Installs what is missing. After an interruption it goes on where it was. */
   async setup({ yes = false, log = console.log }: SetupOptions = {}): Promise<void> {
-    const { command, python: version, disk } = this.#o, dir = this.home, models = this.#o.models.filter((m) => !this.#find(m)), env = !this.#environment();
+    const { command, python: version, disk } = this.#o, dir = this.home, models = this.#o.models.filter((m) => !this.#find(m)), chosen = process.env[this.#o.variable], env = !chosen && !this.#environment();
     for (const m of this.#o.models) { const at = this.#find(m); if (at) log(`${m.what}: already in ${at}`); }
-    if (!env) log(`Python with PyTorch: already in ${join(dir, "env")}`);
+    if (!env) log(`Python with PyTorch: already in ${chosen || join(dir, "env")}`);
     if (env || models.length) {
       const all = (m: Model) => [...m.files, ...(m.made ? [m.made.from] : [])], size = (m: Model) => sum(all(m).map((f) => f.size)), left = (m: Model) => sum(all(m).map((f) => f.size - got(join(this.#own(m), f.name))));
       await mkdir(dir, { recursive: true });

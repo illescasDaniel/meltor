@@ -186,10 +186,17 @@ class Tensors:
         n, = struct.unpack("<Q", self.file.read(8))
         self.start, self.names = 8 + n, {k: v for k, v in json.loads(self.file.read(n)).items() if k != "__metadata__"}
 
-    def read(self, name):
-        t = self.names[name]
-        a, b = t["data_offsets"]
-        out = torch.empty(b - a, dtype=torch.uint8)
+    def size(self, name):
+        a, b = self.names[name]["data_offsets"]
+        return b - a
+
+    def view(self, name, raw):
+        return raw.view(self.TYPES[self.names[name]["dtype"]]).view(self.names[name]["shape"])
+
+    def read(self, name, out=None):
+        """The tensor, in `out` if there is one: bytes of its size."""
+        a, b = self.names[name]["data_offsets"]
+        out = torch.empty(b - a, dtype=torch.uint8) if out is None else out
         view, at = memoryview(out.numpy()), 0
         self.file.seek(self.start + a)
         while at < b - a:
@@ -197,7 +204,7 @@ class Tensors:
             if not got:
                 raise SystemExit("the file of the model ends early. Remove it and set it up again: npx meltor-plugin-talking-head remove")
             at += got
-        return out.view(self.TYPES[t["dtype"]]).view(t["shape"])
+        return self.view(name, out)
 
 
 def to_int8(source, target):
@@ -231,14 +238,23 @@ class Student:
     """The 30 blocks wait in RAM. Each crosses to the card while the one before it works."""
     def __init__(self, weights, prompt, device="cuda"):
         self.device, self.side = device, torch.cuda.Stream()
-        tensors, around = Tensors(weights), {}
-        self.ram = [{} for _ in range(BLOCKS)]
-        for k in tensors.names:
+        self.tensors, self.blocks = Tensors(weights), []
+        names, around = [[] for _ in range(BLOCKS)], {}
+        for k in self.tensors.names:
             if k.startswith("blocks."):
-                _, i, name = k.split(".", 2)
-                self.ram[int(i)][name] = tensors.read(k).pin_memory()
+                names[int(k.split(".", 2)[1])].append(k)
             else:
-                around[k] = tensors.read(k).to(device)
+                around[k] = self.tensors.read(k).to(device)
+        for all_ in names:  # each in one piece of memory that stays in its place, so the card fetches it by itself. pin_memory() would take a third more
+            places, at = {}, 0
+            for k in all_:
+                places[k] = at, at + self.tensors.size(k)
+                at += -(-self.tensors.size(k) // 64) * 64
+            raw = torch.empty(at, dtype=torch.uint8)
+            torch.cuda.cudart().cudaHostRegister(raw.data_ptr(), at, 0)  # without it all works too, only slower
+            for k, (a, b) in places.items():
+                self.tensors.read(k, raw[a:b])
+            self.blocks.append((raw, places))
         with torch.device("meta"):
             self.net, self.block = Around(), Block()  # one block, which gets the weights of each in turn
         self.net.load_state_dict(around, assign=True)
@@ -248,11 +264,12 @@ class Student:
     def send(self, i):
         if i < BLOCKS and i not in self.ready:
             with torch.cuda.stream(self.side):
-                self.ready[i] = {k: v.to(self.device, non_blocking=True) for k, v in self.ram[i].items()}, self.side.record_event()
+                self.ready[i] = self.blocks[i][0].to(self.device, non_blocking=True), self.side.record_event()
 
-    def put(self, weights):
+    def put(self, i, raw):
         layers = {}
-        for k, v in weights.items():
+        for whole, (a, b) in self.blocks[i][1].items():
+            k, v = whole.split(".", 2)[2], self.tensors.view(whole, raw[a:b])
             name, _, end = k.partition(".weight.") if ".weight." in k else k.rpartition(".")
             layers.setdefault(name, {})[f"weight.{end}" if ".weight." in k else end] = v
         for name, own in layers.items():
@@ -275,12 +292,11 @@ class Student:
         here = torch.cuda.current_stream()
         for i in range(BLOCKS):
             self.send(i)
-            weights, sent = self.ready.pop(i)
+            raw, sent = self.ready.pop(i)
             self.send(i + 1)
             here.wait_event(sent)
-            for w in weights.values():
-                w.record_stream(here)
-            self.put(weights)
+            raw.record_stream(here)
+            self.put(i, raw)
             y = self.block(y, self.context, heard, t6, self.freqs)
         y = net.head(y[:, half:], t[None].repeat_interleave(places, 1)[:, half:]).view(1, LATENTS, SIDE // 2, SIDE // 2, 2, 2, CHANNELS)
         return y.permute(0, 6, 1, 2, 4, 3, 5).reshape(1, CHANNELS, LATENTS, SIDE, SIDE)
@@ -300,7 +316,7 @@ class Student:
 # What is heard: four layers of HuBERT, 50 times a second.
 
 def hear(folder, sound, device="cuda", piece=60, around=2, rate=16000):
-    """Features of `sound` (16 kHz, with silence at its end), as [time, layer, 1024]. Long sound goes in pieces."""
+    """Features of `sound` (16 kHz, mean 0 and variance 1, with silence at its end), as [time, layer, 1024]. Long sound goes in pieces."""
     from transformers import HubertConfig, HubertModel
     config = HubertConfig.from_pretrained(folder)
     config.num_hidden_layers = 13  # of 24: layers 9 to 12 are used
@@ -309,7 +325,7 @@ def hear(folder, sound, device="cuda", piece=60, around=2, rate=16000):
     renamed = lambda k: k[: k.rfind(".") + 1] + names.get(k[k.rfind(".") + 1:], k[k.rfind(".") + 1:])
     model.load_state_dict({renamed(k): v for k, v in torch.load(f"{folder}/pytorch_model.bin", map_location="cpu", weights_only=True).items() if renamed(k) in wanted})
     model = model.to(device).eval()
-    sound, out = (sound - sound.mean()) / np.sqrt(sound.var() + 1e-7), []
+    out = []
     for a in range(0, len(sound), piece * rate):
         before, end = min(a, around * rate), a + piece * rate
         last = end >= len(sound) - rate  # no piece shorter than a second

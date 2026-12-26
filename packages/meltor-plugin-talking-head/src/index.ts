@@ -14,8 +14,11 @@ export interface TalkingHeadOptions {
    * after another, with a cut between them. Where the sound is longer, all of it runs backwards, then forwards again.
    */
   takes: string | Part | readonly (string | Part)[];
-  /** What the person says: a sound file, a part of one, or a sound clip such as a sentence of `meltor-plugin-voice`. The clip is as long as this. */
+  /** What the person says: a sound file, a part of one, or a sound clip such as a sentence of `meltor-plugin-voice`. The clip is as long as this, with `before` and `after`. */
   sound: string | Part | SoundClip;
+  /** Seconds of silence before and after the sound, with the mouth closed. Default 0. Start the sound on its audio track `before` seconds later. */
+  before?: number;
+  after?: number;
   /** Pixels. Default: 720 on the shorter side, in the shape of the first take. With both, takes of another shape are cropped around the face. */
   width?: number;
   height?: number;
@@ -31,11 +34,12 @@ const SCRIPT = fileURLToPath(new URL("../python/meltor_talking_head.py", import.
 const { version: VERSION } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 const SHORTER_SIDE = 720;
 
-export function talkingHead({ takes: given, sound, width, height, zoom = 1, seed = 1, name }: TalkingHeadOptions): Clip {
+export function talkingHead({ takes: given, sound, before = 0, after = 0, width, height, zoom = 1, seed = 1, name }: TalkingHeadOptions): Clip {
   const takes = (Array.isArray(given) ? given : [given]).map((t) => part(t as string | Part, "takes"));
   if (!takes.length) throw new MeltorError("talkingHead() needs takes: at least one recording of a face");
   const spoken = isSoundClip(sound) ? sound : undefined, file = spoken ? undefined : part(sound as string | Part, "sound");
   for (const [k, n] of Object.entries({ width, height })) if (n !== undefined && !(Number.isInteger(n) && n >= 160 && n % 2 === 0)) throw new MeltorError(`talkingHead(): ${k} ${n} is not an even whole number of at least 160`);
+  for (const [k, n] of Object.entries({ before, after })) if (!(n >= 0 && n < Infinity)) throw new MeltorError(`talkingHead(): ${k} ${n} is not a length in seconds`);
   if (!(zoom >= 1 && zoom <= 8)) throw new MeltorError(`talkingHead(): zoom ${zoom} is not between 1 and 8`);
   if (!Number.isInteger(seed)) throw new MeltorError(`talkingHead(): seed ${seed} is not a whole number`);
   const length = async (ctx: PlanContext): Promise<number> => {
@@ -53,13 +57,13 @@ export function talkingHead({ takes: given, sound, width, height, zoom = 1, seed
   return {
     name: name ?? (spoken?.name ?? basename(file!.path, extname(file!.path))), plugin: `meltor-plugin-talking-head ${VERSION}`, recipe: "meltor-plugin-talking-head 0.1.0",
     file: basename(takes[0]!.path), gpu: true, tiles: false, allowBlack: true, // real footage may have black areas
-    options: { takes, sound: file ?? "clip", width, height, zoom, seed },
+    options: { takes, sound: file ?? "clip", before, after, width, height, zoom, seed },
     ...(spoken ? { sounds: [spoken] } : {}),
     // Until the sentence is spoken there is no file of it, and so no finished clip.
     inputs: (ctx) => [...new Set([...takes.map((t) => t.path), spoken ? ctx.sound(spoken).file : file!.path])].filter((p) => p !== undefined).map((p) => ctx.resolve(p)),
     async output(ctx) {
       const { width, height, looks } = await size(ctx), [n, d] = ctx.video.fps;
-      return { width, height, frames: Math.max(1, Math.round((await length(ctx)) * n / d)), color: hlg(ctx, looks) ? "hlg" : "sdr" };
+      return { width, height, frames: Math.max(1, Math.round((before + (await length(ctx)) + after) * n / d)), color: hlg(ctx, looks) ? "hlg" : "sdr" };
     },
     async render(out, ctx) {
       const { python, models: [student, ears, pictures, between, face] } = tools.installed() as { python: string; models: [string, string, string, string, string] };
@@ -68,7 +72,7 @@ export function talkingHead({ takes: given, sound, width, height, zoom = 1, seed
       await runPython(python, SCRIPT, {
         ffmpeg: ctx.engine.ffmpeg, out, width, height, fps: rate(ctx.output.fps), frames, color, zoom, seed, encode: encode(color === "hlg"),
         takes: takes.map((t, i) => { const { duration, ...l } = looks[i]!; return { path: ctx.resolve(t.path), start: t.from ?? 0, duration: within(t, duration), ...l }; }),
-        sound: { path: ctx.resolve(path), from: file?.from ?? 0, duration: await length(ctx) },
+        sound: { path: ctx.resolve(path), before, from: file?.from ?? 0, duration: await length(ctx) },
         models: {
           student: join(student, "tbdub_student_int8.safetensors"), prompt: join(student, "null_prompt_emb.pt"), hubert: ears, encoder: join(pictures, "taew2_2.safetensors"), decoder: join(pictures, "taew2_2_super.safetensors"),
           rife_param: join(between, "flownet.param"), rife_bin: join(between, "flownet.bin"), detector: join(face, "blaze_face_full_range.tflite"), landmarks: join(face, "face_landmarker.task"),
