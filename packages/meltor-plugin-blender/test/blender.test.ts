@@ -47,7 +47,7 @@ after(() => rm(dir, { recursive: true, force: true }));
 
 const context = (): Omit<RenderContext, "output"> => ({
   dir, resolve: (p) => join(dir, p), video: { width: 64, height: 36, fps: [30, 1], color: "sdr" }, frames: undefined, cache: join(dir, ".cache"),
-  browser: () => { throw new Error("no browser is needed"); }, engine: engine!, log: (l) => log.push(l),
+  browser: () => { throw new Error("no browser is needed"); }, sound: (c) => c.estimate, engine: engine!, log: (l) => log.push(l),
 });
 async function output(clip: Clip): Promise<RenderContext> {
   const ctx = context(), o = typeof clip.output === "function" ? await clip.output(ctx) : clip.output;

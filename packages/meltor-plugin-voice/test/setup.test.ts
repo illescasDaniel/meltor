@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { exec } from "@danielxir96/meltor";
-import { download, installed, LISTENER, remove, SPEAKER } from "../src/setup.ts";
+import { download } from "@danielxir96/meltor/python";
+import { LISTENER, SPEAKER, tools } from "../src/setup.ts";
 
 let dir = "";
 before(async () => { dir = await mkdtemp(join(tmpdir(), "meltor-voice-")); process.env["MELTOR_HOME"] = dir; process.env["HF_HUB_CACHE"] = join(dir, "hub"); delete process.env["MELTOR_VOICE_PYTHON"]; });
@@ -45,7 +46,7 @@ test("a download goes on after an interruption, and only the right file is kept"
 });
 
 test("without the model there is a command to run, which shows sizes and asks first", async () => {
-  assert.throws(() => installed(), /npx meltor-plugin-voice setup/);
+  assert.throws(() => tools.installed(), /npx meltor-plugin-voice setup/);
   const r = await cli("setup"), out = r.stdout.toString();
   assert.equal(r.code, 1);
   assert.match(out, /PyTorch: 4\.4 GB to download, 7\.5 GB on disk\n.*VoxCPM2.*: 5\.0 GB\n.*Whisper.*: 0\.5 GB\nIn all 9\.8 GB to download and 12\.9 GB on disk; .* are free/);
@@ -55,16 +56,16 @@ test("without the model there is a command to run, which shows sizes and asks fi
 });
 
 test("models in Hugging Face's cache are used, but only whole ones, and remove leaves them", async () => {
-  const at = (m: typeof SPEAKER) => join(dir, "hub", `models--${m.repo.replace("/", "--")}`, "snapshots", m.revision);
+  const at = (m: typeof SPEAKER) => join(dir, "hub", `models--${m.repo!.replace("/", "--")}`, "snapshots", m.revision);
   for (const m of [SPEAKER, LISTENER]) { await mkdir(at(m), { recursive: true }); for (const f of m.files) { await writeFile(join(at(m), f.name), ""); await truncate(join(at(m), f.name), f.size); } } // empty blocks
   process.env["MELTOR_VOICE_PYTHON"] = process.execPath;
-  assert.deepEqual(installed(), { python: process.execPath, model: at(SPEAKER), listener: at(LISTENER) });
+  assert.deepEqual(tools.installed(), { python: process.execPath, models: [at(SPEAKER), at(LISTENER)] });
   await truncate(join(at(SPEAKER), "model.safetensors"), 5);
-  assert.throws(() => installed(), /only in part/);
+  assert.throws(() => tools.installed(), /only in part/);
   delete process.env["MELTOR_VOICE_PYTHON"];
   await writeFile(join(dir, "voice/x"), "x");
   const lines: string[] = [];
-  await remove({ yes: true, log: (l) => lines.push(l) });
+  await tools.remove({ yes: true, log: (l) => lines.push(l) });
   assert.ok(!existsSync(join(dir, "voice")) && existsSync(at(LISTENER)));
   assert.match(lines.join("\n"), /deleted .*voice\nnot deleted.*hub/);
 });

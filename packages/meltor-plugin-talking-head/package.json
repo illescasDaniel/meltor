@@ -1,0 +1,52 @@
+{
+  "name": "meltor-plugin-talking-head",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Meltor plugin: a real take of you, whose mouth says another sound, made on your own graphics card",
+  "keywords": [
+    "meltor",
+    "meltor-plugin",
+    "talking-head",
+    "lip-sync",
+    "dubbing",
+    "video",
+    "local-ai",
+    "tbdub"
+  ],
+  "license": "MIT",
+  "author": "Daniel Illescas Romero",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/illescasDaniel/meltor.git",
+    "directory": "packages/meltor-plugin-talking-head"
+  },
+  "homepage": "https://github.com/illescasDaniel/meltor/tree/main/packages/meltor-plugin-talking-head#readme",
+  "bugs": "https://github.com/illescasDaniel/meltor/issues",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "os": [
+    "linux"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "meltor-plugin-talking-head": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "python/*.py",
+    "python/requirements.txt",
+    "LICENSE-APACHE",
+    "!dist/.tsbuildinfo"
+  ],
+  "peerDependencies": {
+    "@danielxir96/meltor": "^0.2.6"
+  }
+}

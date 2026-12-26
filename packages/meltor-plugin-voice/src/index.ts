@@ -1,11 +1,10 @@
 /** Narration from text, in a voice cloned from a recording (VoxCPM2: https://github.com/OpenBMB/VoxCPM). */
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
-import { createInterface } from "node:readline";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MeltorError, type PlanContext, type SoundClip, type SoundMaker, type SoundPart, start, type Word } from "@danielxir96/meltor";
-import { installed } from "./setup.ts";
+import { MeltorError, type PlanContext, type SoundClip, type SoundMaker, type SoundPart, type Word } from "@danielxir96/meltor";
+import { runPython } from "@danielxir96/meltor/python";
+import { tools } from "./setup.ts";
 
 export interface VoiceOptions {
   /** 12 to 16 s of clean speech in whole sentences: your own voice, or one you have permission for. Its pace becomes the pace of the narration. */
@@ -28,7 +27,7 @@ export interface Voice {
 
 /** What Python gets for each text. */
 interface Line { text: string; reference: string; transcript: string; seed: number; pause: number }
-type Said = { line: number; words: Word[]; warning?: string } | { log: string } | { error: string };
+interface Said { line: number; words: Word[]; warning?: string }
 
 const SCRIPT = fileURLToPath(new URL("../python/meltor_voice.py", import.meta.url));
 const { version: VERSION } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
@@ -63,31 +62,11 @@ function guess(words: readonly string[], pause: number): { duration: number; wor
 /** One for all voices, so that the model is loaded once. */
 const maker: SoundMaker = {
   async make(parts: readonly SoundPart[], ctx: PlanContext) {
-    const { python, model, listener } = installed();
-    await mkdir(ctx.cache, { recursive: true });
-    const dir = await mkdtemp(join(ctx.cache, "voice-"));
-    try {
-      const job = join(dir, "job.json"), lines = parts.map((p) => { const line = p.clip.options as Line; return { ...line, reference: ctx.resolve(line.reference), out: p.out }; });
-      await writeFile(job, JSON.stringify({ model, listener, lines }));
-      const p = start(python, [SCRIPT, job], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", HF_HUB_OFFLINE: "1" } });
-      let err = "", failed: string | undefined, stopped = false;
-      p.stderr!.on("data", (d) => { err = (err + d).slice(-8000); });
-      const closed = new Promise<number>((done, fail) => { p.on("close", (c, signal) => { stopped = signal === "SIGTERM" || signal === "SIGINT"; done(c ?? 1); }); p.on("error", fail); });
-      closed.catch(() => {});
-      for await (const text of createInterface({ input: p.stdout! })) {
-        if (!text.startsWith("{")) continue; // a library's own message
-        const said = JSON.parse(text) as Said;
-        if ("log" in said) ctx.log(said.log);
-        else if ("error" in said) failed = said.error;
-        else {
-          const part = parts[said.line]!;
-          await part.done(said.words);
-          if (said.warning) ctx.log(`warning: "${part.clip.name}": ${said.warning}`);
-        }
-      }
-      const code = await closed;
-      if (stopped) throw new MeltorError("stopped. The sentences that were finished are kept");
-      if (code || failed) throw new MeltorError(failed ?? `the voice could not be made:\n${err.trim().split(/[\n\r]+/).filter((l) => !/\d+%\|/.test(l)).slice(-12).map((l) => `  ${l}`).join("\n")}`);
-    } finally { await rm(dir, { recursive: true, force: true }); }
+    const { python, models: [model, listener] } = tools.installed(), lines = parts.map((p) => { const line = p.clip.options as Line; return { ...line, reference: ctx.resolve(line.reference), out: p.out }; });
+    await runPython(python, SCRIPT, { model, listener, lines }, ctx, { failed: "the voice could not be made", stopped: "stopped. The sentences that were finished are kept" }, async (line) => {
+      const said = line as unknown as Said, part = parts[said.line]!;
+      await part.done(said.words);
+      if (said.warning) ctx.log(`warning: "${part.clip.name}": ${said.warning}`);
+    });
   },
 };

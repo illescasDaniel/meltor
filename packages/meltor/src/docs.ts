@@ -30,7 +30,7 @@ const TOPICS: Topic[] = [
   { name: "sound", about: "loudness and peaks, measuring and replacing the sound", sections: ["Sound"], modules: ["sound", "mix"] },
   { name: "files", about: ".mlt projects, checking and comparing finished files", sections: ["Projects and finished files"], modules: ["verify", "validate"] },
   { name: "api", about: "the other functions and classes, for scripts and plugins" },
-  { name: "plugins", about: "write a plugin: guide, the Clip interface, helpers for browser scenes", modules: ["clip", "browser/"] },
+  { name: "plugins", about: "write a plugin: guide, the Clip interface, helpers for browser scenes and for models in Python", modules: ["clip", "browser/", "python"] },
   { name: "example", about: "one complete video file" },
 ];
 

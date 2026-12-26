@@ -109,6 +109,7 @@ export class Clips {
     const { dir, video, engine, browser, log, work } = this.#o, said = new Set<string>();
     return {
       dir, video, engine, resolve: (p) => resolve(dir, p), browser: () => findBrowser(browser), cache: join(work, "cache"),
+      sound: (c) => { const { done, file } = this.sounds.get(soundId(c)) ?? {}; return done ? { ...done.timing, file: file! } : c.estimate; },
       log: (l) => { if (!said.has(l)) log(`  ${clip.name}: ${l}`); said.add(l); }, // every tab prints the same warnings
       get frames() { asked(); return frames; },
     };

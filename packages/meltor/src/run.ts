@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isSoundClip, type RenderContext, type SoundClip, soundId } from "./clip.ts";
+import { isClip, isSoundClip, type RenderContext, type SoundClip, soundId } from "./clip.ts";
 import { Clips, type Job, type SoundJob, type Unused } from "./clips.ts";
 import { type Engine, findEngine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
@@ -59,9 +59,10 @@ async function importVideo(file: string): Promise<VideoFile> {
   return module.default;
 }
 
-/** All clips of a video that are only sound. */
+/** All clips of a video that are only sound, also those that other clips are made from. */
 function soundClips(video: Video): SoundClip[] {
-  return [...video.timed, ...video.tracks.flatMap((t) => [...t.items.map((p) => p.source), ...(t.voice?.cuts.map((c) => c.path) ?? [])]).filter(isSoundClip)];
+  const sources = video.tracks.flatMap((t) => [...t.items.map((p) => p.source), ...(t.voice?.cuts.map((c) => c.path) ?? [])]);
+  return [...video.timed, ...sources.flatMap((s) => (isClip(s) ? s.sounds ?? [] : s)).filter(isSoundClip)];
 }
 
 type Log = (line: string) => void;

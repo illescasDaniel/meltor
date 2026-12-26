@@ -36,6 +36,8 @@ export interface PlanContext {
   /** Meltor's browser (chrome-headless-shell, or the one of --browser). */
   browser(): string;
   engine: Engine;
+  /** One of the clip's `sounds`: its length and words, and the finished file. Without `file` it isn't made yet, and the times are a guess. */
+  sound(clip: SoundClip): SoundTiming & { file?: string };
   log(line: string): void;
 }
 
@@ -68,6 +70,8 @@ export interface Clip extends ClipSource {
    * stills, not with --check, and each time: return at once if there is nothing to do. `gpu()` waits for the graphics card.
    */
   prepare?(ctx: PlanContext, gpu: () => Promise<void>): Promise<void>;
+  /** Sound clips this one is made from, such as the sentence a person says in it. Meltor makes them first; `inputs` lists their files. */
+  sounds?: readonly SoundClip[];
   /** Size, length and colour of what render() writes. Asked only when the clip has to be rendered. */
   output: ClipOutput | ((ctx: PlanContext) => Promise<ClipOutput> | ClipOutput);
   /** `render` may run next to that of another clip with `parallel`, of another scene file. Only for clips with `gpu`. */
