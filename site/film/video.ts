@@ -16,6 +16,7 @@ const cubes = threejs("./scenes/cubes.ts");
 const glass = blender("./scenes/glass.ts");
 const circles = manim("./scenes/circles.py");
 const page = html("./scenes/page.html", fonts);
+const heard = html("./scenes/heard.html", fonts);
 const frames = remotion("./scenes/frames.tsx", fonts);
 const check = vhs("./scenes/check.tape");
 const me = voice(narrator);
@@ -37,6 +38,7 @@ export default video({ size: "4k", fps: 60 }, (v) => {
     .add(page, { duration: 4 })
     .add(spoken, { duration: 4 })
     .add(rings, { duration: 4 })
+    .add(heard, { duration: 4 })
     .add(frames, { duration: 4 })
     .add(check, { duration: 4 })
     .add(melt, { from: 4, duration: 6, filters: [f.liftGammaGain({ gain: 0.25 })] })
@@ -44,29 +46,31 @@ export default video({ size: "4k", fps: 60 }, (v) => {
 
   // On top: a title, a picture in the corner, then every shot at once.
   v.track("a").add(remotion("./scenes/title.tsx", fonts), { start: 0.5, duration: 3.5 })
-    .add(melt, { start: 37, from: 5, duration: 3, fade: 0.25, filters: corner() })
-    .add(melt, { start: 40, from: 4, duration: 6, filters: tile(0, 0) });
-  v.track("b").add(words, { start: 40.5, duration: 5.5, hold: true, filters: tile(1, 0) });
-  v.track("c").add(cubes, { start: 41, duration: 5, hold: true, filters: tile(2, 0) });
-  v.track("d").add(glass, { start: 41.5, duration: 4.5, hold: true, filters: tile(3, 0) });
-  v.track("e").add(circles, { start: 42, duration: 4, hold: true, filters: tile(4, 0) });
-  v.track("f").add(page, { start: 42.25, duration: 3.75, hold: true, filters: tile(0, 1) });
-  v.track("g").add(spoken, { start: 42.5, duration: 3.5, hold: true, filters: tile(1, 1) });
-  v.track("h").add(rings, { start: 42.75, duration: 3.25, hold: true, filters: tile(2, 1) });
-  v.track("text").add(written, { start: 28.4, duration: 3.6, hold: true })
-    .add(written, { start: 42.75, duration: 3.25, hold: true, filters: tile(2, 1) });
-  v.track("i").add(frames, { start: 43, duration: 3, hold: true, filters: tile(3, 1) });
-  v.track("j").add(check, { start: 43.25, duration: 2.75, hold: true, filters: tile(4, 1) });
+    .add(melt, { start: 45, from: 5, duration: 3, fade: 0.25, filters: corner() })
+    .add(melt, { start: 48, from: 4, duration: 6, filters: tile(0, 0) });
+  v.track("b").add(words, { start: 48.5, duration: 5.5, hold: true, filters: tile(1, 0) });
+  v.track("c").add(cubes, { start: 49, duration: 5, hold: true, filters: tile(2, 0) });
+  v.track("d").add(glass, { start: 49.5, duration: 4.5, hold: true, filters: tile(3, 0) });
+  v.track("e").add(circles, { start: 50, duration: 4, hold: true, filters: tile(0, 1) });
+  v.track("f").add(page, { start: 50.25, duration: 3.75, hold: true, filters: tile(1, 1) });
+  v.track("g").add(spoken, { start: 50.5, duration: 3.5, hold: true, filters: tile(2, 1) });
+  v.track("h").add(head, { start: 50.75, duration: 3.25, hold: true, filters: tile(3, 1) });
+  v.track("i").add(rings, { start: 51, duration: 3, hold: true, filters: tile(0, 2) });
+  v.track("text").add(written, { start: 32.4, duration: 3.6, hold: true })
+    .add(written, { start: 51, duration: 3, hold: true, filters: tile(0, 2) });
+  v.track("j").add(heard, { start: 51.25, duration: 2.75, hold: true, filters: tile(1, 2) });
+  v.track("k").add(frames, { start: 51.5, duration: 2.5, hold: true, filters: tile(2, 2) });
+  v.track("l").add(check, { start: 51.75, duration: 2.25, hold: true, filters: tile(3, 2) });
 
   // The music makes room for the voice.
   v.audio("voice").add(nobody, { start: 24.5 })
-    .add(every, { start: 28.4 });
-  v.audio("music").add("media/music.wav", { start: 0, filters: [f.volume([[24, 0], [24.4, -12], [31.4, -12], [32, 0]])] });
+    .add(every, { start: 32.4 });
+  v.audio("music").add("media/music.wav", { start: 0, filters: [f.volume([[24, 0], [24.4, -12], [35.4, -12], [36, 0]])] });
 });
 
-/** From the full frame to its place in a wall of five by two, in half a second. */
+/** From the full frame to its place in a wall of four by three, in half a second. */
 function tile(column: number, row: number) {
-  return [f.rect([[0, [0, 0, 3840, 2160]], [0.5, [60 + column * 754, 659 + row * 446, 704, 396]]])];
+  return [f.rect([[0, [0, 0, 3840, 2160]], [0.5, [85 + column * 930, 287 + row * 545, 880, 495]]])];
 }
 
 function corner() {
