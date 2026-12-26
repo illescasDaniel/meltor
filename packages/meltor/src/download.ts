@@ -1,7 +1,7 @@
 /** For plugins that install something large: ask first, and go on after an interruption. */
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
+import { mkdir, rename, rm, stat, statfs } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Readable, Transform } from "node:stream";
@@ -11,13 +11,33 @@ import { MeltorError, message } from "./errors.ts";
 /** A size for people. */
 export const GB = (n: number): string => (n < 1e8 ? `${(n / 1e6).toFixed(0)} MB` : `${(n / 1e9).toFixed(1)} GB`);
 
+/** Bytes that are free where this folder is, or will be: nothing is made before the answer. */
+export async function freeSpace(dir: string): Promise<number> {
+  while (!existsSync(dir)) dir = dirname(dir);
+  const { bavail, bsize } = await statfs(dir);
+  return bavail * bsize;
+}
+
+/** For the command of a setup: Ctrl+C and other signals end it with a word on how to go on. `stop` ends what it has started. */
+export function stoppable(stop: () => void = () => {}): void {
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) process.once(signal, () => {
+    stop();
+    console.error("\nstopped. Run it again to go on");
+    process.exit(code);
+  });
+}
+
 /** `yes`: somebody agreed already. Without a terminal it is an error: nobody can answer. */
 export async function ask(question: string, yes: boolean, log: (line: string) => void): Promise<boolean> {
   if (yes) return true;
   if (!process.stdin.isTTY) throw new MeltorError("nobody can answer here. If the owner of this computer agrees, run it again with --yes");
   const lines = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const agreed = /^y(es)?$/i.test((await lines.question(`${question} [y/N] `)).trim());
+    const answer = await lines.question(`${question} [y/N] `).catch((e: Error) => {
+      if (e.name !== "AbortError") throw e; // Ctrl+C is a no
+      console.log();
+      return "";
+    }), agreed = /^y(es)?$/i.test(answer.trim());
     if (!agreed) log("nothing was changed");
     return agreed;
   } finally { lines.close(); }

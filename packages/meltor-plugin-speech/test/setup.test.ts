@@ -1,7 +1,7 @@
 /** The setup without its large download, and what the command says without a model. */
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, truncate, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -22,11 +22,12 @@ test("without the model there is a command to run, which shows the size and asks
   assert.match(r.stdout.toString(), /2\.4 GB to download/);
   assert.match(r.stderr.toString(), /--yes/);
   assert.match((await cli("setup", "--small")).stdout.toString(), /0\.5 GB to download/);
-  assert.deepEqual(await readdir(join(dir, "speech")), []);
+  assert.ok(!existsSync(join(dir, "speech"))); // nothing was agreed to
 });
 
 test("after a stopped download the setup says how much is left", async () => {
   const file = join(dir, "speech/cohere-transcribe-2.0-Q8_0.gguf"), lines: string[] = [];
+  await mkdir(join(dir, "speech"), { recursive: true });
   await writeFile(`${file}.part`, "");
   await truncate(`${file}.part`, 1_000_000_000);
   await assert.rejects(setup({ log: (l) => lines.push(l), command: "other-plugin" }), /--yes/);

@@ -6,7 +6,7 @@ export type { VoiceOptions } from "./project.ts";
 export { isClip, isSoundClip } from "./clip.ts";
 export type { Clip, ClipOutput, ClipSource, Color, PlanContext, RenderContext, SoundClip, SoundMaker, SoundPart, SoundTiming, VideoFormat, Word } from "./clip.ts";
 export { MeltorError } from "./errors.ts";
-export { ask, download, GB } from "./download.ts";
+export { ask, download, freeSpace, GB, stoppable } from "./download.ts";
 export { dataDir, Engine, findBrowser, findEngine } from "./engine.ts";
 export { exec, must, start, which } from "./process.ts";
 export { rate, type Rate } from "./time.ts";

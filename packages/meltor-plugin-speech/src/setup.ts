@@ -1,8 +1,8 @@
 /** The speech models: one file each, at a fixed revision, checked by its sha256. */
 import { existsSync, statSync } from "node:fs";
-import { mkdir, rm, stat, statfs } from "node:fs/promises";
+import { rm, rmdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { ask, dataDir, download, GB, MeltorError } from "@danielxir96/meltor";
+import { ask, dataDir, download, freeSpace, GB, MeltorError } from "@danielxir96/meltor";
 
 type Log = (line: string) => void;
 interface Model { url: string; size: number; sha256: string }
@@ -40,8 +40,7 @@ export interface SetupOptions {
 export async function setup({ model = "large", yes = false, log = console.log, command = "meltor-plugin-speech" }: SetupOptions = {}): Promise<void> {
   const { url, size } = MODELS[model], file = fileOf(model), left = size - (statSync(`${file}.part`, { throwIfNoEntry: false })?.size ?? 0);
   if (existsSync(file)) return log(`the ${model} speech model is already in ${file}`);
-  await mkdir(folder(), { recursive: true });
-  const { bavail, bsize } = await statfs(folder()), free = bavail * bsize;
+  const free = await freeSpace(folder());
   log(`Cohere Transcribe 2, ${model}, the model that listens (Apache-2.0): ${GB(size)} to download from ${new URL(url).host}, and as much on disk in ${folder()}${left < size ? `, ${GB(left)} of it still to download` : ""}; ${GB(free)} are free.`);
   log(`Your recordings stay on this computer. Remove it with: npx ${command} remove`);
   if (free < left + 1e9) throw new MeltorError(`not enough space: ${GB(left + 1e9)} have to be free (1 GB to spare)`);
@@ -56,4 +55,5 @@ export async function remove({ yes = false, log = console.log }: Pick<SetupOptio
   const sizes = await Promise.all(files.map(async (f) => (await stat(f)).size));
   if (!await ask(`Delete ${files.join(" and ")} (${GB(sizes.reduce((a, b) => a + b, 0))})? The words that were heard stay in your projects.`, yes, log)) return;
   for (const f of files) { await rm(f); log(`deleted ${f}`); }
+  await rmdir(folder()).catch(() => {}); // only if nothing else is in it
 }

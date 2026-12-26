@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { MeltorError } from "@danielxir96/meltor";
+import { MeltorError, stoppable } from "@danielxir96/meltor";
 import { type Heard, listener, type Part, part } from "./listen.ts";
 import { remove, setup } from "./setup.ts";
 import { cards, srt } from "./words.ts";
@@ -50,6 +50,7 @@ try {
   else if (what === "setup" || what === "remove") {
     if (files.length) throw new MeltorError(`${files.join(" ")}: ${what} takes no files`);
     wrong("listen", "format", "out", "language", "processor", "quiet");
+    if (what === "setup") stoppable();
     await (what === "setup" ? setup({ yes: !!v.yes, model }) : remove({ yes: !!v.yes }));
   } else if (what === "listen") {
     wrong("setup and remove", "yes");

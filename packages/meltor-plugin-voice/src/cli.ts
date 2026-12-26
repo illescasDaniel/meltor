@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { MeltorError } from "@danielxir96/meltor";
-import { remove, setup } from "./setup.ts";
+import { MeltorError, stoppable } from "@danielxir96/meltor";
+import { remove, setup, stop } from "./setup.ts";
 
 const HELP = `meltor-plugin-voice: narration from text, in a voice cloned from a recording
 
@@ -11,6 +11,8 @@ const HELP = `meltor-plugin-voice: narration from text, in a voice cloned from a
 
   --yes    don't ask
 `;
+
+stoppable(stop);
 
 try {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { yes: { type: "boolean" }, help: { type: "boolean", short: "h" } } }), [what, ...rest] = positionals;
