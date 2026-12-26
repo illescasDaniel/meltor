@@ -1,6 +1,6 @@
 # meltor-plugin-speech
 
-What was said in a video or a sound file, and when each word was. It is heard on your computer: no account, no cloud, no Python. [Meltor](https://www.npmjs.com/package/@danielxir96/meltor)'s [captions](../meltor-plugin-captions/README.md) use it, and so can scripts in any language.
+What was said in a video or a sound file, and when each word was. It is heard on your computer: no account, no cloud, no Python. [Meltor](https://www.npmjs.com/package/@danielxir96/meltor)'s [captions](../meltor-plugin-captions/README.md) use it, its [voice](../meltor-plugin-voice/README.md) checks its sentences with it, and so can scripts in any language.
 
 ```bash
 npm install @danielxir96/meltor meltor-plugin-speech

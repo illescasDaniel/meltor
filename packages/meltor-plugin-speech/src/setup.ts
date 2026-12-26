@@ -27,6 +27,12 @@ export function installed(name: ModelName, command = "meltor-plugin-speech"): st
   return file;
 }
 
+/** Bytes of a model, and how many of them are still to download: for a plugin that asks for everything in one question. */
+export function downloadSize(name: ModelName): { size: number; left: number } {
+  const { size } = MODELS[name], file = fileOf(name);
+  return { size, left: existsSync(file) ? 0 : size - (statSync(`${file}.part`, { throwIfNoEntry: false })?.size ?? 0) };
+}
+
 export interface SetupOptions {
   model?: ModelName;
   /** Don't ask. */
@@ -38,7 +44,7 @@ export interface SetupOptions {
 
 /** Downloads a model after a question. After an interruption it goes on where it was. */
 export async function setup({ model = "large", yes = false, log = console.log, command = "meltor-plugin-speech" }: SetupOptions = {}): Promise<void> {
-  const { url, size } = MODELS[model], file = fileOf(model), left = size - (statSync(`${file}.part`, { throwIfNoEntry: false })?.size ?? 0);
+  const { url } = MODELS[model], file = fileOf(model), { size, left } = downloadSize(model);
   if (existsSync(file)) return log(`the ${model} speech model is already in ${file}`);
   const free = await freeSpace(folder());
   log(`Cohere Transcribe 2, ${model}, the model that listens (Apache-2.0): ${GB(size)} to download from ${new URL(url).host}, and as much on disk in ${folder()}${left < size ? `, ${GB(left)} of it still to download` : ""}; ${GB(free)} are free.`);

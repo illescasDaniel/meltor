@@ -4,7 +4,7 @@ For newer versions: make an environment by hand, try it, and run this with its P
 here (a web page, training, a denoiser), so it goes in with `uv pip install --no-deps`:
 
     uv venv -p 3.12 env
-    uv pip install -p env torch torchaudio transformers einops librosa soundfile safetensors pydantic tqdm huggingface-hub sentencepiece faster-whisper
+    uv pip install -p env torch torchaudio transformers einops librosa soundfile safetensors pydantic tqdm huggingface-hub sentencepiece
     uv pip install -p env --no-deps voxcpm
     env/bin/python scripts/requirements.py
 """

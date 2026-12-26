@@ -108,7 +108,7 @@ Put this into the `AGENTS.md` or `CLAUDE.md` of your project:
 - An X server, or XWayland under Wayland: the engine needs it for the graphics card.
 - With systemd, all renderers together get a memory limit, so a big video can't take the desktop down.
 
-No Python and no FFmpeg of your own: the engine brings what it needs. Three plugins need more: VHS recordings need VHS itself and an FFmpeg with x264 on `PATH`, Blender scenes need Blender, Manim scenes need Manim (and LaTeX for formulas). The voice plugin installs its own Python and model (13 GB on disk), the speech and captions plugins share a speech model (2.4 GB).
+No Python and no FFmpeg of your own: the engine brings what it needs. Three plugins need more: VHS recordings need VHS itself and an FFmpeg with x264 on `PATH`, Blender scenes need Blender, Manim scenes need Manim (and LaTeX for formulas). The voice plugin installs its own Python and model (13 GB on disk). The speech and captions plugins share a speech model (2.4 GB).
 
 Tested on one machine: an RTX 4070 laptop with CachyOS. Other limits are in [docs/status.md](docs/status.md#known-limits).
 

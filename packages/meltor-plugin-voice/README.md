@@ -39,7 +39,7 @@ Two voices in one video are two calls of `voice()`.
 ## How it works
 
 - **Only what changed is spoken again**: a sentence, its options, or the recording. All missing sentences are made in one go, so the model loads once. If the run is stopped, the finished ones are kept.
-- **Every sentence is checked.** A second model, Whisper, writes down what it hears. When words are missing or different, Meltor tries again, up to three times, keeps the best take and warns if it still differs. It can't hear a strange tone, so listen before you publish: `meltor video.ts --force <name>` and another `seed` give another take.
+- **Every sentence is checked.** A second model, from [meltor-plugin-speech](../meltor-plugin-speech/README.md), writes down what it hears. When words are missing or different, Meltor tries again, up to three times, keeps the best take and warns if it still differs. It can't hear a strange tone, so listen before you publish: `meltor video.ts --force <name>` and another `seed` give another take.
 - `meltor video.ts --check` speaks nothing. It guesses the times and says so.
 - After a render, `--replace-sound` puts changed sentences into the finished file, as long as no picture moves with them.
 
@@ -54,17 +54,19 @@ Two voices in one video are two calls of `voice()`.
 
 | | Download | On disk |
 |---|---|---|
-| Python 3.12 with PyTorch and CUDA | 4.4 GB | 7.5 GB |
+| Python 3.12 with PyTorch and CUDA | 4.3 GB | 7.2 GB |
 | VoxCPM2 | 5.0 GB | 5.0 GB |
-| Whisper small | 0.5 GB | 0.5 GB |
+| Cohere Transcribe 2, small, which checks the sentences | 0.5 GB | 0.5 GB |
+
+If the large speech model of the captions is there already, it checks the sentences, and the small one is not downloaded.
 
 - An NVIDIA card with about 4 GB of free memory, and about 11 GB of free RAM while it speaks. Without a card it runs on the processor, more than ten times slower than the speech.
 - Linux on x86-64. No Python of your own is needed: `setup` brings one and changes nothing else on your computer.
 
-All versions are fixed and every file is checked by its sha256. If `setup` is interrupted, run it again: it goes on. Finished packages and all parts of the models are kept; only a package that was half downloaded starts again. Everything is in `~/.local/share/meltor/voice` (with `MELTOR_HOME` in another folder, together with Meltor's engine), and `npx meltor-plugin-voice remove` deletes it. Models that are in Hugging Face's cache already are used from there and stay there. For a script or an AI agent, `--yes` answers the question; ask the owner of the computer first.
+All versions are fixed and every file is checked by its sha256. If `setup` is interrupted, run it again: it goes on. Finished packages and all parts of the models are kept; only a package that was half downloaded starts again. Everything is in `~/.local/share/meltor/voice` (with `MELTOR_HOME` in another folder, together with Meltor's engine), and `npx meltor-plugin-voice remove` deletes it. A VoxCPM2 that is in Hugging Face's cache already is used from there and stays there, and so does the speech model, which captions can use too (`npx meltor-plugin-speech remove`). For a script or an AI agent, `--yes` answers the question; ask the owner of the computer first.
 
 On a laptop with an RTX 4070, the model loads in 14 to 22 seconds, and a sentence of 4 to 5 seconds takes 8 to 16 with its check.
 
 ## Licence
 
-MIT. VoxCPM2 is under the Apache 2.0 licence and Whisper small under MIT. Neither is included: `setup` downloads them from their authors. [More, in plain words](https://github.com/illescasDaniel/meltor/blob/main/docs/legal.md).
+MIT. VoxCPM2 and Cohere Transcribe 2 are under the Apache 2.0 licence. Neither is included: `setup` downloads them. [More, in plain words](https://github.com/illescasDaniel/meltor/blob/main/docs/legal.md).

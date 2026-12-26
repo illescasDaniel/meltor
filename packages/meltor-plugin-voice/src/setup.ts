@@ -1,4 +1,4 @@
-/** What the voice needs besides Node: a Python of its own with fixed packages, and two models at fixed revisions. Every file is checked by its sha256. */
+/** What the voice needs besides Node: a Python of its own with fixed packages, its model at a fixed revision, and the ears of meltor-plugin-speech. Every file is checked by its sha256. */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ask, dataDir, download, freeSpace, GB, MeltorError, must, start } from "@danielxir96/meltor";
+import { downloadSize, installed as heard, type ModelName, setup as setupSpeech } from "meltor-plugin-speech";
 
 type Log = (line: string) => void;
 interface File_ { name: string; size: number; sha256: string }
@@ -16,8 +17,8 @@ const UV: File_ & { version: string; url: string } = {
   url: "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz",
 };
 const PYTHON = "3.12.13", REQUIREMENTS = fileURLToPath(new URL("../python/requirements.txt", import.meta.url));
-/** Of the environment: Python itself and 88 packages, most of it PyTorch and CUDA. */
-const ENV = { download: 4_375_000_000, disk: 7_500_000_000 };
+/** Of the environment: Python itself and 82 packages, most of it PyTorch and CUDA. */
+const ENV = { download: 4_285_000_000, disk: 7_225_000_000 };
 
 export const SPEAKER: Model = {
   folder: "voxcpm2", repo: "openbmb/VoxCPM2", revision: "7936080b41163874f38610f46f438e2c0757f9fd", what: "VoxCPM2, the model that speaks (Apache-2.0)", files: [
@@ -29,15 +30,6 @@ export const SPEAKER: Model = {
     { name: "model.safetensors", size: 4580080592, sha256: "f7f964cfa9da23653baec6e6f7750719977ad944ed9f95fe52fe3a620506891d" },
   ],
 };
-export const LISTENER: Model = {
-  folder: "whisper-small", repo: "Systran/faster-whisper-small", revision: "536b0662742c02347bc0e980a01041f333bce120", what: "Whisper small, which checks what was said (MIT)", files: [
-    { name: "config.json", size: 2370, sha256: "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828" },
-    { name: "tokenizer.json", size: 2203239, sha256: "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab" },
-    { name: "vocabulary.txt", size: 459861, sha256: "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913" },
-    { name: "model.bin", size: 483546902, sha256: "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671" },
-  ],
-};
-const MODELS = [SPEAKER, LISTENER];
 
 export const home = (): string => join(dataDir(), "voice");
 const own = (m: Model): string => join(home(), "models", `${m.folder}-${m.revision.slice(0, 8)}`);
@@ -45,6 +37,8 @@ const python = (): string => join(home(), "env/bin/python");
 const mark = (): string => join(home(), "env/meltor-plugin-voice.txt");
 /** Another Python or other packages in a new version of the plugin give another one, and the environment is made again. */
 const wanted = (): string => createHash("sha256").update(PYTHON).update(readFileSync(REQUIREMENTS)).digest("hex");
+/** An environment from before the first release has all of these packages, and Whisper with its own. */
+const BEFORE = "019aeaa1b337fe0808620e16694a05ad1f82f720e5f2630d337bf242940f3711";
 const whole = (dir: string, m: Model): boolean => m.files.every((f) => statSync(join(dir, f.name), { throwIfNoEntry: false })?.size === f.size);
 
 /** A model's folder: ours, or Hugging Face's own cache if this revision is there already. */
@@ -53,38 +47,47 @@ function find(m: Model): string | undefined {
   return [own(m), join(hub, `models--${m.repo.replace("/", "--")}`, "snapshots", m.revision)].find((d) => whole(d, m));
 }
 function environment(): string | undefined {
-  try { return readFileSync(mark(), "utf8") === wanted() && existsSync(python()) ? python() : undefined; } catch { return undefined; }
+  try { return [wanted(), BEFORE].includes(readFileSync(mark(), "utf8")) && existsSync(python()) ? python() : undefined; } catch { return undefined; }
+}
+
+/** What checks the sentences: the large model if it is there, for the captions, else the small one. */
+function ears(): ModelName | undefined {
+  return (["large", "small"] as const).find((m) => { try { return heard(m); } catch { return false; } });
 }
 
 /** What a sentence is made with. MELTOR_VOICE_PYTHON is another Python that has the packages. */
-export function installed(): { python: string; model: string; listener: string } {
-  const chosen = process.env["MELTOR_VOICE_PYTHON"], [model, listener] = MODELS.map(find), run = chosen || environment();
+export function installed(): { python: string; model: string; ears: ModelName } {
+  const chosen = process.env["MELTOR_VOICE_PYTHON"], model = find(SPEAKER), hearing = ears(), run = chosen || environment();
   if (chosen && !existsSync(chosen)) throw new MeltorError(`MELTOR_VOICE_PYTHON: ${chosen} does not exist`);
-  if (!run || !model || !listener) throw new MeltorError("the voice is not installed, or only in part. Run: npx meltor-plugin-voice setup (it shows the sizes and asks before it downloads)");
-  return { python: run, model, listener };
+  if (!run || !model || !hearing) throw new MeltorError("the voice is not installed, or only in part. Run: npx meltor-plugin-voice setup (it shows the sizes and asks before it downloads)");
+  return { python: run, model, ears: hearing };
 }
 
 /** Installs what is missing. After an interruption it goes on where it was. */
 export async function setup({ yes = false, log = console.log }: { yes?: boolean; log?: Log } = {}): Promise<void> {
-  const dir = home(), models = MODELS.filter((m) => !find(m)), env = !environment();
-  for (const m of MODELS) { const at = find(m); if (at) log(`${m.what}: already in ${at}`); }
+  const dir = home(), at = find(SPEAKER), hearing = ears(), env = !environment();
+  if (at) log(`${SPEAKER.what}: already in ${at}`);
+  if (hearing) log(`Cohere Transcribe 2, ${hearing}, which checks what was said: already installed`);
   if (!env) log(`Python with PyTorch: already in ${dirname(dirname(python()))}`);
-  if (env || models.length) {
-    const size = (m: Model) => m.files.reduce((n, f) => n + f.size, 0), left = (m: Model) => m.files.reduce((n, f) => n + f.size - got(join(own(m), f.name)), 0), rest = models.reduce((n, m) => n + left(m), 0);
+  if (env || !at || !hearing) {
+    const size = SPEAKER.files.reduce((n, f) => n + f.size, 0), left = SPEAKER.files.reduce((n, f) => n + f.size - got(join(own(SPEAKER), f.name)), 0), small = downloadSize("small");
+    const rest = (at ? 0 : left) + (hearing ? 0 : small.left), part = (all: number, still: number): string => `${GB(all)}${still < all ? `, ${GB(still)} of it still to download` : ""}`;
     const free = await freeSpace(dir), need = rest + (env ? ENV.disk : 0);
-    log(`To install in ${dir}:`);
+    log(`To install in ${dataDir()}:`);
     if (env) log(`  Python ${PYTHON} with PyTorch: ${GB(ENV.download)} to download, ${GB(ENV.disk)} on disk`);
-    for (const m of models) log(`  ${m.what}: ${GB(size(m))}${left(m) < size(m) ? `, ${GB(left(m))} of it still to download` : ""}`);
+    if (!at) log(`  ${SPEAKER.what}: ${part(size, left)}`);
+    if (!hearing) log(`  Cohere Transcribe 2, small, which checks what was said (Apache-2.0): ${part(small.size, small.left)}`);
     log(`In all ${GB(rest + (env ? ENV.download : 0))} to download and ${GB(need)} on disk; ${GB(free)} are free. Remove it with: npx meltor-plugin-voice remove`);
     log("Clone only your own voice, or one you have permission for, and say that the speech is made by AI. The model's authors forbid impersonation, fraud and disinformation.");
     if (free < need + 1e9) throw new MeltorError(`not enough space: ${GB(need + 1e9)} have to be free (1 GB to spare). Free some, or set MELTOR_HOME to a folder on another disk, always, and run npx meltor setup there too`);
     if (!await ask("Download and install it?", yes, log)) return;
     if (env) await makeEnvironment(log);
-    for (const m of models) for (const f of m.files) await download(`https://huggingface.co/${m.repo}/resolve/${m.revision}/${f.name}`, join(own(m), f.name), f, log);
+    if (!at) for (const f of SPEAKER.files) await download(`https://huggingface.co/${SPEAKER.repo}/resolve/${SPEAKER.revision}/${f.name}`, join(own(SPEAKER), f.name), f, log);
+    if (!hearing) await setupSpeech({ model: "small", yes: true, log });
   }
   // Models of an earlier version of the plugin.
-  const keep = new Set(MODELS.map((m) => basename(own(m))));
-  for (const old of await readdir(join(dir, "models")).catch(() => [] as string[])) if (!keep.has(old)) await rm(join(dir, "models", old), { recursive: true });
+  const keep = basename(own(SPEAKER));
+  for (const old of await readdir(join(dir, "models")).catch(() => [] as string[])) if (old !== keep) await rm(join(dir, "models", old), { recursive: true });
   installed();
   log("the voice is ready");
 }
@@ -96,7 +99,9 @@ export async function remove({ yes = false, log = console.log }: { yes?: boolean
   if (!await ask(`Delete ${dir} (${GB(parseInt(stdout.toString()))})? Finished sentences stay in the work folders of your videos.`, yes, log)) return;
   await rm(dir, { recursive: true });
   log(`deleted ${dir}`);
-  for (const m of MODELS) { const at = find(m); if (at) log(`not deleted, because other programs may use it: ${at}`); }
+  const at = find(SPEAKER);
+  if (at) log(`not deleted, because other programs may use it: ${at}`);
+  if (ears()) log("the model that checks what was said is also for captions. To delete it: npx meltor-plugin-speech remove");
 }
 
 /** What uv had begun to unpack when it was stopped. It starts such a package again and never deletes the old part. */
@@ -128,7 +133,7 @@ async function makeEnvironment(log: Log): Promise<void> {
   log(`Python ${PYTHON} and its packages: PyTorch and CUDA are large, so this takes a while`);
   await run("installing Python", ["venv", "--quiet", "--clear", "--no-project", "--managed-python", "--python", PYTHON, join(dir, "env")]);
   await run("installing the packages", ["pip", "install", "--python", python(), "--no-deps", "--require-hashes", "--only-binary", ":all:", "-r", REQUIREMENTS]);
-  await must("trying the packages", python(), ["-c", "import torch, voxcpm, faster_whisper"]);
+  await must("trying the packages", python(), ["-c", "import torch, voxcpm"]);
   await writeFile(mark(), wanted());
   await rm(tmp, { recursive: true, force: true });
   await rm(cache, { recursive: true, force: true }); // the environment has its own links to the files
