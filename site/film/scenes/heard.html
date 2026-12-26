@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="meltor" content="duration=4">
+<style>
+  /* A recording runs past at its own speed, and each word falls out of the sound into a list with its second. */
+  @font-face { font-family: Text; src: url("/familjen-grotesk.woff2"); font-weight: 400 700 }
+  @font-face { font-family: Code; src: url("/commit-mono.woff2") }
+  html, body { margin: 0; height: 100%; overflow: hidden }
+  canvas { display: block; width: 100vw; height: 100vh }
+</style>
+<canvas id="c"></canvas>
+<script type="module">
+  // What `npx meltor-plugin-speech listen every-word.wav` wrote about the film's own sentence.
+  import heard from "./heard.json";
+
+  /** The loudest sample of every 25 ms of that recording, in percent. */
+  const LOUD = [0,0,29,25,15,13,19,1,38,63,93,80,77,59,30,27,14,9,79,86,89,88,72,66,22,11,14,13,17,4,2,1,1,0,0,0,55,100,52,11,6,4,12,57,79,67,48,50,10,11,4,2,1,1,0,0,0,7,60,51,15,8,28,34,31,36,95,76,74,46,11,6,19,5,60,60,57,35,19,18,20,62,75,57,37,31,35,34,14,6,5,39,68,76,62,45,16,16,33,30,26,12,10,5,2,1];
+  const LEMON = "#FFE14D", INK = "#14202A", FROM = 0.3, W = 1920, H = 1080, EDGE = 500, LEFT = 90, STEP = (W - 2 * LEFT) / LOUD.length, MIDDLE = 262, TALL = 390;
+  const clamp = (x) => Math.min(1, Math.max(0, x)), out = (x) => 1 - (1 - clamp(x)) ** 3, both = (x) => { x = clamp(x); return x * x * (3 - 2 * x); }, mix = (a, b, k) => a + (b - a) * k;
+  const canvas = document.getElementById("c"), g = canvas.getContext("2d"), dots = devicePixelRatio;
+  canvas.width = W * dots; canvas.height = H * dots;
+  await Promise.all([document.fonts.load("700 118px Text"), document.fonts.load("50px Code")]);
+
+  const words = heard.words.map((w, i) => {
+    g.font = "700 118px Text"; g.letterSpacing = "-4px";
+    const first = Math.round(w.start / 0.025), bars = LOUD.slice(first, Math.round(w.end / 0.025)).map((v, k) => ({ v, at: first + k }));
+    return { ...w, bars, x: i < 4 ? LEFT : 1010, y: EDGE + 122 + (i % 4) * 128, width: g.measureText(w.text).width };
+  });
+  const bar = (x, y, w, h) => { g.beginPath(); g.roundRect(x - w / 2, y - h / 2, w, Math.max(h, w), w / 2); g.fill(); };
+  const xOf = (at) => LEFT + (at + 0.5) * STEP, height = (v) => (v / 100) * TALL;
+
+  meltor.onFrame((t) => {
+    const said = t - FROM, needle = LEFT + (said / 0.025) * STEP;
+    g.setTransform(dots, 0, 0, dots, 0, 0);
+    g.fillStyle = LEMON; g.fillRect(0, 0, W, EDGE);
+    g.fillStyle = INK; g.fillRect(0, EDGE, W, H - EDGE);
+
+    // The recording: pale until it is heard. At the end a ripple runs over it.
+    LOUD.forEach((v, i) => {
+      const x = xOf(i), grow = out((t + 0.12 - i * 0.0016) / 0.3), hit = said * 40 - i, ripple = t > 3 ? Math.exp(-(((i - (t - 3) * 150) / 7) ** 2)) : 0;
+      g.globalAlpha = hit > 0 ? 1 : 0.28;
+      bar(x, MIDDLE, STEP * 0.62, height(v) * grow * (1 + (hit > 0 ? 0.22 * Math.exp(-hit / 4) : 0)) + ripple * 46);
+    });
+    g.globalAlpha = 1;
+    if (said > -0.05 && t < 3.2) {
+      g.globalAlpha = clamp((said + 0.05) / 0.1) * (1 - clamp((t - 3) / 0.2));
+      const x = Math.min(needle, W - LEFT);
+      g.fillRect(x - 3, 0, 6, EDGE);
+      g.globalAlpha = 1;
+    }
+
+    // Each word: its bars fall, draw together to the width of the text, and are the text.
+    // Bars first, so that they pass behind the words that are there.
+    for (const text of [false, true]) words.forEach((w, i) => {
+      const k = (said - w.end + 0.06) / 0.42;
+      if (k <= 0) return;
+      const down = both(k), turn = clamp((k - 0.72) / 0.28), textX = w.x + 200, n = w.bars.length;
+      if (!text && turn < 1) for (const [color, top, bottom] of [[INK, 0, EDGE], [LEMON, EDGE, H]]) {
+        g.save();
+        g.beginPath(); g.rect(0, top, W, bottom - top); g.clip();
+        g.fillStyle = color; g.globalAlpha = 1 - turn;
+        w.bars.forEach(({ v, at }, j) => {
+          const late = both(k * 1.18 - 0.18 * (j / n));
+          bar(mix(xOf(at), textX + ((j + 0.5) / n) * w.width, late), mix(MIDDLE, w.y - 34, late), mix(STEP * 0.62, Math.min(20, (w.width / n) * 0.5), late), mix(height(v), 30 + v * 0.62, late));
+        });
+        g.restore();
+      }
+      if (text && turn > 0) {
+        const pop = out((k - 0.72) / 0.5);
+        g.save();
+        g.globalAlpha = turn; g.fillStyle = "#fff"; g.font = "700 118px Text"; g.letterSpacing = "-4px";
+        g.translate(textX, w.y - 34); g.scale(1, mix(0.55, 1, pop)); g.fillText(w.text, 0, 34);
+        g.restore();
+        g.save();
+        g.globalAlpha = pop; g.fillStyle = LEMON; g.font = "56px Code"; g.fillText(w.start.toFixed(2), w.x - (1 - pop) * 40, w.y);
+        g.restore();
+      }
+    });
+  });
+</script>

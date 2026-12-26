@@ -8,7 +8,8 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { MeltorError, message } from "./errors.ts";
 
-export const GB = (n: number): string => `${(n / 1e9).toFixed(1)} GB`;
+/** A size for people. */
+export const GB = (n: number): string => (n < 1e8 ? `${(n / 1e6).toFixed(0)} MB` : `${(n / 1e9).toFixed(1)} GB`);
 
 /** `yes`: somebody agreed already. Without a terminal it is an error: nobody can answer. */
 export async function ask(question: string, yes: boolean, log: (line: string) => void): Promise<boolean> {
