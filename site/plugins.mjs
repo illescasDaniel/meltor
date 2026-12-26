@@ -93,6 +93,18 @@ v.track("main").add(chart, {
 });`,
   },
   {
+    package: "meltor-plugin-talking-head", name: "Talking head", clip: "lips", color: "clay",
+    text: "A real recording of you, whose lips say something else: a sentence from the voice plugin, or any other sound. Only use your own face, or one you have permission to use, and say that it is made with AI. It runs on your graphics card, so no recording leaves your computer.",
+    file: "video.ts",
+    code: `const line = me.say("Prices fell in May.");
+
+v.track("me").add(talkingHead({
+  takes: ["monday.mov", "friday.mov"],
+  sound: line,
+}));
+v.audio("voice").add(line);`,
+  },
+  {
     package: "meltor-plugin-speech", name: "Speech", clip: "heard", color: "lemon",
     text: "What was said in a recording, and when each word was: as subtitles, as plain text, or as data for a script in any language. Your computer listens, without an account or a cloud. The captions use it too.",
     file: "Terminal", lang: "sh",
