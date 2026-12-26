@@ -1,7 +1,6 @@
 {
   "name": "meltor-plugin-talking-head",
   "version": "0.1.0",
-  "private": true,
   "description": "Meltor plugin: a real take of you, whose mouth says another sound, made on your own graphics card",
   "keywords": [
     "meltor",
