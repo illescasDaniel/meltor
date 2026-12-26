@@ -24,6 +24,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libegl1 libopengl0 libglx0 libx11-6 libxkbcommon0 fonts-dejavu-core fonts-noto-color-emoji   # every desktop has them; MLT needs them to draw SVG files
       - run: npm run meltor -- setup   # the tests use the engine's ffmpeg
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0   # Chrome's sandbox needs it
       - run: npm test
