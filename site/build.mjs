@@ -16,7 +16,7 @@ const LANGUAGES = {
   py: [["c", /#.*/], ["s", /"(?:[^"\\]|\\.)*"/], ["k", /\b(?:from|import|class|def|return|for|in|with|as|self)\b/], ["n", /\b\d[\d_.]*\b/], ["f", /\b[a-zA-Z]\w*(?=\()/]],
   html: [["c", /<!--[^]*?-->/], ["s", /"[^"]*"/], ["k", /<\/?[a-z][\w-]*|@[a-z-]+/], ["n", /\b\d[\d.]*(?:px|s|%)?/], ["f", /\b[a-z-]+(?=: )/]],
   tape: [["s", /"[^"]*"/], ["k", /\b(?:Set|Type|Enter|Sleep|Hide|Show)\b/], ["n", /\b\d+(?:ms|s)?\b/]],
-  sh: [["c", /#.*/], ["k", /^(?:npm|npx|meltor)\b/m]],
+  sh: [["c", /(?<!\S)#.*/], ["k", /^(?:npm|npx|meltor)\b/m]],
 };
 function highlight(code, lang = "ts") {
   const rules = LANGUAGES[lang], all = new RegExp(rules.map(([, r]) => `(${r.source})`).join("|"), "gm");
