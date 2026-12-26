@@ -1,6 +1,6 @@
 # Status (2026-12-25)
 
-Next version: plugins for [HTML pages](../packages/meltor-plugin-html), opaque or transparent, for a voice: narration from text in a cloned voice, and for [captions](../packages/meltor-plugin-captions) that show each word when it is said. Clips that are only sound, and pictures that follow their words (`v.timing`). `--replace-sound` stops when the picture was rendered from something else, not only when its length differs.
+Next version: plugins for [HTML pages](../packages/meltor-plugin-html), opaque or transparent, for a voice: narration from text in a cloned voice, and for [captions](../packages/meltor-plugin-captions) that show each word when it is said. Their [speech recognition](../packages/meltor-plugin-speech) is a package and a command of its own, for scripts too. Clips that are only sound, and pictures that follow their words (`v.timing`). `--replace-sound` stops when the picture was rendered from something else, not only when its length differs.
 
 Version 0.2.6 (2026-12-25): the Manim plugin 0.1.0, for maths and explainer scenes in Python. The sound's peaks are limited to -1 dBFS (`--peak`). `meltor sound` measures the sound without a render, and `--replace-sound` gives a finished file the sound as it is now, with its picture copied. The sound of a cut is exact, also from an MKV. `meltor docs` shows the documentation of the installed version, offline. A plugin can say that its file is only a step on the way (`intermediate`), and Meltor then encodes the clip that it keeps.
 

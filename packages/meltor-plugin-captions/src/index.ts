@@ -5,12 +5,12 @@ import { basename, dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Clip, MeltorError, type PlanContext, type Timing } from "@danielxir96/meltor";
 import { html } from "meltor-plugin-html";
-import { listen } from "./listen.ts";
-import { installed, type ModelName } from "./setup.ts";
-import { type Card, type Cut, cards, changes, onTimeline, readWords, rename, srt, type Word, writeWords } from "./words.ts";
+import { type Card, cards, installed, listen, type ModelName, srt, type Word } from "meltor-plugin-speech";
+import { type Cut, changes, onTimeline, readWords, rename, writeWords } from "./words.ts";
 
-export type { Card, Cut, Word } from "./words.ts";
-export { cards, srt } from "./words.ts";
+export type { Card, Word } from "meltor-plugin-speech";
+export { cards, srt } from "meltor-plugin-speech";
+export type { Cut } from "./words.ts";
 
 const STYLES = { pop: { words: [4, 6], chars: [22, 30] }, box: { words: [7, 12], chars: [44, 68] } } as const;
 
@@ -83,7 +83,7 @@ export function captions(voice: string | readonly Cut[] | Pick<Timing, "words" |
     async prepare(ctx, gpu) {
       const missing = paths.filter((p) => !existsSync(wordFile(ctx, p)));
       if (missing.length) {
-        installed(model ?? "large"); // before the wait for the graphics card
+        installed(model ?? "large", "meltor-plugin-captions"); // before the wait for the graphics card
         await gpu();
         const heard = await listen(missing.map((p) => ctx.resolve(p)), { language, model, ffmpeg: ctx.engine.ffmpeg, log: ctx.log });
         for (const [i, p] of missing.entries()) await write(wordFile(ctx, p), writeWords(heard.words[i]!, { source: basename(p), model: heard.model }));

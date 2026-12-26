@@ -71,6 +71,7 @@ npm install meltor-plugin-vhs
 npm install meltor-plugin-blender
 npm install meltor-plugin-manim
 npm install meltor-plugin-voice && npx meltor-plugin-voice setup   # 10 GB: it shows the sizes and asks first
+npm install meltor-plugin-speech && npx meltor-plugin-speech setup     # 2.4 GB, the same model as for the captions
 npm install meltor-plugin-captions && npx meltor-plugin-captions setup   # 2.4 GB: it shows the size and asks first
 ```
 
@@ -85,6 +86,7 @@ npm install meltor-plugin-captions && npx meltor-plugin-captions setup   # 2.4 G
 | [`meltor-plugin-manim`](https://www.npmjs.com/package/meltor-plugin-manim) | Manim scenes: maths and explainers in Python | [packages/meltor-plugin-manim](packages/meltor-plugin-manim) |
 | [`meltor-plugin-voice`](https://www.npmjs.com/package/meltor-plugin-voice) | text, spoken in a voice cloned from a recording | [packages/meltor-plugin-voice](packages/meltor-plugin-voice) |
 | [`meltor-plugin-captions`](packages/meltor-plugin-captions) | the words of a voice, each shown while it is said | [packages/meltor-plugin-captions](packages/meltor-plugin-captions) |
+| [`meltor-plugin-speech`](packages/meltor-plugin-speech) | what was said, and when: no clips, but words for the captions and for scripts | [packages/meltor-plugin-speech](packages/meltor-plugin-speech) |
 
 ### With an AI assistant
 
@@ -106,7 +108,7 @@ Put this into the `AGENTS.md` or `CLAUDE.md` of your project:
 - An X server, or XWayland under Wayland: the engine needs it for the graphics card.
 - With systemd, all renderers together get a memory limit, so a big video can't take the desktop down.
 
-No Python and no FFmpeg of your own: the engine brings what it needs. Three plugins need more: VHS recordings need VHS itself and an FFmpeg with x264 on `PATH`, Blender scenes need Blender, Manim scenes need Manim (and LaTeX for formulas). The voice plugin installs its own Python and model (13 GB on disk), the captions plugin a speech model (2.4 GB).
+No Python and no FFmpeg of your own: the engine brings what it needs. Three plugins need more: VHS recordings need VHS itself and an FFmpeg with x264 on `PATH`, Blender scenes need Blender, Manim scenes need Manim (and LaTeX for formulas). The voice plugin installs its own Python and model (13 GB on disk), the speech and captions plugins share a speech model (2.4 GB).
 
 Tested on one machine: an RTX 4070 laptop with CachyOS. Other limits are in [docs/status.md](docs/status.md#known-limits).
 

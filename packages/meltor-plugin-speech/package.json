@@ -1,0 +1,53 @@
+{
+  "name": "meltor-plugin-speech",
+  "version": "0.1.0",
+  "description": "Speech recognition for Meltor and for scripts: what was said, and when each word was, heard on this computer",
+  "keywords": [
+    "meltor",
+    "meltor-plugin",
+    "speech-to-text",
+    "speech-recognition",
+    "transcription",
+    "word-timestamps",
+    "subtitles",
+    "srt",
+    "cohere-transcribe",
+    "offline"
+  ],
+  "license": "MIT",
+  "author": "Daniel Illescas Romero",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/illescasDaniel/meltor.git",
+    "directory": "packages/meltor-plugin-speech"
+  },
+  "homepage": "https://github.com/illescasDaniel/meltor/tree/main/packages/meltor-plugin-speech#readme",
+  "bugs": "https://github.com/illescasDaniel/meltor/issues",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "os": [
+    "linux"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "meltor-plugin-speech": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "!dist/.tsbuildinfo"
+  ],
+  "peerDependencies": {
+    "@danielxir96/meltor": "^0.2.6"
+  },
+  "dependencies": {
+    "transcribe-cpp": "0.6.0"
+  }
+}

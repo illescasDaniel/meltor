@@ -39,10 +39,6 @@
     "./words": {
       "types": "./dist/words.d.ts",
       "default": "./dist/words.js"
-    },
-    "./listen": {
-      "types": "./dist/listen.d.ts",
-      "default": "./dist/listen.js"
     }
   },
   "bin": {
@@ -59,6 +55,6 @@
   "dependencies": {
     "@fontsource-variable/archivo": "6.0.0",
     "meltor-plugin-html": "^0.1.0",
-    "transcribe-cpp": "0.6.0"
+    "meltor-plugin-speech": "^0.1.0"
   }
 }
