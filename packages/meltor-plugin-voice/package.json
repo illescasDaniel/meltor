@@ -15,5 +15,5 @@
   "bin": { "meltor-plugin-voice": "dist/cli.js" },
   "files": ["dist", "python/*.py", "python/requirements.txt", "!dist/.tsbuildinfo"],
   "dependencies": { "meltor-plugin-speech": "^0.1.0" },
-  "peerDependencies": { "@danielxir96/meltor": "^0.2.6" }
+  "peerDependencies": { "@danielxir96/meltor": "^0.2.7" }
 }

@@ -1,7 +1,7 @@
 {
   "name": "meltor-repo",
   "private": true,
-  "version": "0.2.6",
+  "version": "0.2.7",
   "type": "module",
   "license": "MIT",
   "author": "Daniel Illescas Romero",

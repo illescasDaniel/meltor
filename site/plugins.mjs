@@ -93,29 +93,27 @@ v.track("main").add(chart, {
 });`,
   },
   {
-    package: "meltor-plugin-talking-head", name: "Talking head", clip: "lips", color: "clay",
-    text: "A real recording of you, whose lips say something else: a sentence from the voice plugin, or any other sound. Only use your own face, or one you have permission to use, and say that it is made with AI. It runs on your graphics card, so no recording leaves your computer.",
+    package: "meltor-plugin-talking-head", name: "Talking head", clip: "lips", color: "ice",
+    text: "A real recording of you, whose lips say another sound, on your own graphics card. Only use your face, or one you have permission to use, and say that AI changed it.",
     file: "video.ts",
-    code: `const line = me.say("Prices fell in May.");
+    code: `const takes = ["monday.mov", "friday.mov"];
+const sound = me.say("Prices fell in May.");
 
-v.track("me").add(talkingHead({
-  takes: ["monday.mov", "friday.mov"],
-  sound: line,
-}));
-v.audio("voice").add(line);`,
+v.track("me").add(talkingHead({ takes, sound }));
+v.audio("voice").add(sound);`,
   },
   {
     package: "meltor-plugin-speech", name: "Speech", clip: "heard", color: "lemon",
-    text: "What was said in a recording, and when each word was: as subtitles, as plain text, or as data for a script in any language. Your computer listens, without an account or a cloud. The captions use it too.",
+    text: "What was said in a recording, and when each word was: as subtitles, as text, or as data for a script in any language. It runs on your computer, without an account. The captions use it too.",
     file: "Terminal", lang: "sh",
-    code: `npx meltor-plugin-speech setup    # 2.4 GB, asks first
+    code: `# once: 2.4 GB, asks first
+npx meltor-plugin-speech setup
 
 # every word with its second, as JSON
 npx meltor-plugin-speech listen talk.mov
 
-# subtitles, or only a part of a file
-npx meltor-plugin-speech listen talk.mov --format srt
-npx meltor-plugin-speech listen talk.mov#t=12.5,30`,
+# or as subtitles
+npx meltor-plugin-speech listen a.mov --format srt`,
   },
   {
     package: "meltor-plugin-captions", name: "Captions", clip: "captions", color: "candy",

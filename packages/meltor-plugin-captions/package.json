@@ -50,7 +50,7 @@
     "!dist/.tsbuildinfo"
   ],
   "peerDependencies": {
-    "@danielxir96/meltor": "^0.2.6"
+    "@danielxir96/meltor": "^0.2.7"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "6.0.0",

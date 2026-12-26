@@ -113,15 +113,15 @@ v.track("c").add(cubes, { start: 49, duration: 5 });
     <li>
       <div class="say"><h3>Render</h3><p>Only clips that changed are rendered again. The finished file is checked too: frame count, colours and loudness.</p></div>
       <pre class="code out" tabindex="0"><code><b>meltor video.ts --overwrite</b>
-12 of 13 clips are current
+15 of 16 clips are current
 rendering clip "check" (changed: scenes/check.tape)
-  check: 334 frames in 15 s (22.9 fps)
-rendering 3000 frames (50 s), SDR
+  check: 336 frames in 15 s (23.2 fps)
+rendering 3480 frames (58 s), SDR
 picture: 10 pieces of up to 600 frames, 3 at a time
-picture: 57 s (52.6 fps)
-sound: -15 LUFS, peak -1.2 dBFS, gain +1.00 dB, then peak -0.2 dBFS; the limiter keeps it to -1 dBFS
-sound: peak -0.5 dBFS as Opus, so the limiter goes down to -1.6 dBFS
-<strong>checked: 3840x2160 av1, 3000 frames, SDR; picture and sound at most 0.00 s apart in the file; loudness -14.2 LUFS, peak -1.1 dBFS</strong>
+picture: 108 s (32.4 fps)
+sound: -15.1 LUFS, peak -0.6 dBFS, gain +1.10 dB, then peak 0.5 dBFS; the limiter keeps it to -1 dBFS
+sound: peak -0.9 dBFS as Opus, so the limiter goes down to -1.8 dBFS
+<strong>checked: 3840x2160 av1, 3480 frames, SDR; picture and sound at most 0.00 s apart in the file; loudness -14.2 LUFS, peak -1.2 dBFS</strong>
 <strong>done: video.mp4</strong></code></pre>
     </li>
   </ol>

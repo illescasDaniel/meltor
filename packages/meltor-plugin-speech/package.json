@@ -45,7 +45,7 @@
     "!dist/.tsbuildinfo"
   ],
   "peerDependencies": {
-    "@danielxir96/meltor": "^0.2.6"
+    "@danielxir96/meltor": "^0.2.7"
   },
   "dependencies": {
     "transcribe-cpp": "0.6.0"
