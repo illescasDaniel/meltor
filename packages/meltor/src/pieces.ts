@@ -4,7 +4,7 @@
  * was encoded, and what is visible in it (picture.ts). It gets that name when it is whole.
  */
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Engine } from "./engine.ts";
 import { pieceIds } from "./picture.ts";
@@ -15,6 +15,8 @@ export type Span = readonly [first: number, last: number];
 interface Kept { span: Span; encode: string; id: string; path: string }
 /** The folder in the work folder of a render. */
 export const PIECES = "pieces";
+/** What a render writes there before a piece is whole. */
+const HALF_DONE = /^(\d{4,}(\.attempt\d+)?\.(mp4|log)|list\.txt)$/;
 const NAME = /^(\d+)-(\d+)-([0-9a-f]{16})-([0-9a-f]{24})\.mp4$/;
 
 /** What else decides the picture in a piece: the programs that make it and how it is encoded. */
@@ -53,11 +55,15 @@ export class PieceStore {
     this.#ids = () => pieceIds(engine, copy, folder);
   }
 
-  /** Makes the folder, without the logs of the last render and what it left half done. */
+  /**
+   * Makes the folder, without the logs of the last render and what it left half done. The work folder lies beside the project,
+   * and a project can come from someone else: so a link in place of the folder goes, and only files named like Meltor's own.
+   */
   async open(): Promise<void> {
+    if (await lstat(this.dir).then((s) => s.isSymbolicLink(), () => false)) await rm(this.dir);
     await mkdir(this.dir, { recursive: true });
     this.#known = await this.#ids();
-    for (const f of await readdir(this.dir)) if (!NAME.test(f)) await rm(join(this.dir, f), { recursive: true, force: true });
+    for (const f of await readdir(this.dir)) if (HALF_DONE.test(f)) await rm(join(this.dir, f), { force: true });
     for (const f of await readdir(this.#work)) if (f.startsWith("pieces-")) await rm(join(this.#work, f), { recursive: true, force: true }); // what a stopped render of Meltor 0.2.7 or older left
   }
 
@@ -92,7 +98,7 @@ export class PieceStore {
     const old = Date.now() - 14 * 864e5, mine = new Set(spans.map(String)), covered = ([a, b]: Span) => spans.reduce((at, [x, y]) => (x <= at && y >= at ? y + 1 : at), a) > b; // `spans` in their order
     for (const k of await this.#list()) if (k.encode === this.#encode && !mine.has(String(k.span)) && covered(k.span)) await rm(k.path, { force: true });
     for (const k of await this.#list()) if (k.id !== await this.#known!(k.span) || (k.encode !== this.#encode && await stat(k.path).then((s) => s.mtimeMs < old, () => false))) await rm(k.path, { force: true });
-    for (const f of await readdir(this.dir)) if (f.endsWith(".mp4") && !NAME.test(f)) await rm(join(this.dir, f), { force: true });
+    for (const f of await readdir(this.dir)) if (f.endsWith(".mp4") && HALF_DONE.test(f)) await rm(join(this.dir, f), { force: true });
   }
 }
 

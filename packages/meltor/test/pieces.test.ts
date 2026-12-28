@@ -1,6 +1,6 @@
 /** Finished pieces of the picture are used again, but only where nothing changed. */
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -8,7 +8,7 @@ import { type Engine, findEngine } from "../src/engine.ts";
 import { custom, opacity, volume } from "../src/filters.ts";
 import { countFrames } from "../src/media.ts";
 import { pieceIds } from "../src/picture.ts";
-import { choosePieces, encodeKey, keptPieces, type Span } from "../src/pieces.ts";
+import { choosePieces, encodeKey, keptPieces, PieceStore, type Span } from "../src/pieces.ts";
 import { must } from "../src/process.ts";
 import { type Entry, Project } from "../src/project.ts";
 import { render, renderCopy, type RenderSettings } from "../src/render.ts";
@@ -129,6 +129,21 @@ test("when joining fails for good, pieces are made again only once", { skip }, a
   await mkdir(join(work, "picture.mp4/x"), { recursive: true }); // a file can't be written there
   await assert.rejects(go("y2.mp4"), /joining the pieces/);
   assert.deepEqual((await gpu.calls()).sort(), ["0-119", "120-239", "240-359"]);
+});
+
+test("a project from someone else can't make a render delete other files", { skip }, async () => {
+  const [work, home] = [join(dir, "work3"), join(dir, "home")], store = new PieceStore(work, "0".repeat(16), engine!, parseXml(project({}).toXml()), dir), files = ["letter.txt", "film.mp4", "folder"];
+  await mkdir(join(home, "folder"), { recursive: true });
+  await mkdir(work);
+  for (const f of files.slice(0, 2)) await writeFile(join(home, f), "mine");
+  await symlink("../home", join(work, "pieces"));
+  await store.open();
+  await store.tidy([]);
+  assert.deepEqual([(await readdir(home)).sort(), (await lstat(join(work, "pieces"))).isSymbolicLink()], [files.toSorted(), false]);
+  // Also not when the whole work folder is somewhere else: only what a render writes there goes.
+  for (const f of [...files.slice(0, 2), "0000.mp4", "0001.attempt1.log", "list.txt"]) await writeFile(join(work, "pieces", f), "");
+  await store.open();
+  assert.deepEqual((await readdir(join(work, "pieces"))).sort(), ["film.mp4", "letter.txt"]);
 });
 
 test("the settings and the engine belong to a piece", { skip }, async () => {
