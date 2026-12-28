@@ -7,10 +7,12 @@
  * In an HLG video an SVG file becomes a one-frame clip, like every other image: drawSvg makes a PNG of it first.
  */
 import { existsSync } from "node:fs";
-import { mkdir, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
+import { linksIn } from "./links.ts";
+import { input } from "./media.ts";
 import { startMelt } from "./melt.ts";
 import { exec, lastLines, must, which } from "./process.ts";
 import { type Element, element, escapeXml, properties, property, setProperty, unescapeXml, walk } from "./xml.ts";
@@ -261,21 +263,22 @@ export async function svgFonts(copy: Element, folder: string, dir: string, log: 
 /** Draw an SVG file as the engine does in a render, at its own size, on the processor. `dir` holds the files for it. */
 export async function drawSvg(engine: Engine, path: string, dir: string, log: (line: string) => void): Promise<{ png: string; width: number; height: number; opaque: boolean }> {
   const root = element("mlt", {}, [element("producer", {}, [property("resource", path)])]), png = join(dir, `${basename(path)}.png`);
-  const fonts = await svgFonts(root, dir, join(dir, "text"), log), file = properties(root.children[0] as Element)["resource"]!;
+  const fonts = await svgFonts(root, dir, join(dir, "text"), log), file = properties(root.children[0] as Element)["resource"]!, drawn = join(dir, "drawn.png"), given = await (await linksIn(dir, "links"))(file);
   const melt = async (name: string, ...args: string[]) => {
     const to = join(dir, `${name}.log`), fd = await open(to, "w");
     try {
-      const p = startMelt(engine, args, { log: fd.fd, decoderThreads: 1, fonts, offscreen: true });
+      const p = startMelt(engine, args, { log: fd.fd, cwd: dir, decoderThreads: 1, fonts, offscreen: true });
       await new Promise((done, fail) => { p.on("close", done); p.on("error", fail); });
     } finally { await fd.close(); }
     return (await readFile(to, "latin1")).replaceAll("\r", "\n");
   };
-  const about = await melt("size", `qimage:${file}`, "out=0", "-consumer", "xml"), [width = 0, height = 0] = ["width", "height"].map((x) => Number(new RegExp(`"meta\\.media\\.${x}">(\\d+)<`).exec(about)?.[1] ?? 0));
+  const about = await melt("size", `qimage:${given}`, "out=0", "-consumer", "xml"), [width = 0, height = 0] = ["width", "height"].map((x) => Number(new RegExp(`"meta\\.media\\.${x}">(\\d+)<`).exec(about)?.[1] ?? 0));
   if (!width || !height) throw new MeltorError(`${path} can't be read as an SVG image:\n${lastLines(about, 3)}`);
   const profile = join(dir, "profile");
   await writeFile(profile, Object.entries({ description: "svg", frame_rate_num: 25, frame_rate_den: 1, width, height, progressive: 1, sample_aspect_num: 1, sample_aspect_den: 1, display_aspect_num: width, display_aspect_den: height, colorspace: 709 }).map(([k, v]) => `${k}=${v}\n`).join(""));
-  const said = await melt("draw", "-profile", profile, `qimage:${file}`, "out=0", "-consumer", `avformat:${png}`, "f=image2", "update=1", "vcodec=png", "pix_fmt=rgba", "mlt_image_format=rgba", "an=1", "real_time=-1");
-  if (!existsSync(png)) throw new MeltorError(`${path} could not be drawn:\n${lastLines(said, 5)}`);
-  const alpha = (await must(`reading ${path}`, engine.ffmpeg, ["-v", "error", "-i", png, "-vf", "alphaextract,format=gray", "-f", "rawvideo", "-"])).stdout;
+  const said = await melt("draw", "-profile", profile, `qimage:${given}`, "out=0", "-consumer", `avformat:${drawn}`, "f=image2", "update=1", "vcodec=png", "pix_fmt=rgba", "mlt_image_format=rgba", "an=1", "real_time=-1");
+  if (!existsSync(drawn)) throw new MeltorError(`${path} could not be drawn:\n${lastLines(said, 5)}`);
+  await rename(drawn, png);
+  const alpha = (await must(`reading ${path}`, engine.ffmpeg, ["-v", "error", ...input(png), "-vf", "alphaextract,format=gray", "-f", "rawvideo", "-"])).stdout;
   return { png, width, height, opaque: alpha.every((a) => a === 255) };
 }

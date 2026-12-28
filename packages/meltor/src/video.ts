@@ -148,28 +148,40 @@ export function video(settings: VideoSettings, build: Build): VideoFile {
 export const isVideoFile = (x: unknown): x is VideoFile => typeof x === "object" && x !== null && typeof (x as VideoFile).load === "function";
 
 /** What an option takes, in words and as a check. */
-type Rule = readonly [what: string, fits: (x: unknown) => boolean];
-const number = (what: string, least = -Infinity, most = Infinity, fits = Number.isFinite as (x: unknown) => boolean): Rule => [what, (x) => fits(x) && (x as number) >= least && (x as number) <= most];
-const SECONDS = number("0 or more seconds", 0), DECIBELS = number("a number of dB"), FRAMES = number("a whole number of frames, 0 or more", 0, Infinity, Number.isInteger as (x: unknown) => boolean);
-const VOICE = { denoise: number("0 to 1", 0, 1), crossfade: FRAMES, fadeIn: FRAMES, fadeOut: FRAMES, filters: ["a list of filters", Array.isArray] } satisfies Record<keyof VoiceOptions, Rule>;
+export type Rule = readonly [what: string, fits: (x: unknown) => boolean];
+export const number = (what: string, least = -Infinity, most = Infinity, fits = Number.isFinite as (x: unknown) => boolean): Rule => [what, (x) => fits(x) && (x as number) >= least && (x as number) <= most];
+export const SECONDS = number("0 or more seconds", 0), NUMBER = number("a number");
+export const isRect = (x: unknown): x is Rect => Array.isArray(x) && x.length === 4 && x.every(Number.isFinite) && x[2] >= 0 && x[3] >= 0;
+export const RECT: Rule = ["[x, y, width, height] in pixels, with a width and a height above 0", (x) => isRect(x) && x[2] > 0 && x[3] > 0];
+const DECIBELS = number("a number of dB"), FRAMES = number("a whole number of frames, 0 or more", 0, Infinity, Number.isInteger as (x: unknown) => boolean);
+const FILTERS: Rule = ["a list of filters", (x) => Array.isArray(x) && x.every((f: Partial<Filter> | undefined) => typeof f?.service === "string" && !!f.props)], YES: Rule = ["true or false", (x) => typeof x === "boolean"];
+const VOICE = { denoise: number("0 to 1", 0, 1), crossfade: FRAMES, fadeIn: FRAMES, fadeOut: FRAMES, filters: FILTERS } satisfies Record<keyof VoiceOptions, Rule>;
 const CUT = { path: ["a file path or a sound clip from a plugin", (x) => typeof x === "string" || isSoundClip(x)], start: SECONDS, duration: number("more than 0 seconds", Number.MIN_VALUE), from: SECONDS } satisfies Record<keyof VoiceCut, Rule>;
 
-const named = (x: unknown): string => (typeof x === "string" ? JSON.stringify(x) : typeof x === "object" && x ? (Array.isArray(x) ? "a list" : "an object") : String(x));
+const named = (x: unknown): string => (typeof x === "string" ? JSON.stringify(x) : Array.isArray(x) ? (x.length > 5 ? "a list" : `[${x.map(named).join(", ")}]`) : typeof x === "object" && x ? "an object" : String(x));
+
+/** Stops at a value that `rule` doesn't take. */
+export function expect(what: string, x: unknown, [expected, fits]: Rule): void {
+  if (!fits(x)) throw new MeltorError(`${what} is ${named(x)}: expected ${expected}`);
+}
 
 /** Stops at an option that doesn't exist, and at a value it doesn't take. */
-function checkOptions(given: object, rules: Record<string, Rule>, where: string): void {
+export function checkOptions(given: object, rules: Record<string, Rule>, where: string): void {
   if (typeof given !== "object" || given === null || Array.isArray(given)) throw new MeltorError(`${where}: expected { ${Object.keys(rules).join(", ")} }`);
   for (const [k, x] of Object.entries(given)) {
-    const [what, fits] = Object.hasOwn(rules, k) ? rules[k]! : [];
-    if (!fits) throw new MeltorError(`${where}: unknown option "${k}". Options: ${Object.keys(rules).join(", ")}`);
-    if (x !== undefined && !fits(x)) throw new MeltorError(`${where}: ${k} is ${named(x)}: expected ${what}`);
+    if (!Object.hasOwn(rules, k)) throw new MeltorError(`${where}: unknown option "${k}". Options: ${Object.keys(rules).join(", ")}`);
+    if (x !== undefined) expect(`${where}: ${k}`, x, rules[k]!);
   }
 }
 
 /** A voice is on tracks of its own in the project, which are named after it (Project.voice). */
 const ofVoice = (voice: string, track: string): boolean => track.startsWith(`${voice}-`) && /^[a-z]$/.test(track.slice(voice.length + 1));
 
-const OPTIONS = new Set<string>(["start", "duration", "from", "speed", "rect", "fade", "volume", "audio", "filters", "color", "duck", "hold"] satisfies (keyof AddOptions)[]);
+const ANY: Rule = ["", () => true]; // looked at on its own
+const ADD = {
+  start: SECONDS, duration: number("more than 0 seconds", Number.MIN_VALUE), from: SECONDS, speed: number("0.1 to 20", 0.1, 20),
+  rect: RECT, fade: ANY, volume: DECIBELS, audio: YES, filters: FILTERS, color: ['"auto" or "as-is"', (x) => x === "auto" || x === "as-is"], duck: ANY, hold: YES,
+} satisfies Record<keyof AddOptions, Rule>;
 
 function builder(v: Video, known: Known): Builder {
   const { width, height, fps } = v.format;
@@ -185,11 +197,10 @@ function builder(v: Video, known: Known): Builder {
         if (typeof source !== "string" && !isClip(source) && !isSoundClip(source)) throw new MeltorError(`${where}: add() takes a file path or a clip from a plugin, not ${typeof source}`);
         if (isSoundClip(source) && kind === "video") throw new MeltorError(`${where}: "${source.name}" is only sound. Use v.audio("...") for it`);
         if (isClip(source) && kind === "audio") throw new MeltorError(`${where}: clips from plugins have no sound; add "${source.name}" to a video track`);
-        for (const k of Object.keys(options)) if (!OPTIONS.has(k)) throw new MeltorError(`${where}: unknown option "${k}". Options: ${[...OPTIONS].join(", ")}`);
-        for (const k of ["start", "duration", "from"] as const) seconds(options[k], `${where}: ${k}`, k === "duration");
-        if (options.speed !== undefined && !(options.speed >= 0.1 && options.speed <= 20)) throw new MeltorError(`${where}: speed is ${options.speed}: expected 0.1 to 20`);
+        checkOptions(options, ADD, where);
         if (options.speed !== undefined && typeof source !== "string") throw new MeltorError(`${where}: speed is for media files. Change the speed of "${source.name}" where it is made`);
-        checkOptions({ volume: options.volume }, { volume: DECIBELS }, where);
+        if (typeof options.fade === "object" && options.fade) checkOptions(options.fade, { in: SECONDS, out: SECONDS }, `${where}: fade`);
+        else if (options.fade !== undefined) expect(`${where}: fade`, options.fade, ["0 or more seconds, or { in, out }", SECONDS[1]]);
         if (options.duck !== undefined) checkDuck(options.duck, where);
         plan.items.push({ track: name, index: plan.items.length, source, options });
         return self;
@@ -223,7 +234,7 @@ function builder(v: Video, known: Known): Builder {
       return timing(clip, { ...t, duration: toSeconds(toFrames(t.duration, fps), fps) }, !!found);
     },
     gain(db) {
-      if (!DECIBELS[1](db)) throw new MeltorError(`gain is ${named(db)}: expected ${DECIBELS[0]}`);
+      expect("gain", db, DECIBELS);
       v.gain = db;
     },
     seconds: (frames) => toSeconds(frames, fps),

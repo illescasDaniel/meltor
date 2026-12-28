@@ -38,5 +38,10 @@ export function roundEven(x: number): number {
 export const toFrames = (seconds: number, [n, d]: Rate): number => roundEven((seconds * n) / d);
 export const toSeconds = (frames: number, [n, d]: Rate): number => (frames * d) / n;
 
-/** At most six significant digits, no trailing zeros (C's %g for the sizes a project uses). */
-export const short = (x: number): string => String(Number(x.toPrecision(6)));
+/** A number as text, always without an exponent: MLT's rectangles have none. */
+export function decimal(x: number): string {
+  const s = String(x);
+  return /e-/.test(s) ? x.toFixed(12).replace(/\.?0+$/, "").replace(/^-0$/, "0") : s;
+}
+/** At most six significant digits, no trailing zeros. */
+export const short = (x: number): string => decimal(Number(x.toPrecision(6)));

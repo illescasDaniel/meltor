@@ -90,7 +90,7 @@ export async function renderProject(engine: Engine, mlt: string, out: string, wo
   const ranged = await withRange(mlt, settings, range);
   await finish(engine, out, async (part) => {
     const done = await render(engine, mlt, part, ranged, work, log);
-    return { transfer: done.pq ? "pq" : done.info.hlg ? "hlg" : "sdr", frames: done.total, lut: !!done.lut, metadata: !!done.metadata, limit: done.peak, look };
+    return { transfer: done.pq ? "pq" : done.info.hlg ? "hlg" : "sdr", frames: done.total, lut: !!done.lut, metadata: !!done.metadata, limit: done.peak, look, fades: done.fades };
   }, log);
 }
 
@@ -157,6 +157,7 @@ export class Run {
     video = await this.#sounds(file, video, clips, make);
     const timeline = new Timeline(video, dirname(this.file), this.engine, clips);
     await timeline.open(prepare ? this.#gpu : undefined);
+    timeline.warnings.forEach((w) => this.log(w));
     const jobs = [...timeline.jobs.values()];
     const names = this.#o.force;
     const known = new Set([...jobs, ...clips.sounds.values()].map((j) => j.clip.name));
@@ -194,7 +195,7 @@ export class Run {
   /** List what would run and check everything that can be checked without a render. */
   async check(): Promise<CheckReport> {
     const { timeline, clips, jobs } = await this.#open(), render: string[] = [], { width, height, fps, color } = timeline.video.format;
-    const report: CheckReport = { render, video: { width, height, fps: fps[0] / fps[1], color }, clips: [], warnings: [] };
+    const report: CheckReport = { render, video: { width, height, fps: fps[0] / fps[1], color }, clips: [], warnings: timeline.warnings.map((w) => w.replace(/^warning: /, "")) };
     for (const j of clips.sounds.values()) {
       const again = !j.done || this.#forced(j.clip.name);
       if (again) render.push(j.clip.name);
@@ -368,7 +369,7 @@ export class Run {
         await render(this.engine, mlt, video, { frames: [frame, frame], jobs: 1, lufs: null }, join(dir, `.${id}.work`), (l) => { lines.push(l); if (l.startsWith("warning:")) this.log(l); })
           .catch((e: unknown) => { throw new MeltorError(`the still at ${s} s failed: ${message(e)}\n${lines.join("\n")}`); });
         const tone = color === "hlg" ? `${toneMap("arib-std-b67")},` : "";
-        await must(`the still at ${s} s`, this.engine.ffmpeg, ["-v", "error", "-y", "-i", video, "-frames:v", "1", "-vf", `${tone}scale='min(1920,iw)':-2`, png]);
+        await must(`the still at ${s} s`, this.engine.ffmpeg, ["-v", "error", "-y", "-i", video, "-frames:v", "1", "-update", "1", "-vf", `${tone}scale='min(1920,iw)':-2`, png]);
         for (const f of [...made, mlt, video, join(dir, `.${id}.work`)]) await rm(f, { recursive: true, force: true });
         log(`${short(s)} s: ${png}`);
         files.push(png);

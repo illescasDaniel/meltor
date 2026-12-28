@@ -135,6 +135,13 @@ export async function look(engine: Engine, file: string, fps: number, transfer: 
   return w.end();
 }
 
+/** Is all of this stretch in one of these, or in some that follow each other? */
+export function within({ from, to }: Stretch, all: readonly Stretch[]): boolean {
+  let at = from;
+  for (const s of all.toSorted((a, b) => a.from - b.from)) if (s.from <= at + 1e-3) at = Math.max(at, s.to);
+  return at >= to - 1e-3;
+}
+
 /** One line for each kind that was found, for people to read. */
 export function describeLook({ black, gaps, still, flashing }: Look): string[] {
   const at = (s: Stretch[]) => `${s.slice(0, 5).map(({ from, to }) => `${short(Math.round(from * 100) / 100)}-${short(Math.round(to * 100) / 100)}`).join(", ")} s${s.length > 5 ? ` and ${s.length - 5} more` : ""}`;

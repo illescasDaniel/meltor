@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import type { Engine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { LUT_MIME, lutSize, PQ_CODECS, streamMetadata, topBoxes } from "./hdr10.ts";
-import { describeLook, type Look, look } from "./look.ts";
+import { describeLook, type Look, look, type Stretch, within } from "./look.ts";
 import { soundFrom } from "./media.ts";
 import { pictureOf } from "./picture.ts";
 import { exec, isStopping, lastLines, must, start } from "./process.ts";
@@ -38,6 +38,8 @@ export interface Expected {
   metadata?: boolean | undefined;
   /** Also look through the picture for black, still and flashing parts, which decodes all of it. Default false. */
   look?: boolean | undefined;
+  /** Where clips fade from or to nothing: black there is no gap. */
+  fades?: readonly Stretch[] | undefined;
 }
 
 const transferOf = (v: Stream): Transfer => (v.color_transfer === TRANSFERS.pq.tag ? "pq" : v.color_transfer === TRANSFERS.hlg.tag ? "hlg" : "sdr");
@@ -110,6 +112,7 @@ export async function verify(engine: Engine, file: string, expected: Expected = 
   let seen: Look | undefined;
   if (expected.look) try {
     seen = await look(engine, file, num! / (den || 1) || 30, v.color_transfer ?? "");
+    seen.gaps = seen.gaps.filter((s) => !within(s, expected.fades ?? []));
     warnings.push(...describeLook(seen));
   } catch (e) { // a finished render is not thrown away for it
     if (isStopping()) throw e;

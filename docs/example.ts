@@ -16,7 +16,7 @@ export default video({ size: "1080p", fps: 30, color: "sdr", title: "Example" },
   // Over it: the camera goes from the whole frame to a corner in 0.6 s. Keyframes count from the start of the clip.
   v.track("over")
     .add("media/camera.mp4", { start: 4, from: 5, duration: 2, filters: [f.rect([[0, FULL], [0.6, CORNER]])] })
-    .add("media/camera.mp4", { from: 7, duration: 3, filters: [f.rect(CORNER), f.roundedCorners(CORNER, 24), f.dropShadow()] });
+    .add("media/camera.mp4", { from: 7, duration: 3, filters: [f.rect(CORNER), f.roundedCorners(CORNER, 12), f.dropShadow()] });
   // v.track("titles").add(remotion("./scenes/title.tsx", { props: { text: "Hello" } }), { start: 1, duration: 3 });
 
   // The voice is in the camera's file, so the camera clips above are silent by themselves.

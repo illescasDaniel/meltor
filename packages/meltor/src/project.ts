@@ -144,7 +144,7 @@ export class Project {
     const silence = element("filter", { id: `${id}held` }, props_({ level: own > 1 ? `${own - 2}=0;${own - 1}=${SILENT}` : String(SILENT), in: String(first), out: String(b), mlt_service: "volume" }));
     this.#producers.push(element("producer", { id, in: "0", out: String(Math.min(b, (e.sourceFrames ?? Infinity) - 1)) }, [
       ...props_(props),
-      ...(e.filters ?? []).map((f, i) => element("filter", { id: `${id}f${i}` },
+      ...(e.filters ?? []).flatMap(single).filter((f) => this.hlg || !f.hlg).map((f, i) => element("filter", { id: `${id}f${i}` },
         props_({ ...(typeof f.props === "function" ? f.props(span) : f.props), in: String(a), out: String(b), mlt_service: f.service }))),
       ...(held ? [silence] : []),
     ]));
@@ -239,6 +239,8 @@ export class Project {
   }
 }
 
+/** A filter and the ones that belong to it. */
+const single = (f: Filter): Filter[] => [f, ...(f.and ? single(f.and) : [])];
 const props_ = (p: Record<string, string>): Element[] => Object.entries(p).map(([k, v]) => property(k, v));
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 const steps = (n: number): number[] => Array.from({ length: n + 1 }, (_, i) => i);

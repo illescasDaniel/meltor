@@ -4,7 +4,7 @@
  */
 import { existsSync } from "node:fs";
 import { open, readFile, rm } from "node:fs/promises";
-import { extname } from "node:path";
+import { dirname, extname } from "node:path";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
 import { bytes, defaultMemoryMax, startMelt } from "./melt.ts";
@@ -51,7 +51,7 @@ export const mixedFrames = (range: SoundPlan["frames"], fps: number): SoundPlan[
 export async function startMix(engine: Engine, mlt: string, wav: string, log: string, plan: SoundPlan, fps: number): Promise<{ done(): Promise<void>; stop(): Promise<void> }> {
   const fd = await open(log, "w"), window = mixedFrames(plan.frames, fps), early = window ? plan.frames![0] - window[0] : 0, mixed = early ? `${wav}.mixed.wav` : wav;
   const melt = startMelt(engine, [mlt, ...(window ? [`in=${window[0]}`, `out=${window[1]}`] : []), "-consumer", `avformat:${mixed}`, "video_off=1", "vn=1", "acodec=pcm_f32le", "rf64=auto", "ar=48000", "channels=2"],
-    { log: fd.fd, memoryMax: plan.memoryMax, decoderThreads: plan.decoderThreads });
+    { log: fd.fd, cwd: dirname(mlt), memoryMax: plan.memoryMax, decoderThreads: plan.decoderThreads });
   const ended = new Promise<number>((done) => { melt.on("close", (c) => done(c ?? 1)); melt.on("error", () => done(1)); });
   return {
     done: async () => {
