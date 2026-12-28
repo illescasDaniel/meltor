@@ -169,6 +169,25 @@ test("unused clips: older versions and leftovers, not what the video uses", { sk
   assert.ok(!old[0]!.files.some((f) => f.startsWith(current)));
 });
 
+test("only files that Meltor made are ever deleted from its folder, and no folder", { skip }, async (t) => {
+  await fresh(t);
+  const folder = join(dir, ".meltor/clips"), old = new Date(Date.now() - 20 * 864e5), key = "0123456789abcdef";
+  await run(one());
+  await writeFile(join(dir, "scene.txt"), "two");
+  const { clips, jobs } = await run(one()), made = (await readdir(folder)).sort(), current = basename(jobs[0]!.file, ".mp4");
+  // Of the user's, also with a name or a record that looks like Meltor's.
+  await mkdir(join(folder, `sub-${key}.mp4`), { recursive: true });
+  const theirs = ["holiday.mp4", `trip-${key}.mp4`, `cam-${key}.mov`, "notes.json", `sub-${key}.mp4`];
+  for (const f of theirs.slice(0, 3)) await writeFile(join(folder, f), "mine");
+  for (const f of ["notes.json", `cam-${key}.json`]) await writeFile(join(folder, f), '{"name":"mine"}');
+  await writeFile(join(folder, `stopped-${key}.part.mp4`), "half"); // left by a stopped render, which has no record
+  for (const f of await readdir(folder)) await utimes(join(folder, f), old, old);
+  assert.deepEqual((await clips.unused(jobs)).map((u) => u.files.length).sort(), [1, 2]);
+  assert.deepEqual((await clips.unused(jobs, `<property name="resource">.meltor/clips/${made.find((f) => !f.startsWith(current) && f.endsWith(".mp4"))}</property>`)).map((u) => u.name), ["stopped"]); // another project uses it
+  await clips.tidy(jobs);
+  assert.deepEqual((await readdir(folder)).sort(), [...theirs, `cam-${key}.json`, ...made.filter((f) => f.startsWith(current))].sort());
+});
+
 test("scenes are drawn two at a time, but not two of the same file, and a failure keeps the others", { skip }, async (t) => {
   await fresh(t);
   let now = 0, most = 0;

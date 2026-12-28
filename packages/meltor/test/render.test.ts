@@ -31,6 +31,15 @@ test("settings: defaults, the YouTube preset and what can't work", () => {
   ] as const) assert.throws(() => planRender(settings, out, isHlg), why);
 });
 
+test("numbers out of their range stop before anything is rendered", () => {
+  for (const [settings, why] of [
+    [{ cq: 999 }, /--cq 999: expected 0 to 63/], [{ cq: 60, vcodec: "hevc_nvenc" }, /--cq 60: expected 0 to 51/], [{ hlgCq: -1 }, /--hlg-cq/], [{ cq: NaN }, /--cq/], [{ jobs: 0 }, /--jobs 0: expected a whole number from 1/], [{ jobs: 1.5 }, /--jobs/],
+    [{ decoderThreads: -1 }, /--decoder-threads/], [{ retries: 1.5 }, /--retries/], [{ stallSeconds: -1 }, /--stall-seconds/], [{ memoryMax: "1" }, /--memory-max 1: expected 1G or more/], [{ memoryMax: "900M" }, /--memory-max/],
+    [{ lufs: 14 }, /--lufs 14: expected -70 to 0, or off\. Did you mean -14\?/], [{ lufs: -140 }, /--lufs/], [{ abitrate: "banana" }, /--abitrate banana: expected 6k to 512k/], [{ abitrate: "0" }, /--abitrate/], [{ abitrate: "320" }, /--abitrate/], [{ abitrate: "600k" }, /--abitrate/],
+  ] as const) assert.throws(() => planRender(settings, "a.mp4", true), why);
+  for (const s of [{ cq: 0 }, { cq: 63 }, { jobs: 5 }, { decoderThreads: 0 }, { stallSeconds: 0 }, { retries: 0 }, { memoryMax: "1G" }, { memoryMax: "infinity" }, { lufs: 0 }, { lufs: null }, { abitrate: "6k" }, { abitrate: "128000" }, { abitrate: "0.5M" }]) planRender(s, "a.mp4", true);
+});
+
 test("memory: caps and how many renderers fit", async () => {
   assert.deepEqual(["20G", "512M", "1000", "infinity", "x"].map(bytes), [20 * 2 ** 30, 512 * 2 ** 20, 1000, undefined, undefined]);
   assert.deepEqual([0.5, 5, 13, 22, 32, 64].map((g) => defaultMemoryMax(g * 2 ** 30)), ["1G", "3G", "9G", "15G", "20G", "20G"]);

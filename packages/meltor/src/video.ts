@@ -136,6 +136,7 @@ export type Known = (clip: SoundClip) => SoundTiming | undefined;
 export interface VideoFile { load(known?: Known): Promise<Video> }
 
 export function video(settings: VideoSettings, build: Build): VideoFile {
+  if (typeof build !== "function") throw new MeltorError("video() needs a function that puts the clips on the timeline: video({ size: \"4k\" }, (v) => { ... })");
   return {
     async load(known = () => undefined) {
       const v = new Video(settings);
