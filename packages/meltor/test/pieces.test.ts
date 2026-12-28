@@ -1,6 +1,6 @@
 /** Finished pieces of the picture are used again, but only where nothing changed. */
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -13,7 +13,7 @@ import { must } from "../src/process.ts";
 import { type Entry, Project } from "../src/project.ts";
 import { render, renderCopy, type RenderSettings } from "../src/render.ts";
 import { parseXml } from "../src/xml.ts";
-import { fakeGpu } from "./fake-gpu.ts";
+import { canDraw, fakeGpu } from "./fake-gpu.ts";
 
 let engine: Engine | undefined, dir = "";
 try { engine = findEngine(); } catch { /* the tests that need it are skipped */ }
@@ -28,8 +28,9 @@ test("kept pieces: they fit the key frames, don't overlap, and what is missing i
   assert.deepEqual(choose([[120, 479], [0, 239], [360, 479], [480, 599]], [0, 599]), [[[120, 479], [480, 599]], [[0, 119]]]);
   // The old end of a video that is longer now, one that starts between two key frames, and one outside.
   assert.deepEqual(choose([[840, 999], [100, 219], [1080, 1199]], [0, 1099]), [[], [[0, 1099]]]);
-  // A part that starts at frame 60 has other key frames.
-  assert.deepEqual(choose([[120, 239], [180, 299]], [60, 400]), [[[180, 299]], [[60, 179], [300, 400]]]);
+  // A part of the video uses the same pieces as all of it.
+  assert.deepEqual(choose([[0, 119], [120, 239], [60, 239], [180, 299]], [60, 400]), [[[60, 239]], [[240, 400]]]);
+  assert.deepEqual(choose([[0, 119], [120, 239], [240, 479]], [60, 400]), [[[120, 239]], [[60, 119], [240, 400]]]);
 });
 
 const project = (scene: Partial<Entry>, more: (p: Project) => void = () => {}) => {
@@ -53,6 +54,10 @@ test("a piece is another one only when something in it is", { skip }, async () =
   assert.deepEqual(await changed(project({}, (p) => p.add(p.track("title", "video"), { path: "logo.mp4", start: 160, frames: 20 }))), [false, false, true]);
   await writeFile(join(dir, "two.mp4"), "another");
   assert.deepEqual(await changed(project({})), [false, true, true]);
+  // The bottom layer counts only when it isn't black.
+  const bottom = async (colour: string, out: string) => { const x = project({}).toXml().replace(/(<producer id="black"[^>]*out=")\d+("[^]*?name="resource">)[^<]*/, (_, a, b) => `${a}${out}${b}${colour}`); return (await pieceIds(engine!, renderCopy(parseXml(x), dir, true), dir))(parts[1]); };
+  const black = await bottom("0", "199");
+  assert.deepEqual([await bottom("0", "999") === black, await bottom("red", "199") === black], [true, false]);
   // What fonts or other files can change is never known to be the same.
   await writeFile(join(dir, "sign.svg"), "<svg/>");
   for (const scene of [{ filters: [custom("qtext", { argument: "Hello" })] }, { path: "sign.svg", image: true }, { path: "frames-%04d.png", image: true }, { path: "gone.mp4" }]) assert.deepEqual((await ids(project(scene), ...parts)).map((x) => x === undefined), [false, true, true]);
@@ -104,17 +109,41 @@ test("a render makes the pieces that changed or are missing, and the file is the
   assert.deepEqual(await go(400), ["240-359", "360-479"]);
   assert.equal(new Set(md5).size, 1); // the fake melt draws the same picture for all of them
   // Five now, and three with the other quality, whose picture is still the same.
-  assert.deepEqual([(await keptPieces(dir)).length, (await readdir(join(work, "pieces"))).filter((f) => f.endsWith(".mp4")).length], [8, 8]);
+  assert.deepEqual([(await keptPieces(work)).length, (await readdir(join(work, "pieces"))).filter((f) => f.endsWith(".mp4")).length], [8, 8]);
   // Damaged pieces are found when they are joined.
   for (const f of await readdir(join(work, "pieces"))) if (f.startsWith("0-119-")) await writeFile(join(work, "pieces", f), "broken");
   assert.deepEqual(await go(400), all);
   assert.match(lines.join("\n"), /may be damaged, so they are made again/);
   assert.equal(new Set(md5).size, 1);
-  // Parts that start elsewhere have other key frames. The pieces they take the place of go.
-  const kept = async () => (await readdir(join(work, "pieces"))).filter((f) => f.endsWith(".mp4")).length;
-  const before = await kept();
-  for (const first of [30, 60, 90]) assert.equal((await go(400, { frames: [first, first + 479] })).length, 4);
-  assert.ok(await kept() <= before + 5, `${await kept()} pieces`);
+  // Parts of the video use its pieces, and leave them where they are.
+  const kept = async () => (await readdir(join(work, "pieces"))).filter((f) => f.endsWith(".mp4")).length, before = await kept();
+  for (const first of [30, 60]) assert.deepEqual(await go(400, { frames: [first, first + 479] }), [`${first}-119`, `480-${first + 479}`]);
+  assert.equal(await kept(), before + 3); // 480-509 is in 480-539
+  assert.deepEqual(await go(400), []);
+  // Saved by Shotcut, with times in seconds, it is still the same project.
+  const saved = join(dir, "saved.mlt"), text = await readFile(join(dir, "x.mlt"), "utf8"), clock = (n: string) => `00:00:${(Number(n) / 30).toFixed(3).padStart(6, "0")}`;
+  await writeFile(saved, text.replace(/ (in|out|length)="(\d+)"/g, (_, k, n) => ` ${k}="${clock(n)}"`).replace(/(name="length">)(\d+)/g, (_, k, n) => k + clock(n)));
+  await render(gpu.engine, saved, join(dir, "saved.mp4"), { jobs: 2, retries: 0, lufs: null }, work, () => {});
+  assert.deepEqual([await gpu.calls(), await countFrames(engine!, join(dir, "saved.mp4"))], [[], 600]);
+});
+
+test("a picture with pieces from earlier renders is bit-identical to a new one", { skip: skip || (canDraw() ? false : "xvfb-run is not installed") }, async () => {
+  const gpu = await fakeGpu(engine!, join(dir, "gpu3"), true), work = join(dir, "work4"), mlt = join(dir, "z.mlt");
+  let n = 0;
+  for (const [name, source] of [["scene", "testsrc2=s=320x192:r=30:d=14"], ["title", "color=orange:s=320x192:r=30:d=2"]] as const) await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", `${source},format=yuv420p10le`, "-c:v", "libsvtav1", "-preset", "12", join(dir, `${name}.mp4`)]);
+  const go = async (titleAt: number, length: number, settings: RenderSettings = {}) => {
+    const p = new Project({ width: 320, height: 192, fps: [30, 1], hlg: false }), out = join(dir, `z${++n}.mp4`);
+    p.add(p.track("scene", "video"), { path: "scene.mp4", start: 0, frames: length, filters: [opacity([[0, 0], [length / 30 - 0.1, 1]])] });
+    p.add(p.track("title", "video"), { path: "title.mp4", start: titleAt, frames: 30, filters: [opacity(0.5)] });
+    await writeFile(mlt, p.toXml());
+    await render(gpu.engine, mlt, out, { jobs: 2, retries: 0, lufs: null, ...settings }, work, () => {});
+    return { calls: await gpu.calls(), frames: (await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-i", out, "-map", "0:v", "-f", "framemd5", "-"])).stdout.toString().split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split(",").at(-1)!.trim()) };
+  };
+  const old = await go(130, 370), moved = await go(260, 370), again = await go(260, 370, { reuse: false }), part = await go(260, 370, { frames: [100, 365] });
+  assert.deepEqual([moved.calls, again.calls], [["120-239", "240-369"], ["0-119", "120-239", "240-369"]]);
+  assert.deepEqual(moved.frames, again.frames);
+  assert.deepEqual(old.frames.flatMap((f, i) => (f === moved.frames[i] ? [] : [i])), [...Array(30).keys()].flatMap((i) => [130 + i]).concat([...Array(30).keys()].map((i) => 260 + i)));
+  assert.deepEqual(part.frames, moved.frames.slice(100, 366));
 });
 
 test("when joining fails for good, pieces are made again only once", { skip }, async () => {

@@ -1,6 +1,6 @@
 /** Black, still and flashing parts of a finished picture. */
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -53,4 +53,10 @@ test("in a file, by its own frames", { skip }, async () => {
   assert.ok(r!.flashing.length === 1 && Math.abs(r!.flashing[0]!.from - 2) < 0.2 && Math.abs(r!.flashing[0]!.to - 4) < 0.2, JSON.stringify(r));
   assert.ok(r!.still.length === 1 && Math.abs(r!.still[0]!.from - 5) < 0.1, JSON.stringify(r));
   assert.equal((await verify(engine!, clean)).look, undefined);
+  // When the look fails, the file is still right.
+  const ffmpeg = join(dir, "ffmpeg");
+  await writeFile(ffmpeg, `#!/usr/bin/env bash\ncase "$*" in *extractplanes*) echo "no memory" >&2; exit 1;; esac\nexec ${JSON.stringify(engine!.ffmpeg)} "$@"\n`, { mode: 0o755 });
+  const failed = await verify(Object.create(engine!, { ffmpeg: { value: ffmpeg } }), clean, { look: true });
+  assert.deepEqual([failed.look, failed.problems], [undefined, ["no sound"]]);
+  assert.match(failed.warnings.join(), /^looking through .*clean\.mp4 failed:\n.*no memory/);
 });

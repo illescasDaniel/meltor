@@ -90,9 +90,9 @@ async function reader(engine: Engine, root: Element, folder: string, exact: bool
     }
     return [shown.map((s) => s.track), joins, await filters(e, seen)];
   };
-  // The bottom layer is black for as long as anything lasts, also sound, so its length says nothing.
+  // The bottom layer is black for as long as anything lasts, also sound, so its length says nothing. Unless a project from elsewhere has another one.
   const black = byId.get("black"), background = byId.get("background");
-  if (black && background) byId.set("background", { ...background, children: [] });
+  if (black && background && /^(0|black|#(ff)?000000)$/i.test(properties(black)["resource"] ?? "") && ![black, background].some((e) => elements(e, "filter").length)) byId.set("background", { ...background, children: [] });
   return {
     async read(span) {
       const seen = { open: false }, picture = [elements(root, "profile")[0]?.attrs, await describe(all.findLast((e) => e.tag === "tractor"), seen, span)];
@@ -118,8 +118,14 @@ export async function pieceIds(engine: Engine, copy: Element, folder: string): P
   return async (span) => { const { picture, open } = await r.read(span); return open ? undefined : hash([span, picture]); };
 }
 
+const heardOnly = new Map<string, Promise<Set<string>>>();
 /** Filters and transitions that only change sound ("filter volume"), as MLT describes them. */
-async function soundServices(engine: Engine): Promise<Set<string>> {
+function soundServices(engine: Engine): Promise<Set<string>> {
+  let found = heardOnly.get(engine.share);
+  if (!found) heardOnly.set(engine.share, found = readServices(engine));
+  return found;
+}
+async function readServices(engine: Engine): Promise<Set<string>> {
   const files = (await readdir(engine.share, { recursive: true }).catch(() => [] as string[])).filter((f) => /^[^/]+\/(filter|transition)_[^/]+\.yml$/.test(f)), found = new Set<string>();
   await Promise.all(files.map(async (f) => {
     const text = await readFile(join(engine.share, f), "utf8"), tags = /^tags:\s*\n((?:\s*-.*\n)+)/m.exec(text)?.[1] ?? "", name = /^identifier:\s*["']?([^"'\s#]+)/m.exec(text)?.[1];

@@ -33,7 +33,7 @@ import { type Element, element, elements, formatXml, parseXml, properties, prope
 import { loudness } from "./verify.ts";
 
 type Log = (line: string) => void;
-/** Key frame distance. Pieces are a multiple of it, so that the joined file has its key frames where a single render puts them. */
+/** Key frame distance. Pieces start at a multiple of it, so that the joined file has its key frames where a render of the whole timeline puts them. */
 const GOP = 120, PRESET = "p6", CHUNK_SECONDS = 30;
 
 export interface RenderSettings {
@@ -122,10 +122,37 @@ export async function readProject(mlt: string): Promise<{ root: Element; info: P
   const root = parseXml(await readFile(mlt, "utf8"), mlt), tractor = [...walk(root)].filter((e) => e.tag === "tractor").at(-1), profile = elements(root, "profile")[0];
   if (!tractor) throw new MeltorError(`${mlt}: no timeline (<tractor>) in it`);
   const num = Number(profile?.attrs["frame_rate_num"] ?? 60), den = Number(profile?.attrs["frame_rate_den"] ?? 1);
+  countInFrames(root, num / den, mlt);
   return { root, info: {
     frames: Number(tractor.attrs["out"]) + 1, hlg: properties(tractor)["shotcut:colorTransfer"] === "arib-std-b67",
     fps: num / den, rate: `${num}/${den}`,
   } };
+}
+
+/**
+ * Times as frames, as MLT counts them: Shotcut saves "00:00:01.500", and a time code is "00:00:01:15". Undefined for a time
+ * code at 29.97 or 59.94 fps, which leaves numbers out.
+ */
+export function toFrames(time: string, fps: number): number | undefined {
+  if (!time.includes(":")) return Number(time);
+  const parts = time.replace(",", ".").split(/[:;]/).map(Number), clock = /[.,]/.test(time);
+  if (parts.some(Number.isNaN) || parts.length > (clock ? 3 : 4) || (!clock && !Number.isInteger(fps))) return undefined;
+  const frames = clock ? 0 : parts.pop()!, [s = 0, m = 0, h = 0] = parts.reverse(), exact = fps * s, down = Math.floor(exact);
+  return Math.floor(fps * h * 3600) + Math.floor(fps * m * 60) + (exact - down === 0.5 ? down + (down % 2) : Math.round(exact)) + frames;
+}
+
+/** Everything here counts in frames, so other times in the project become frames once, when it is read. */
+function countInFrames(root: Element, fps: number, name: string): void {
+  const frames = (time: string): string => {
+    if (!time.includes(":")) return time;
+    const n = toFrames(time, fps);
+    if (n === undefined) throw new MeltorError(`${name}: can't read the time ${time}`);
+    return String(n);
+  };
+  for (const e of walk(root)) {
+    for (const k of ["in", "out", "length"]) if (e.attrs[k] !== undefined) e.attrs[k] = frames(e.attrs[k]);
+    if (e.tag === "producer" || e.tag === "chain") { const { length } = properties(e); if (length?.includes(":")) setProperty(e, "length", frames(length)); }
+  }
 }
 
 /** How many frames are rendered; an error if they are not all in the video. */
@@ -133,6 +160,17 @@ export function windowFrames(window: readonly [number, number] | undefined, info
   if (!window) return info.frames;
   if (!(window[0] >= 0 && window[0] <= window[1] && window[1] < info.frames)) throw new MeltorError(`frames ${window[0]}-${window[1]} are not all in the video, which has 0-${info.frames - 1}`);
   return window[1] - window[0] + 1;
+}
+
+/**
+ * The same for the frames from `from` to `to` of the timeline: the pieces start at multiples of the key frame distance, except
+ * the first one, which starts at `from`. The first and the last one are one with their neighbour if they would be very short.
+ */
+export function planSpan(from: number, to: number, jobs: number, frames: number, gop = GOP): [number, number][] {
+  const start = from - from % gop, out = planPieces(to - start + 1, jobs, frames, gop).map(([a, b]): [number, number] => [Math.max(from, a + start), b + start]), short = ([a, b]: [number, number]) => b - a + 1 < gop / 2;
+  if (out.length > 1 && short(out[0]!)) out.splice(0, 2, [from, out[1]![1]]);
+  if (out.length > 1 && short(out.at(-1)!)) out.splice(-2, 2, [out.at(-2)![0], to]);
+  return out;
 }
 
 /** Services that play a media file, also at another speed. */
@@ -353,7 +391,7 @@ async function picture(engine: Engine, job: PictureJob, log: Log): Promise<void>
   const jobs = plan.jobs || await autoJobs(plan.memoryMax, log), first = plan.frames?.[0] ?? 0;
   await store.open();
   const { used, missing } = choosePieces(plan.reuse ? await store.current() : [], [first, first + frames - 1], GOP);
-  const spans = missing.flatMap(([from, to]) => planPieces(to - from + 1, jobs, roundEven(CHUNK_SECONDS * info.fps)).map(([a, b]) => [a + from, b + from] as const));
+  const spans = missing.flatMap(([from, to]) => planSpan(from, to, jobs, roundEven(CHUNK_SECONDS * info.fps)));
   const run = (memory: { slice?: string | undefined; memoryMax?: string }) => (p: Piece, fd: number) => startMelt(engine, pictureArgs(mlt, p.out, encode, info.hlg, p.span), { log: fd, decoderThreads: plan.decoderThreads, fonts, ...memory });
   const count = (f: string) => (existsSync(f) ? countFrames(engine, f) : Promise.resolve(-1));
   if (!used.length && spans.length === 1) {

@@ -58,7 +58,7 @@ export default video({ size: [64, 64], fps: 30 }, (v) => { v.track("a").add("a.m
   assert.deepEqual([verify.code, verify.json?.["ok"]], [1, false]);
   assert.ok((verify.json!["problems"] as string[]).length && (verify.json!["look"] as object), verify.stdout.toString());
   const wrong = await run("v.ts", "--stills", "1", "--json");
-  assert.deepEqual([wrong.code, wrong.json], [1, undefined]);
+  assert.deepEqual([wrong.code, wrong.json], [1, { error: "--json goes with --check, meltor sound and meltor verify" }]);
   assert.match(wrong.stderr, /--json goes with/);
 });
 

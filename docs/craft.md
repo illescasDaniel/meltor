@@ -31,9 +31,9 @@ Numbers to start from when nobody told you how the video should look. They are h
 
 ## Sound
 
-- The voice is the loudest. Music under it sits 15 to 20 dB lower: a `gain` of about -12 and [`duck`](reference.md#music-under-a-voice) do that.
+- The voice is the loudest. Music under it sits 15 to 20 dB lower: a `volume` of about -12 on its clip and [`duck`](reference.md#music-under-a-voice) do that. (`v.gain` is for the whole mix, and the render sets the loudness of that again.)
 - Put a sound effect where its cause is seen, to the frame. A recording often has silence at its start; skip it with `from`.
-- `fadeIn` and `fadeOut` of 0.01 to 0.05 seconds stop clicks where a sound is cut; music needs 1 to 2 seconds at the end.
+- A clip's `fade` is for its picture. Sound fades with keyframes: `filters.volume([[0, -60], [0.03, 0]])` stops the click where a sound is cut, and music needs 1 to 2 seconds at its end: `[[8.5, 0], [10, -60]]` for a clip of 10 seconds. `v.voice` does this at its cuts by itself.
 - Leave a moment of quiet before the most important sentence.
 
 ## Look at it before you say it is done

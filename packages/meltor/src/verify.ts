@@ -12,7 +12,7 @@ import { LUT_MIME, lutSize, PQ_CODECS, streamMetadata, topBoxes } from "./hdr10.
 import { describeLook, type Look, look } from "./look.ts";
 import { soundFrom } from "./media.ts";
 import { pictureOf } from "./picture.ts";
-import { exec, lastLines, must, start } from "./process.ts";
+import { exec, isStopping, lastLines, must, start } from "./process.ts";
 
 export type Transfer = "sdr" | "hlg" | "pq";
 const MASTERING = "Mastering display metadata";
@@ -64,21 +64,21 @@ export const partOf = (out: string): string => { const ext = extname(out); retur
 export async function finish(engine: Engine, out: string, make: (part: string) => Promise<Expected & { limit: number | null }>, log: (line: string) => void): Promise<void> {
   const part = partOf(out);
   await rm(part, { force: true });
-  const { limit, ...expected } = await make(part), { found, problems, peak, look: seen } = await verify(engine, part, expected);
+  const { limit, ...expected } = await make(part), { found, problems, peak, warnings } = await verify(engine, part, expected);
   log(`checked: ${found.join("; ")}`);
   if (problems.length) throw new MeltorError(`the finished file is not right, so it was left as ${part}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
   if (limit !== null && peak !== undefined && peak > limit) log(`warning: the finished sound peaks at ${peak.toFixed(1)} dBFS, above --peak ${limit}: encoding it as Opus raised it`);
-  if (seen) for (const w of describeLook(seen)) log(`warning: ${w}`);
+  for (const w of warnings) log(`warning: ${w}`);
   await rename(part, out);
 }
 
 /**
  * What was found, for people to read, and everything that is wrong. `peak`: the sound's true peak in dBFS, if there is sound.
- * `look`: parts of the picture that may not be meant, if they were asked for; describeLook() makes warnings of them.
+ * `look`: parts of the picture that may not be meant, if they were asked for; `warnings` says the same for people.
  */
-export async function verify(engine: Engine, file: string, expected: Expected = {}): Promise<{ found: string[]; problems: string[]; peak?: number; look?: Look }> {
+export async function verify(engine: Engine, file: string, expected: Expected = {}): Promise<{ found: string[]; problems: string[]; warnings: string[]; peak?: number; look?: Look }> {
   const all = await streams(engine, file), v = all.find((s) => s.codec_type === "video"), found: string[] = [], problems: string[] = [];
-  if (!v) return { found, problems: ["no video stream"] };
+  if (!v) return { found, problems: ["no video stream"], warnings: [] };
   const transfer = expected.transfer ?? transferOf(v);
   found.push(`${v.width}x${v.height} ${v.codec_name}, ${v.nb_read_packets} frames, ${{ sdr: "SDR", hlg: "HLG", pq: "HDR10" }[transfer]}`);
   if (!v.pix_fmt?.includes("10")) problems.push(`the picture is ${v.pix_fmt}, not 10-bit`);
@@ -106,8 +106,16 @@ export async function verify(engine: Engine, file: string, expected: Expected = 
     found.push(`loudness ${lufs.toFixed(1)} LUFS, peak ${peak.toFixed(1)} dBFS`);
     top = peak;
   }
-  const [num, den] = (v.avg_frame_rate ?? "").split("/").map(Number), seen = expected.look ? await look(engine, file, num! / (den || 1) || 30, v.color_transfer ?? "") : undefined;
-  return { found, problems, ...(top === undefined ? {} : { peak: top }), ...(seen ? { look: seen } : {}) };
+  const [num, den] = (v.avg_frame_rate ?? "").split("/").map(Number), warnings: string[] = [];
+  let seen: Look | undefined;
+  if (expected.look) try {
+    seen = await look(engine, file, num! / (den || 1) || 30, v.color_transfer ?? "");
+    warnings.push(...describeLook(seen));
+  } catch (e) { // a finished render is not thrown away for it
+    if (isStopping()) throw e;
+    warnings.push(message(e));
+  }
+  return { found, problems, warnings, ...(top === undefined ? {} : { peak: top }), ...(seen ? { look: seen } : {}) };
 }
 
 async function checkHdr10(engine: Engine, file: string, all: Stream[], v: Stream, { lut, metadata = true }: Expected, found: string[], problems: string[]): Promise<void> {

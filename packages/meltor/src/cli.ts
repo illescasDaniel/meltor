@@ -103,15 +103,15 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     if (first === "verify" || first === "sync" || first === "compare") {
-      const { findEngine } = await import("./engine.ts"), { compare, soundSource, verify } = await import("./verify.ts"), { describeLook } = await import("./look.ts"), engine = findEngine(o.engine);
+      const { findEngine } = await import("./engine.ts"), { compare, soundSource, verify } = await import("./verify.ts"), engine = findEngine(o.engine);
       if (first === "verify") {
         if (rest.length !== 1) throw new MeltorError("meltor verify <file>");
         const transfer = o.transfer as "hlg" | "pq" | "sdr" | undefined, info = o.project ? (await (await import("./render.ts")).readProject(o.project)).info : undefined;
         if (transfer !== undefined && !["hlg", "pq", "sdr"].includes(transfer)) throw new MeltorError(`--transfer ${transfer}: expected hlg, pq or sdr`);
-        const { found, problems, look } = await verify(engine, rest[0]!, { look: !o["no-look"], transfer: transfer ?? (info && !info.hlg ? "sdr" : undefined), frames: info?.frames, lut: o["sdr-lut"] !== undefined, metadata: o["hdr-metadata"] !== "none" });
-        if (o.json) { result({ ok: !problems.length, found, problems, ...(look ? { look, warnings: describeLook(look) } : {}) }); return problems.length ? 1 : 0; }
+        const { found, problems, warnings, look } = await verify(engine, rest[0]!, { look: !o["no-look"], transfer: transfer ?? (info && !info.hlg ? "sdr" : undefined), frames: info?.frames, lut: o["sdr-lut"] !== undefined, metadata: o["hdr-metadata"] !== "none" });
+        if (o.json) { result({ ok: !problems.length, found, problems, warnings, ...(look ? { look } : {}) }); return problems.length ? 1 : 0; }
         for (const f of found) log(f);
-        for (const w of look ? describeLook(look) : []) log(`warning: ${w}`);
+        for (const w of warnings) log(`warning: ${w}`);
         for (const p of problems) log(`PROBLEM: ${p}`);
         log(problems.length ? `${problems.length} problem${problems.length > 1 ? "s" : ""}` : "OK");
         return problems.length ? 1 : 0;
@@ -190,6 +190,7 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   } catch (e) {
     const known = e instanceof MeltorError || (e as { code?: string })?.code?.startsWith("ERR_PARSE_ARGS");
+    if (argv.includes("--json")) console.log(JSON.stringify({ error: message(e) }, undefined, 2));
     console.error(`error: ${known ? message(e) : e instanceof Error ? e.stack : String(e)}`);
     return 1;
   }

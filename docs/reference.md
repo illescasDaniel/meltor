@@ -23,7 +23,7 @@ How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor 
 | `from` | 0 | first second taken from the source |
 | `speed` | 1 | 2 is twice as fast, 0.5 half as fast; 0.1 to 20, for media files. `duration` counts on the timeline, `from` in the source. The sound keeps its pitch, and slow motion shows pictures more than once |
 | `rect` | fit the frame | `[x, y, width, height]` in pixels |
-| `fade` | none | seconds, or `{ in, out }` |
+| `fade` | none | of the picture: seconds, or `{ in, out }` |
 | `volume` | 0 | dB |
 | `audio` | on | off by itself for a file that a voice or audio track uses |
 | `filters` | none | see [Filters](#filters) |
@@ -106,7 +106,7 @@ All options are under [Command](#command). Clips, logs and the project go to `.m
 
 Older versions of a scene stay there, so going back to one is free, until no render has used them for two weeks. A transparent 4K scene can be gigabytes: `meltor video.ts --clean` lists the clips this video doesn't use, and `--clean --delete` deletes them for good. Of a scene that changed and isn't rendered again yet, the newest version stays.
 
-Finished pieces of the picture stay as well. The next render makes only the pieces that look different now, for a new title a few seconds instead of the whole video, and one that was stopped goes on where it was. A piece is used again only when everything in it is the same: scenes, files, filters, places and times, the quality, and the versions of Meltor and melty. So a clip that moves everything after it means new pieces from there on. Pieces with an SVG file that is used `"as-is"`, or with MLT's own text filters, are always made again, because fonts and other files can change them. With `--jobs 1`, or where only one renderer fits, the picture is one piece. The pieces need about as much space as the finished picture; those that no longer fit, or whose frames are all in newer ones, are deleted after each render, and `--clean --delete` deletes all. `--fresh` makes everything again.
+Finished pieces of the picture stay as well. The next render makes only the pieces that look different now, for a new title a few seconds instead of the whole video, and one that was stopped goes on where it was. A piece is used again only when everything in it is the same: scenes, files, filters, places and times, the quality, and the versions of Meltor and melty. So a clip that moves everything after it means new pieces from there on. Pieces with an SVG file that is used `"as-is"`, or with MLT's own text filters, are always made again, because fonts and other files can change them. With `--jobs 1`, or where only one renderer fits, the picture is one piece. The pieces need about as much space as the finished picture; those that no longer fit, or whose frames are all in newer ones, are deleted after each render, and `--clean --delete` deletes all of this video. A `--range` uses the pieces of the whole video that lie in it, and the other way round. `--fresh` makes everything again.
 
 Two scenes are drawn at a time (`--scenes`), while finished ones are converted and checked. With less than about 17 GB of RAM or 4.5 GB of graphics memory free, or a memory cap below 12 GB, it is one. Remotion scenes with Three.js, `threejs` and `blender` scenes are always drawn alone. A scene that fails next to another one is drawn once more by itself. Browser scenes (HTML, Remotion, Three.js) use fewer tabs when graphics memory is short, and wait up to 30 seconds for it. If it ran short while they were drawn, they are drawn once more, and after that it is an error: Chrome would leave out parts of the picture without a word. Together they stay under the memory cap (`--memory-max`).
 
@@ -152,7 +152,7 @@ The same as functions from `"@danielxir96/meltor"`: `render`, `validate`, `verif
 
 ### For programs and AI agents
 
-`--json` prints the result of `--check`, `meltor sound` and `meltor verify` as JSON, alone on stdout; messages go to stderr. The exit code is 0 only when all is well. `--check` gives the clips (`render`: those that a render would make), and everything on the timeline with its start and end in seconds; the types are `CheckReport`, `SoundReport` and `Look`. `verify` gives `ok`, `found`, `problems`, `warnings` and `look`.
+`--json` prints the result of `--check`, `meltor sound` and `meltor verify` as JSON, alone on stdout; messages go to stderr. The exit code is 0 only when all is well. `--check` gives the clips (`render`: those that a render would make), and everything on the timeline with its start and end in seconds; the types are `CheckReport`, `SoundReport` and `Look`. `verify` gives `ok`, `found`, `problems`, `warnings` and `look`. After an error it is `{ "error": … }`.
 
 `--sheet` puts one picture from every part between two cuts on one PNG, with the second and what is on screen below each. Long parts get one every 20 seconds, and there are at most 48 in all. It takes as long as that many `--stills`. [Editing advice](craft.md) says what to look for; `meltor docs craft` prints it.
 

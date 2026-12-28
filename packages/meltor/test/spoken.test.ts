@@ -1,7 +1,7 @@
 /** Clips that are only sound, such as spoken sentences: made once, and pictures placed by their length and words. */
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
@@ -83,8 +83,12 @@ test("meltor sound makes what is missing; --clean lists sentences that are no lo
   const r = await (await run(`v.audio("voice").add(say("one two"));`)).r.sound();
   assert.ok(r.moments.length > 0 && !r.silent);
   await (await run(`v.audio("voice").add(say("one"));`)).r.sound();
-  const unused = await (await run(`v.audio("voice").add(say("one"));`)).r.clean();
-  assert.deepEqual(unused.map((u) => [u.name, u.files.length]), [["one", 2]]);
+  const { r: last } = await run(`v.audio("voice").add(say("one"));`), pieces = [last.name, "other"].map((n) => join(last.work, "render", n, "pieces")), file = `0-119-${"0".repeat(16)}-${"1".repeat(24)}.mp4`;
+  assert.deepEqual((await last.clean()).map((u) => [u.name, u.files.length]), [["one", 2]]);
+  // Finished pieces of the picture go too, but not those of another video in this folder.
+  for (const p of pieces) { await mkdir(p, { recursive: true }); await writeFile(join(p, file), ""); }
+  await last.clean(true);
+  assert.deepEqual(pieces.map((p) => existsSync(join(p, file))), [false, true]);
 });
 
 test("what was made before a failure is kept", { skip }, async () => {

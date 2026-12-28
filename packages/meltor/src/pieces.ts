@@ -26,11 +26,12 @@ export async function encodeKey(engine: Engine, args: readonly string[]): Promis
 }
 
 /**
- * Which of the kept pieces are used and which frames are missing. They have to fit the key frames of a new render, which are
- * `gop` apart from the first frame on, and the ones that are used don't overlap: the longest go first.
+ * Which of the kept pieces are used and which frames are missing. Pieces begin and end at multiples of `gop` frames of the
+ * timeline, or where the render does, so a render of a part and one of everything use the same ones. The ones that are used
+ * don't overlap: the longest go first.
  */
 export function choosePieces<T extends { span: Span }>(kept: readonly T[], [first, last]: Span, gop: number): { used: T[]; missing: Span[] } {
-  const fits = ({ span: [a, b] }: T) => a >= first && b <= last && (a - first) % gop === 0 && (b === last || (b + 1 - first) % gop === 0), used: T[] = [], missing: Span[] = [];
+  const fits = ({ span: [a, b] }: T) => a >= first && b <= last && (a === first || a % gop === 0) && (b === last || (b + 1) % gop === 0), used: T[] = [], missing: Span[] = [];
   for (const k of kept.filter(fits).sort((x, y) => (y.span[1] - y.span[0]) - (x.span[1] - x.span[0]) || x.span[0] - y.span[0]))
     if (used.every((u) => k.span[1] < u.span[0] || k.span[0] > u.span[1])) used.push(k);
   used.sort((x, y) => x.span[0] - y.span[0]);
@@ -102,11 +103,11 @@ export class PieceStore {
   }
 }
 
-/** All kept pieces in the work folders of the renders below `dir`, whatever they show. */
-export async function keptPieces(dir: string): Promise<{ path: string; bytes: number }[]> {
+/** All kept pieces in the work folder of one render, whatever they show. */
+export async function keptPieces(work: string): Promise<{ path: string; bytes: number }[]> {
   const out: { path: string; bytes: number }[] = [];
-  for (const render of await readdir(dir).catch(() => [] as string[])) for (const f of await readdir(join(dir, render, PIECES)).catch(() => [] as string[])) {
-    const path = join(dir, render, PIECES, f);
+  for (const f of await readdir(join(work, PIECES)).catch(() => [] as string[])) {
+    const path = join(work, PIECES, f);
     if (NAME.test(f)) out.push({ path, bytes: await stat(path).then((s) => s.size, () => 0) });
   }
   return out;
