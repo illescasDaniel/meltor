@@ -17,3 +17,4 @@ export type { Levels, SoundSettings } from "./mix.ts";
 export { measureSound, type Moment, replaceSound, type SoundReport } from "./sound.ts";
 export { type Report, validate } from "./validate.ts";
 export { compare, type Expected, interleaving, loudness, soundSource, verify } from "./verify.ts";
+export { describeLook, type Look, look, type Stretch } from "./look.ts";

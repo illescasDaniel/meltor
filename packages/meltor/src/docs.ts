@@ -28,7 +28,7 @@ const TOPICS: Topic[] = [
   { name: "render", about: "how a render works, HDR10, finished clips, memory", sections: ["Render"], modules: ["render", "hdr10"] },
   { name: "command", about: "every option of the command", sections: ["Command"] },
   { name: "sound", about: "loudness and peaks, measuring and replacing the sound", sections: ["Sound"], modules: ["sound", "mix"] },
-  { name: "files", about: ".mlt projects, checking and comparing finished files", sections: ["Projects and finished files"], modules: ["verify", "validate"] },
+  { name: "files", about: ".mlt projects, checking and comparing finished files", sections: ["Projects and finished files"], modules: ["verify", "validate", "look"] },
   { name: "api", about: "the other functions and classes, for scripts and plugins" },
   { name: "plugins", about: "write a plugin: guide, the Clip interface, helpers for browser scenes and for models in Python", modules: ["clip", "browser/", "python"] },
   { name: "example", about: "one complete video file" },

@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import type { Engine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { LUT_MIME, lutSize, PQ_CODECS, streamMetadata, topBoxes } from "./hdr10.ts";
+import { describeLook, type Look, look } from "./look.ts";
 import { soundFrom } from "./media.ts";
 import { pictureOf } from "./picture.ts";
 import { exec, lastLines, must, start } from "./process.ts";
@@ -21,7 +22,7 @@ const TRANSFERS = { hlg: { tag: "arib-std-b67", code: 18 }, pq: { tag: "smpte208
 
 interface Stream {
   index: number; codec_type: string; codec_name?: string; pix_fmt?: string; width?: number; height?: number; nb_read_packets?: string;
-  color_primaries?: string; color_transfer?: string; color_space?: string; tags?: Record<string, string>;
+  avg_frame_rate?: string; color_primaries?: string; color_transfer?: string; color_space?: string; tags?: Record<string, string>;
   side_data_list?: { side_data_type: string; max_luminance?: string; max_content?: number; max_average?: number }[];
 }
 const read = async (engine: Engine, file: string): Promise<{ streams?: Stream[]; format?: { tags?: Record<string, string> } }> =>
@@ -35,6 +36,8 @@ export interface Expected {
   /** HDR10: an attached SDR table, and mastering metadata (expected unless false). */
   lut?: boolean | undefined;
   metadata?: boolean | undefined;
+  /** Also look through the picture for black, still and flashing parts, which decodes all of it. Default false. */
+  look?: boolean | undefined;
 }
 
 const transferOf = (v: Stream): Transfer => (v.color_transfer === TRANSFERS.pq.tag ? "pq" : v.color_transfer === TRANSFERS.hlg.tag ? "hlg" : "sdr");
@@ -61,15 +64,19 @@ export const partOf = (out: string): string => { const ext = extname(out); retur
 export async function finish(engine: Engine, out: string, make: (part: string) => Promise<Expected & { limit: number | null }>, log: (line: string) => void): Promise<void> {
   const part = partOf(out);
   await rm(part, { force: true });
-  const { limit, ...expected } = await make(part), { found, problems, peak } = await verify(engine, part, expected);
+  const { limit, ...expected } = await make(part), { found, problems, peak, look: seen } = await verify(engine, part, expected);
   log(`checked: ${found.join("; ")}`);
   if (problems.length) throw new MeltorError(`the finished file is not right, so it was left as ${part}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
   if (limit !== null && peak !== undefined && peak > limit) log(`warning: the finished sound peaks at ${peak.toFixed(1)} dBFS, above --peak ${limit}: encoding it as Opus raised it`);
+  if (seen) for (const w of describeLook(seen)) log(`warning: ${w}`);
   await rename(part, out);
 }
 
-/** What was found, for people to read, and everything that is wrong. `peak`: the sound's true peak in dBFS, if there is sound. */
-export async function verify(engine: Engine, file: string, expected: Expected = {}): Promise<{ found: string[]; problems: string[]; peak?: number }> {
+/**
+ * What was found, for people to read, and everything that is wrong. `peak`: the sound's true peak in dBFS, if there is sound.
+ * `look`: parts of the picture that may not be meant, if they were asked for; describeLook() makes warnings of them.
+ */
+export async function verify(engine: Engine, file: string, expected: Expected = {}): Promise<{ found: string[]; problems: string[]; peak?: number; look?: Look }> {
   const all = await streams(engine, file), v = all.find((s) => s.codec_type === "video"), found: string[] = [], problems: string[] = [];
   if (!v) return { found, problems: ["no video stream"] };
   const transfer = expected.transfer ?? transferOf(v);
@@ -99,7 +106,8 @@ export async function verify(engine: Engine, file: string, expected: Expected = 
     found.push(`loudness ${lufs.toFixed(1)} LUFS, peak ${peak.toFixed(1)} dBFS`);
     top = peak;
   }
-  return { found, problems, ...(top === undefined ? {} : { peak: top }) };
+  const [num, den] = (v.avg_frame_rate ?? "").split("/").map(Number), seen = expected.look ? await look(engine, file, num! / (den || 1) || 30, v.color_transfer ?? "") : undefined;
+  return { found, problems, ...(top === undefined ? {} : { peak: top }), ...(seen ? { look: seen } : {}) };
 }
 
 async function checkHdr10(engine: Engine, file: string, all: Stream[], v: Stream, { lut, metadata = true }: Expected, found: string[], problems: string[]): Promise<void> {

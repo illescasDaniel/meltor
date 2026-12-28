@@ -16,8 +16,9 @@ const NODE = [22, 18] as const, HELP = `meltor: videos as code
   meltor docs [topic...]                the documentation of this version, with all types; made for AI agents
 
   meltor sound <video.ts|project.mlt>   mix only the sound: loudness, peaks and the loudest moments; no file
-  meltor verify <file>                  check a finished file: HDR tags and metadata, frames, sound
-      [--project <file.mlt>] [--transfer hlg|pq|sdr] [--sdr-lut] [--hdr-metadata none]
+  meltor verify <file>                  check a finished file: HDR tags and metadata, frames, sound, black, still and
+                                        flashing parts
+      [--project <file.mlt>] [--transfer hlg|pq|sdr] [--sdr-lut] [--hdr-metadata none] [--no-look]
   meltor sync <source> <file> <seconds> where in <source> the file's sound at that moment comes from
       [--expect <seconds>]
   meltor compare <seconds> <out.png> <file...>   the same moment of several files side by side
@@ -50,6 +51,7 @@ Final render
   --decoder-threads <n>    per source file (default 2; 0: one per core, faster, more memory)
   --stall-seconds <n>      run a renderer again that makes no progress for this long (default 180, 0: never)
   --retries <n>            how often (default 2)
+  --no-look                don't look through the finished picture for black, still and flashing parts, which takes a while
 
 Programs
   --engine <folder>        a melty folder instead of the installed one
@@ -82,7 +84,7 @@ async function main(argv: string[]): Promise<number> {
         range: { type: "string" }, transfer: { type: "string" }, "sdr-lut": { type: "string" }, "hdr-metadata": { type: "string" }, vcodec: { type: "string" },
         "hlg-vcodec": { type: "string" }, "hlg-cq": { type: "string" }, abitrate: { type: "string" }, jobs: { type: "string" }, scenes: { type: "string" }, "memory-max": { type: "string" },
         "decoder-threads": { type: "string" }, peak: { type: "string" }, "replace-sound": { type: "string" }, "stall-seconds": { type: "string" }, retries: { type: "string" }, project: { type: "string" }, expect: { type: "string" },
-        fresh: { type: "boolean" }, force: { type: "string" }, work: { type: "string" }, engine: { type: "string" }, browser: { type: "string" },
+        fresh: { type: "boolean" }, "no-look": { type: "boolean" }, force: { type: "string" }, work: { type: "string" }, engine: { type: "string" }, browser: { type: "string" },
       },
     });
     if (o.help || (!positionals.length && !o.version)) { console.log(HELP); return o.help ? 0 : 2; }
@@ -98,13 +100,14 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     if (first === "verify" || first === "sync" || first === "compare") {
-      const { findEngine } = await import("./engine.ts"), { compare, soundSource, verify } = await import("./verify.ts"), engine = findEngine(o.engine);
+      const { findEngine } = await import("./engine.ts"), { compare, soundSource, verify } = await import("./verify.ts"), { describeLook } = await import("./look.ts"), engine = findEngine(o.engine);
       if (first === "verify") {
         if (rest.length !== 1) throw new MeltorError("meltor verify <file>");
         const transfer = o.transfer as "hlg" | "pq" | "sdr" | undefined, info = o.project ? (await (await import("./render.ts")).readProject(o.project)).info : undefined;
         if (transfer !== undefined && !["hlg", "pq", "sdr"].includes(transfer)) throw new MeltorError(`--transfer ${transfer}: expected hlg, pq or sdr`);
-        const { found, problems } = await verify(engine, rest[0]!, { transfer: transfer ?? (info && !info.hlg ? "sdr" : undefined), frames: info?.frames, lut: o["sdr-lut"] !== undefined, metadata: o["hdr-metadata"] !== "none" });
+        const { found, problems, look } = await verify(engine, rest[0]!, { look: !o["no-look"], transfer: transfer ?? (info && !info.hlg ? "sdr" : undefined), frames: info?.frames, lut: o["sdr-lut"] !== undefined, metadata: o["hdr-metadata"] !== "none" });
         for (const f of found) log(f);
+        for (const w of look ? describeLook(look) : []) log(`warning: ${w}`);
         for (const p of problems) log(`PROBLEM: ${p}`);
         log(problems.length ? `${problems.length} problem${problems.length > 1 ? "s" : ""}` : "OK");
         return problems.length ? 1 : 0;
@@ -141,7 +144,7 @@ async function main(argv: string[]): Promise<number> {
     if (scenes !== undefined && !(Number.isInteger(scenes) && scenes > 0)) throw new MeltorError(`--scenes ${scenes}: expected a whole number above 0`);
     const options = {
       ...(o.out ? { out: o.out } : {}), ...(o.work ? { work: o.work } : {}), ...(o.engine ? { engine: o.engine } : {}), ...(o.browser ? { browser: o.browser } : {}),
-      ...(o.force === undefined ? {} : { force: o.force ? o.force.split(",") : true as const }), overwrite: !!o.overwrite, scenes, capMemory: true, ...(range ? { range: [range[0]!, range[1]!] as const } : {}),
+      ...(o.force === undefined ? {} : { force: o.force ? o.force.split(",") : true as const }), overwrite: !!o.overwrite, look: !o["no-look"], scenes, capMemory: true, ...(range ? { range: [range[0]!, range[1]!] as const } : {}),
       render: {
         ...(o.preset ? YOUTUBE : {}), ...(o.transfer ? { transfer: o.transfer as "hlg" | "pq" } : {}), ...(o["sdr-lut"] ? { sdrLut: o["sdr-lut"] } : {}), hdrMetadata: o["hdr-metadata"], vcodec: o.vcodec, cq: optional("cq"),
         hlgVcodec: o["hlg-vcodec"], hlgCq: optional("hlg-cq"), abitrate: o.abitrate, lufs: orOff("lufs"), peak: orOff("peak"), jobs: optional("jobs"),
@@ -166,7 +169,7 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       const out = outputFile(file, options), lock = await gpuLock(log);
-      try { await renderProject(engine, file, out, path.join(work, "render", path.basename(file, ".mlt")), options.render, options.range, log); } finally { await lock.release(); }
+      try { await renderProject(engine, file, out, path.join(work, "render", path.basename(file, ".mlt")), options.render, options.range, log, options.look); } finally { await lock.release(); }
       log(`done: ${out}`);
       return 0;
     }

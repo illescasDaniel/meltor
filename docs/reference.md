@@ -128,9 +128,11 @@ meltor sync cam.mov video.mkv 65 --expect 67    # is the sound where it should b
 meltor compare 65 look.png old.mkv video.mkv    # two files side by side, tone-mapped
 ```
 
+Both `meltor verify` and every render look through the whole picture and warn about what is often a mistake: black for a second or longer, or for a moment between two clips, the same picture for three seconds or longer, and more than three flashes a second on a quarter of the picture (the limit of ITU-R BT.1702; it is a check of the brightness, not a certificate). All of it can be meant, so it is never an error. It takes about as long as decoding the video; `--no-look` leaves it out.
+
 `meltor verify` also finds a file whose sound is stored more than a second away from its picture. Such a file has everything in it, but players go silent.
 
-The same as functions from `"@danielxir96/meltor"`: `render`, `validate`, `verify`, `soundSource` (`meltor sync`), `compare`, `measureSound` (`meltor sound`), `replaceSound`, `loudness` and `interleaving`.
+The same as functions from `"@danielxir96/meltor"`: `render`, `validate`, `verify`, `soundSource` (`meltor sync`), `compare`, `measureSound` (`meltor sound`), `replaceSound`, `loudness`, `interleaving` and `look`.
 
 ## Command
 
@@ -151,8 +153,9 @@ meltor: videos as code
   meltor docs [topic...]                the documentation of this version, with all types; made for AI agents
 
   meltor sound <video.ts|project.mlt>   mix only the sound: loudness, peaks and the loudest moments; no file
-  meltor verify <file>                  check a finished file: HDR tags and metadata, frames, sound
-      [--project <file.mlt>] [--transfer hlg|pq|sdr] [--sdr-lut] [--hdr-metadata none]
+  meltor verify <file>                  check a finished file: HDR tags and metadata, frames, sound, black, still and
+                                        flashing parts
+      [--project <file.mlt>] [--transfer hlg|pq|sdr] [--sdr-lut] [--hdr-metadata none] [--no-look]
   meltor sync <source> <file> <seconds> where in <source> the file's sound at that moment comes from
       [--expect <seconds>]
   meltor compare <seconds> <out.png> <file...>   the same moment of several files side by side
@@ -185,6 +188,7 @@ Final render
   --decoder-threads <n>    per source file (default 2; 0: one per core, faster, more memory)
   --stall-seconds <n>      run a renderer again that makes no progress for this long (default 180, 0: never)
   --retries <n>            how often (default 2)
+  --no-look                don't look through the finished picture for black, still and flashing parts, which takes a while
 
 Programs
   --engine <folder>        a melty folder instead of the installed one

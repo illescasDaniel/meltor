@@ -41,6 +41,8 @@ export interface RunOptions {
   render?: RenderSettings;
   /** Render only this part of the video, in seconds. */
   range?: readonly [from: number, to: number];
+  /** After a render, look through the picture for black, still and flashing parts. Default true. */
+  look?: boolean;
   log?(line: string): void;
 }
 
@@ -83,11 +85,11 @@ export async function withRange(mlt: string, settings: RenderSettings, range: Ru
 }
 
 /** Render a checked project and check the result. The file gets its name only when it is finished and right. */
-export async function renderProject(engine: Engine, mlt: string, out: string, work: string, settings: RenderSettings, range: RunOptions["range"], log: Log): Promise<void> {
+export async function renderProject(engine: Engine, mlt: string, out: string, work: string, settings: RenderSettings, range: RunOptions["range"], log: Log, look = true): Promise<void> {
   const ranged = await withRange(mlt, settings, range);
   await finish(engine, out, async (part) => {
     const done = await render(engine, mlt, part, ranged, work, log);
-    return { transfer: done.pq ? "pq" : done.info.hlg ? "hlg" : "sdr", frames: done.total, lut: !!done.lut, metadata: !!done.metadata, limit: done.peak };
+    return { transfer: done.pq ? "pq" : done.info.hlg ? "hlg" : "sdr", frames: done.total, lut: !!done.lut, metadata: !!done.metadata, limit: done.peak, look };
   }, log);
 }
 
@@ -257,7 +259,7 @@ export class Run {
     const { mlt } = await this.project(undefined, (v) => { planRender(settings, out, v.format.color === "hlg"); });
     try {
       await this.#gpu();
-      await renderProject(this.engine, mlt, out, join(this.work, "render", this.name), settings, this.#o.range, this.log);
+      await renderProject(this.engine, mlt, out, join(this.work, "render", this.name), settings, this.#o.range, this.log, this.#o.look);
     } finally { await this.#free(); }
     this.log(`done: ${out}`);
     return out;
