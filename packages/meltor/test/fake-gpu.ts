@@ -32,7 +32,7 @@ exec xvfb-run -a ${JSON.stringify(real)}/bin/melt "\${args[@]}"
 export function cannotDraw(real: Engine | undefined): string | false {
   if (!real) return "the engine is not installed (meltor setup)";
   const r = spawnSync("xvfb-run", ["-a", real.melt, "color:red", "out=29", "-consumer", "qglsl", "0=null:", "terminate_on_pause=1", "real_time=-1"], { encoding: "utf8", timeout: 60_000, env: meltEnv(real) });
-  return r.status === 0 ? false : `movit can't draw here (xvfb-run and Mesa): ${r.error?.message ?? `melt ended with ${r.status ?? r.signal}`}`;
+  return r.status === 0 ? false : `movit can't draw here (xvfb-run and Mesa): ${r.error?.message ?? `melt ended with ${r.status ?? r.signal}: ${`${r.stdout}${r.stderr}`.trim().split("\n").slice(-3).join(" / ")}`}`;
 }
 
 /** `draws`: render the project. `calls()`: the frames that were rendered since the last time it was asked. `fail`: this piece fails until it is lifted. */

@@ -24,7 +24,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libegl1 libopengl0 libglx0 libx11-6 libxkbcommon0 fonts-dejavu-core fonts-noto-color-emoji xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl-mesa0   # every desktop has them; MLT needs them to draw SVG files. Xvfb and Mesa stand in for a graphics card
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libegl1 libopengl0 libglx0 libx11-6 libxkbcommon0 fonts-dejavu-core fonts-noto-color-emoji xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0 libxcb-xkb1 libxkbcommon-x11-0   # every desktop has them; MLT needs them to draw SVG files. Xvfb, Mesa and what Qt needs for X11 stand in for a graphics card
       - run: npm run meltor -- setup   # the tests use the engine's ffmpeg
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0   # Chrome's sandbox needs it
       - run: npm test
