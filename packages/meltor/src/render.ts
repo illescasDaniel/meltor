@@ -19,7 +19,7 @@ import { addMetadata, CHECK_FRAMES, checkHdr10, encodeArgs, finishAv1, type HdrM
 import { countFrames, probe, MAXRATE } from "./media.ts";
 import { hasGpuLut, lutsToGpu } from "./lut.ts";
 import { autoJobs, bytes, endSlice, lowMemory, memorySlice, startMelt } from "./melt.ts";
-import { describeLevels, encodeSound, levels, mux, planSound, type SoundPlan, startMix } from "./mix.ts";
+import { describeLevels, encodeSound, levels, mixedFrames, mux, planSound, type SoundPlan, startMix } from "./mix.ts";
 import { pictureId, pictureTag } from "./picture.ts";
 import { choosePieces, encodeKey, PieceStore } from "./pieces.ts";
 import { pqEngine, pqInOnePass } from "./pq.ts";
@@ -476,7 +476,7 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   const sounds = renderCopy(root, folder, false), stretched = join(work, "speed");
   await rm(stretched, { recursive: true, force: true });
   await mkdir(stretched);
-  await stretchSound(engine, sounds, folder, stretched, plan.frames);
+  await stretchSound(engine, sounds, folder, stretched, mixedFrames(plan.frames, info.fps));
   await writeFile(soundMlt, formatXml(sounds));
   const copy = renderCopy(root, folder, true);
   if (extendHeld(copy, engine.holdsFrames) && !engine.holdsFrames) log("warning: this engine is older than melty v0.2.1: keyframes stop where a clip's source ends, also in stills of clips that are not rendered");
@@ -493,7 +493,7 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   await writeFile(pictureMlt, formatXml(copy));
   await rm(wav, { force: true });
 
-  const t0 = Date.now(), seconds = () => (Date.now() - t0) / 1000, sound = await startMix(engine, soundMlt, wav, join(work, "melt-sound.log"), plan);
+  const t0 = Date.now(), seconds = () => (Date.now() - t0) / 1000, sound = await startMix(engine, soundMlt, wav, join(work, "melt-sound.log"), plan, info.fps);
   try {
     const encode = twice ? plan.hlg : plan, store = new PieceStore(work, await encodeKey(engine, [...pictureArgs("", "", encode, info.hlg), melty === engine ? "" : "pq"]), engine, copy, folder);
     await picture(melty, { mlt: pictureMlt, out: video, frames, info, encode, plan, work, fonts, store }, log);

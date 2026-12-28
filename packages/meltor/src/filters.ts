@@ -119,8 +119,12 @@ export const dropShadow = ({ color = "#8c000000", radius = 45, x = 0, y = 24 } =
 
 /** Gain in dB, fixed or keyframed. */
 export function volume(db: number | Keys): Filter {
+  if (!(isKeys(db) ? db : [[0, db]]).every((k) => Array.isArray(k) && k.slice(0, 2).every(Number.isFinite))) throw new MeltorError(`volume is ${typeof db === "number" ? db : JSON.stringify(db)}: expected a number of dB, or keyframes such as [[0, -60], [1, 0]]`);
   return { service: "volume", props: typeof db === "number" ? { level: short(db) } : (c) => ({ level: keyed(db, num, c) }) };
 }
 
-/** Noise reduction for voices, 0 to 1, default 0.3. It delays the sound by 2 frames: `voice()` makes up for that, a filter on its own does not. */
-export const denoise = (mix = 0.3): Filter => ({ service: "rnnoise", props: { mix: short(mix) } });
+/** Noise reduction for voices, 0 to 1, default 0.3. It delays the sound by 20 to 40 ms, depending on the frame rate: `voice()` makes up for that, a filter on its own does not. */
+export function denoise(mix = 0.3): Filter {
+  if (!(typeof mix === "number" && mix >= 0 && mix <= 1)) throw new MeltorError(`denoise is ${mix}: expected 0 to 1`);
+  return { service: "rnnoise", props: { mix: short(mix) } };
+}

@@ -103,7 +103,7 @@ export async function verify(engine: Engine, file: string, expected: Expected = 
     if (gap > MAX_GAP) problems.push(`picture and sound are ${gap.toFixed(1)} s apart in the file (at ${Math.max(0, at).toFixed(1)} s), so players go silent: put them together again`);
     else found.push(`picture and sound at most ${gap.toFixed(2)} s apart in the file`);
     const { lufs, peak } = await loudness(engine, file);
-    found.push(`loudness ${lufs.toFixed(1)} LUFS, peak ${peak.toFixed(1)} dBFS`);
+    found.push(peak === -Infinity ? "the sound is silent" : `loudness ${lufs.toFixed(1)} LUFS, peak ${peak.toFixed(1)} dBFS`);
     top = peak;
   }
   const [num, den] = (v.avg_frame_rate ?? "").split("/").map(Number), warnings: string[] = [];
@@ -196,13 +196,17 @@ export async function interleaving(engine: Engine, file: string): Promise<{ gap:
   return { gap, at };
 }
 
-/** Integrated loudness (LUFS) and true peak (dBFS) of a file's first sound stream. Silence is -70 LUFS with a peak of -Infinity. */
-export async function loudness(engine: Engine, file: string): Promise<{ lufs: number; peak: number }> {
-  const { stderr } = await must(`measuring the loudness of ${file}`, engine.ffmpeg, ["-nostdin", "-nostats", "-i", file, "-map", "0:a:0", "-af", "ebur128=peak=true", "-f", "null", "-"]);
+/**
+ * Integrated loudness (LUFS) and true peak (dBFS) of a file's first sound stream. Silence is -70 LUFS with a peak of -Infinity.
+ * EBU R128 measures nothing shorter than 0.4 s, so a sound without a loudness is measured again as one second of repeats.
+ */
+export async function loudness(engine: Engine, file: string, repeat = false): Promise<{ lufs: number; peak: number }> {
+  const { stderr } = await must(`measuring the loudness of ${file}`, engine.ffmpeg, ["-nostdin", "-nostats", ...(repeat ? ["-stream_loop", "-1", "-t", "1"] : []), "-i", file, "-map", "0:a:0", "-af", "ebur128=peak=true", "-f", "null", "-"]);
   const summary = stderr.slice(stderr.lastIndexOf("Summary:")), number = (re: RegExp) => { const s = re.exec(summary)?.[1]; return s === "-inf" ? -Infinity : Number(s ?? NaN); };
   const lufs = number(/I:\s+(-?[\d.]+|-inf) LUFS/);
   if (Number.isNaN(lufs)) throw new MeltorError(`the loudness of ${file} could not be measured`);
-  return { lufs, peak: number(/Peak:\s+(-?[\d.]+|-inf) dBFS/) };
+  const peak = number(/Peak:\s+(-?[\d.]+|-inf) dBFS/);
+  return { lufs: lufs <= -70 && peak > -70 && !repeat ? (await loudness(engine, file, true)).lufs : lufs, peak };
 }
 
 // ---- is the sound where it should be?

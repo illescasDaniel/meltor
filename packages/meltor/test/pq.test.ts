@@ -22,6 +22,10 @@ test("a layer that ends on the CPU goes back to movit, the others stay as they a
   const root = copy([f.saturation(1.1)], round, [], [...round, f.fade(0.1), f.volume(3)]);
   assert.equal(pqInOnePass(root), undefined);
   assert.deepEqual(services(root), [["movit.saturation"], ["movit.rect", "qtcrop", "dropshadow", "movit.flip", "movit.flip"], [], ["movit.rect", "qtcrop", "dropshadow", "movit.opacity", "volume"]]);
+  const voice = new Project({ width: 1920, height: 1080, fps: [30, 1], hlg: true });
+  voice.voice("me", [{ path: "/me.wav", start: 0, end: 60, from: 9 }]);
+  assert.match(voice.toXml(), /avfilter\.compensationdelay/);
+  assert.equal(pqInOnePass(parseXml(voice.toXml())), undefined);
   const off = copy(round), last = elements(elements(off, "producer")[1]!, "filter").at(-1)!;
   last.children.push(property("disable", "1"));
   assert.equal(pqInOnePass(off), undefined);

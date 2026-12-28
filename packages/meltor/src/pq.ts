@@ -13,6 +13,7 @@ import { copyFile, mkdir, readdir, realpath, rm, symlink, writeFile } from "node
 import { join } from "node:path";
 import { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
+import { DELAY } from "./project.ts";
 import { type Element, element, elements, properties, property, walk } from "./xml.ts";
 
 const SHADER = "ycbcr_conversion_effect.frag";
@@ -58,7 +59,7 @@ export async function pqEngine(engine: Engine, dir: string): Promise<Engine> {
   return new Engine(dir);
 }
 
-const SOUND = new Set(["volume", "rnnoise", "mix"]);
+const SOUND = new Set(["volume", "rnnoise", "mix", DELAY]);
 /** CPU filters that take the picture as RGBA. */
 const RGBA = new Set(["qtcrop", "dropshadow", "crop"]);
 

@@ -9,15 +9,50 @@
  * - a producer ends on its source's last frame, or melt crashes when a render starts on a held frame after it (extendHeld in
  *   render.ts moves that end, where keyframes need it and the engine can);
  * - audio tracks are hidden from the picture and audio producers drop their video stream;
- * - voice() makes up for rnnoise's 2-frame delay and crossfades the cuts at constant power on two alternating tracks.
+ * - voice() makes up for rnnoise's delay and crossfades the cuts at constant power on two alternating tracks;
+ * - melt repeats the sound of a source's last frame while a clip is held on it, so the clip is turned down there.
  */
 import type { ClipSpan, Filter } from "./filters.ts";
-import { denoise as denoiseFilter } from "./filters.ts";
+import { custom, denoise as denoiseFilter } from "./filters.ts";
 import { type Rate, short, toFrames, toSeconds } from "./time.ts";
 import { type Element, element, formatXml, property } from "./xml.ts";
 
 const MLT_VERSION = "7.43.0";
-const DENOISE_DELAY = 2; // frames, measured on MLT 7.43 at 59.94 fps
+const RATE = 48000, BLOCK = 480; // samples; rnnoise works in blocks of 10 ms
+/** A volume that is silence; the end of a fade is only -60 dB. */
+const SILENT = -100;
+
+/**
+ * What makes up for the delay of the noise reduction: the clip is read this many whole frames later, and `rest` samples more
+ * bring its sound back to the right place. MLT's filter gives the sound of two blocks before. It also starts with silence that
+ * fills the first frame up to whole blocks, and puts in one more block when it has not enough of them for a frame. Measured on
+ * MLT 7.43 at 14 frame rates.
+ */
+export function denoiseDelay([num, den]: Rate): { frames: number; rest: number } {
+  const size = (RATE * den) / num;
+  let waiting = 0, ready = 0, late = 2 * BLOCK;
+  for (let k = 0; k < 1000; k++) {
+    const samples = Math.round((k + 1) * size) - Math.round(k * size), silence = waiting || ready ? 0 : (BLOCK - (samples % BLOCK)) % BLOCK, all = waiting + silence + samples;
+    waiting = all % BLOCK;
+    ready += all - waiting - samples;
+    const short = ready < 0 ? BLOCK : 0;
+    ready += short;
+    late += silence + short;
+  }
+  // Less than a millisecond is not worth a filter, or a frame.
+  const frames = Math.ceil((late - RATE / 1000) / size), rest = Math.round(frames * size - late);
+  return { frames, rest: rest < RATE / 1000 ? 0 : rest };
+}
+
+/** What later() is made of. */
+export const DELAY = "avfilter.compensationdelay";
+/** Delays the sound by some samples, with FFmpeg's filter for microphones that are further away. Its adelay does nothing in MLT: it gives longer frames than it gets. */
+function later(samples: number): Filter {
+  const mm = Math.round((samples / RATE) * SOUND_SPEED);
+  return custom(DELAY, { "av.m": Math.floor(mm / 1000), "av.cm": Math.floor((mm % 1000) / 10), "av.mm": mm % 10 });
+}
+/** Of that filter at its default of 20 degrees, in mm/s. */
+const SOUND_SPEED = ((1.85325 * 643.95 * 1e6) / 3600) * Math.sqrt((20 + 273.15) / 273.15);
 
 export interface Entry {
   path: string;
@@ -47,13 +82,15 @@ export interface Cut {
   from: number;
   /** Speech without noise, such as a plugin's: it gets no noise reduction. */
   clean?: boolean;
+  /** Frames the source has. What it has after the cut can be used for the crossfade. Default: enough. */
+  sourceFrames?: number;
 }
 export interface VoiceOptions {
   /** Noise reduction, 0 (off) to 1. Default 0.3. */
   denoise?: number;
-  /** Frames of overlap at each cut, half on each side, where the sources have that much spare material. Default 4. */
+  /** Frames of overlap at each cut, half on each side, where the sources have that much spare material and the cuts are long enough. Default 4. */
   crossfade?: number;
-  /** Frames of the fade at the start of the first cut and at the end of the last one. Default 4 and 8. */
+  /** Frames of the fade at the start of the first cut and at the end of the last one, shorter where they don't fit. Default 4 and 8. */
   fadeIn?: number;
   fadeOut?: number;
   /** MLT filters for every cut, after the noise reduction. */
@@ -92,41 +129,59 @@ export class Project {
   add(track: ProjectTrack, e: Entry): void {
     if (!(e.frames > 0)) throw new RangeError(`${e.path}: shorter than one frame`);
     const a = e.image ? 0 : (e.from ?? 0), b = a + e.frames - 1, id = `p${this.#producers.length + 1}`;
-    const speed = e.speed ?? 1, warped = speed !== 1;
+    const sound = e.audio ?? track.kind === "audio", speed = e.speed ?? 1, warped = speed !== 1;
     if (!(speed > 0) || (warped && e.image)) throw new RangeError(`${e.path}: speed ${speed}`);
     // As Shotcut writes it.
     const props: Record<string, string> = warped ? { resource: `${speed}:${e.path}`, mlt_service: "timewarp", warp_speed: String(speed), warp_resource: e.path, warp_pitch: "1" }
       : { resource: e.path, mlt_service: e.image ? "qimage" : "avformat-novalidate" };
     Object.assign(props, e.image ? { length: String(e.frames + 1), ttl: "1" }
       : { length: "999999", eof: "pause", seekable: "1", "shotcut:skipConvert": "1" });
-    if (!(e.audio ?? track.kind === "audio")) props["audio_index"] = "-1";
+    if (!sound) props["audio_index"] = "-1";
     if (!(e.video ?? track.kind === "video")) props["video_index"] = "-1";
     const span: ClipSpan = { frames: e.frames, toFrames: (s) => this.toFrames(s) };
+    // Down within the source's last frame: melt stays on it, and its filters too.
+    const own = (e.sourceFrames ?? Infinity) - a, held = sound && !e.image && own < e.frames, first = own < 1 ? a + own - 1 : a;
+    const silence = element("filter", { id: `${id}held` }, props_({ level: own > 1 ? `${own - 2}=0;${own - 1}=${SILENT}` : String(SILENT), in: String(first), out: String(b), mlt_service: "volume" }));
     this.#producers.push(element("producer", { id, in: "0", out: String(Math.min(b, (e.sourceFrames ?? Infinity) - 1)) }, [
       ...props_(props),
       ...(e.filters ?? []).map((f, i) => element("filter", { id: `${id}f${i}` },
         props_({ ...(typeof f.props === "function" ? f.props(span) : f.props), in: String(a), out: String(b), mlt_service: f.service }))),
+      ...(held ? [silence] : []),
     ]));
     track.entries.push({ start: e.start, producer: id, a, b });
   }
 
-  /** Voice cuts with constant-power crossfades, on the tracks `<name>-a` and `<name>-b`. */
+  /** Voice cuts with constant-power crossfades, on the tracks `<name>-a` and `<name>-b`, and `<name>-c` and so on where cuts are very short. */
   voice(name: string, cuts: readonly Cut[], { denoise: noise = 0.3, crossfade = 4, fadeIn = 4, fadeOut = 8, filters = [] }: VoiceOptions = {}): void {
-    const tracks = [this.track(`${name}-a`, "audio"), this.track(`${name}-b`, "audio")] as const;
+    const tracks = [this.track(`${name}-a`, "audio"), this.track(`${name}-b`, "audio")], ends = [0, 0], delayed = denoiseDelay(this.fps), half = Math.floor(crossfade / 2);
+    /** The cut starts right where the one before it ends: then their fades cross, and take as long as the two overlap. */
+    const follows = (i: number) => cuts[i]?.start === cuts[i - 1]?.end;
+    // How far each cut goes on after its end, and how much earlier it starts, with what its source has there.
+    const post = cuts.map((c, i) => (i === cuts.length - 1 ? 0 : Math.max(0, Math.min(half, (c.sourceFrames ?? Infinity) - c.from - (c.end - c.start)))));
+    const pre = cuts.map((c, i) => (i === 0 ? 0 : Math.min(crossfade - half, c.from, c.start)));
+    // The part of its two fades that is inside each cut. If they don't fit, both get shorter.
+    const inside = cuts.map((c, i): [number, number] => {
+      const a = i === 0 ? fadeIn : follows(i) ? post[i - 1]! : crossfade - pre[i]!, b = i === cuts.length - 1 ? fadeOut : follows(i + 1) ? pre[i + 1]! : crossfade - post[i]!;
+      const room = c.end - c.start - (follows(i) ? 0 : 1), first = Math.round((room * a) / (a + b)); // a fade that is not a crossfade begins with a silent frame
+      return a + b <= room ? [a, b] : [first, room - first];
+    });
+    inside.forEach(([a, b], i) => { if (follows(i)) post[i - 1] = a; if (follows(i + 1)) pre[i + 1] = b; });
     cuts.forEach((c, i) => {
-      const denoise = c.clean ? 0 : noise, first = i === 0, last = i === cuts.length - 1;
-      // A source without spare material before the cut starts right on it.
-      const pre = first ? 0 : Math.min(Math.floor(crossfade / 2), c.from), post = last ? 0 : Math.floor(crossfade / 2);
-      const start = c.start - pre, length = c.end + post - start, delay = denoise ? DENOISE_DELAY : 0;
-      const shift = Math.min(delay, start); // the first clip can't start before 0: it reads later instead
-      const frames = length + shift, from = c.from - pre + delay - shift;
-      const fin = first ? fadeIn : crossfade, fout = last ? fadeOut : crossfade;
-      const keys = [...(shift ? ["0=-60"] : []),
-        ...steps(fin).map((k) => `${shift + k}=${fadeDb(k, fin, true)}`),
-        ...steps(fout).map((k) => `${frames - 1 - fout + k}=${fadeDb(k, fout, false)}`)];
-      this.add(tracks[i % 2]!, {
+      const denoise = c.clean ? 0 : noise, start = c.start - pre[i]!, length = c.end + post[i]! - start, delay = denoise ? delayed.frames : 0;
+      const fin = pre[i]! + inside[i]![0], fout = inside[i]![1] + post[i]!;
+      // MLT reaches a keyframe at the end of its frame, so of two cuts that cross, the new one gets louder a frame after the old one gets quieter.
+      // In a crossfade of less than 4 frames that would be a hole, so there it rises a frame earlier.
+      const early = follows(i) && fin > 0 && fin < 4;
+      // Muted frames before the start: for the delay, or one from which the volume can rise. The first clip can't start before 0: it reads later instead.
+      const shift = Math.min(delay || (early ? Math.min(1, c.from - pre[i]!) : 0), start), frames = length + shift, from = c.from - pre[i]! + delay - shift;
+      const rise = early ? shift - 1 : shift;
+      const keys = new Map<number, number>([[0, fin && shift ? -60 : 0], ...(fin ? steps(fin) : []).map((k) => [rise + k, fadeDb(k, fin, true)] as const), ...steps(fout).map((k) => [frames - 1 - fout + k, fadeDb(k, fout, false)] as const)]);
+      keys.delete(-1);
+      const free = ends.findIndex((end) => end <= start - shift), on = ends[i % 2]! <= start - shift ? i % 2 : free < 0 ? ends.length : free;
+      ends[on] = start + length;
+      this.add(tracks[on] ??= this.track(`${name}-${String.fromCharCode(97 + on)}`, "audio"), {
         path: c.path, start: start - shift, frames, from, audio: true, video: false,
-        filters: [...(denoise ? [denoiseFilter(denoise)] : []), ...filters, { service: "volume", props: { level: keys.join(";") } }],
+        filters: [...(denoise ? [...(delayed.rest ? [later(delayed.rest)] : []), denoiseFilter(denoise)] : []), ...filters, { service: "volume", props: { level: [...keys].map(([f, db]) => `${f}=${db}`).join(";") } }],
       });
     });
   }

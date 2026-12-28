@@ -4,7 +4,7 @@ How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor 
 
 ## Describe a video
 
-`video(settings, build)` takes the format: `size` ("4k", "1440p", "1080p", "720p" or `[width, height]`), `fps` (60, 59.94, 30...), `color` ("sdr" or "hlg") and a `title`. Without them it is 1080p, 60 fps and SDR. All times are seconds.
+`video(settings, build)` takes the format: `size` ("4k", "1440p", "1080p", "720p" or `[width, height]`), `fps` (60, 59.94, 30..., or a pair of whole numbers such as `[60000, 1001]`), `color` ("sdr" or "hlg") and a `title`. Without them it is 1080p, 60 fps and SDR. All times are seconds. The start and the end of a clip are rounded to whole frames, so clips of half a second at 25 fps have 12 or 13 frames, and a long row of them stays in time.
 
 | In `build(v)` | |
 |---|---|
@@ -28,7 +28,7 @@ How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor 
 | `audio` | on | off by itself for a file that a voice or audio track uses |
 | `filters` | none | see [Filters](#filters) |
 | `duck` | none | lower this sound while someone speaks: see [Music under a voice](#music-under-a-voice) |
-| `hold` | false | stay on the last frame when the source is too short; without it that is an error |
+| `hold` | false | stay on the last frame when the source is too short; its sound ends there. Without it, a clip more than two frames too long is an error |
 | `color` | "auto" | `"as-is"`: no colour conversion |
 
 A cut of `v.voice` has a `path`, a `duration`, and like a clip `from` and `start`. The `path` can also be a plugin's sound clip: it needs no `duration` and gets no noise reduction. The options are for the whole voice:
@@ -36,9 +36,11 @@ A cut of `v.voice` has a `path`, a `duration`, and like a clip `from` and `start
 | Option of `voice` | Default | |
 |---|---|---|
 | `denoise` | 0.3 | noise reduction, 0 (off) to 1 |
-| `crossfade` | 4 | frames two cuts overlap |
-| `fadeIn`, `fadeOut` | 4, 8 | frames, at the start and the end of the voice |
+| `crossfade` | 4 | frames two cuts overlap; fewer where a cut or its source is too short |
+| `fadeIn`, `fadeOut` | 4, 8 | frames, at the start and the end of the voice; fewer if it is too short |
 | `filters` | none | for every cut |
+
+In the project a voice is on the tracks `<name>-a` and `<name>-b` (and `-c` and so on for very short cuts), so no other track can have such a name.
 
 ### Filters
 
@@ -57,7 +59,7 @@ They come from `import { filters } from "@danielxir96/meltor"` and go into the o
 | `lut(path)` | a look from a 3D colour table: a `.cube` file, looked up like FFmpeg's `lut3d=interp=tetrahedral`. In an HLG video the table gets HLG |
 | `graphicsWhite()` | the white of sRGB images in an HLG video. Images get it by themselves, unless they are `"as-is"` |
 | `volume(dB)` | also with keyframes |
-| `denoise(mix)` | for a voice, 0 to 1. Its sound comes 2 frames late, which `v.voice` makes up for |
+| `denoise(mix)` | for a voice, 0 to 1. Its sound comes 20 to 40 ms late, depending on the frame rate, which `v.voice` makes up for |
 | `custom(service, properties)` | any other MLT filter |
 
 Keyframes are `[second, value]` pairs, counted from the start of the clip. A third entry says how the value moves to the next one:
@@ -77,7 +79,7 @@ v.voice("me", cuts);
 v.audio("music").add("song.flac", { volume: -14, duck: "me" });
 ```
 
-The music goes down by 8 dB while there is speech on the track `me`, and comes back when it is over. `duck` takes one name, a list of names, or an object with `under` (the names), `depth` (dB, -8), `attack` (seconds to go down, 0.25), `release` (seconds to come back, 0.6) and `gap` (it stays down in pauses up to this long, 1 second). Any track with sound can be the voice.
+The music goes down by 8 dB while there is speech on the track `me`, and comes back when it is over. `duck` takes one name, a list of names, or an object with `under` (the names), `depth` (dB, -8), `attack` (seconds to go down, 0.25), `release` (seconds to come back, 0.6) and `gap` (it stays down in pauses up to this long, 1 second). Any track with sound can be the voice. What its volume turns down to -60 dB or less doesn't count.
 
 Meltor listens to the voice before the render, so the music is already down at the first word. Speech is what is at most 22 dB quieter than the loud parts of its clip, so background noise doesn't count, but a noise as loud as the voice does. In the project it is a volume filter with a few keyframes, which you can move in Shotcut. `--check` doesn't listen.
 
@@ -127,9 +129,9 @@ meltor sound video.ts                                      # loudness, peaks, th
 meltor video.ts --replace-sound video.mkv --out new.mkv    # the finished picture, with the sound as it is now
 ```
 
-Both also take an `.mlt` project, `--range`, `--lufs` and `--peak`.
+Both also take an `.mlt` project, `--range`, `--lufs` and `--peak`. The sound of a range is the same as in the whole video, before the gain: the mix begins some seconds earlier, and that part is cut off.
 
-A clip with another `speed` keeps its pitch. FFmpeg writes its sound first (`atempo`), with any version of melty; it is about 5 ms early for faster clips and 15 ms at half the speed. The same goes for the speed filter of Shotcut projects with pitch compensation.
+A clip with another `speed` keeps its pitch. FFmpeg writes its sound first (`atempo`), with any version of melty; it is about 5 ms early for faster clips and 15 ms at half the speed, where a sharp sound such as a click can be up to 40 ms early. The same goes for the speed filter of Shotcut projects with pitch compensation.
 
 `meltor sound` mixes only the sound and writes no video. It prints the gain a render would apply, the peak after it, whether the limiter would act, and the loudest moments, at least a second apart. It needs no graphics card, and scenes don't have to be rendered: plugin clips with a picture have no sound. Sound clips of plugins are made if they are missing. Meltor only asks a scene that isn't rendered for its length, like `--check`. If only a render can tell that (a terminal recording without a `duration`), render it first.
 

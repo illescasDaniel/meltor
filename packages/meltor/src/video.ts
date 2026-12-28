@@ -11,14 +11,14 @@ const SIZES = { "4k": [3840, 2160], "1440p": [2560, 1440], "1080p": [1920, 1080]
 export interface VideoSettings {
   /** "4k", "1440p", "1080p", "720p", or [width, height]. Default "1080p". */
   size?: keyof typeof SIZES | readonly [width: number, height: number];
-  /** Default 60. 23.976, 29.97 and 59.94 are exact NTSC rates; [60000, 1001] works too. */
+  /** Default 60. 23.976, 29.97 and 59.94 are exact NTSC rates, also with more digits; [60000, 1001] works too. */
   fps?: number | Rate;
   /** "sdr" (Rec.709, default) or "hlg" (BT.2020 HLG, 10-bit HDR). */
   color?: Color;
   title?: string;
 }
 
-/** All times are in seconds and are rounded to whole frames. */
+/** All times are in seconds. Starts and ends are rounded to whole frames, so half a second at 25 fps is 12 frames, then 13, and nothing adds up. */
 export interface AddOptions {
   /** Second on the timeline. Default: right after the last clip of the track. */
   start?: number;
@@ -53,7 +53,7 @@ export interface AddOptions {
    * DuckOptions with how much and how fast. For music.
    */
   duck?: string | readonly string[] | DuckOptions;
-  /** Allow a clip longer than its source: it stops on the last frame. Without it that is an error. */
+  /** Allow a clip longer than its source: it stops on the last frame, and its sound ends there. Without it, more than two frames are an error. */
   hold?: boolean;
 }
 
@@ -147,12 +147,36 @@ export function video(settings: VideoSettings, build: Build): VideoFile {
 }
 export const isVideoFile = (x: unknown): x is VideoFile => typeof x === "object" && x !== null && typeof (x as VideoFile).load === "function";
 
+/** What an option takes, in words and as a check. */
+type Rule = readonly [what: string, fits: (x: unknown) => boolean];
+const number = (what: string, least = -Infinity, most = Infinity, fits = Number.isFinite as (x: unknown) => boolean): Rule => [what, (x) => fits(x) && (x as number) >= least && (x as number) <= most];
+const SECONDS = number("0 or more seconds", 0), DECIBELS = number("a number of dB"), FRAMES = number("a whole number of frames, 0 or more", 0, Infinity, Number.isInteger as (x: unknown) => boolean);
+const VOICE = { denoise: number("0 to 1", 0, 1), crossfade: FRAMES, fadeIn: FRAMES, fadeOut: FRAMES, filters: ["a list of filters", Array.isArray] } satisfies Record<keyof VoiceOptions, Rule>;
+const CUT = { path: ["a file path or a sound clip from a plugin", (x) => typeof x === "string" || isSoundClip(x)], start: SECONDS, duration: number("more than 0 seconds", Number.MIN_VALUE), from: SECONDS } satisfies Record<keyof VoiceCut, Rule>;
+
+const named = (x: unknown): string => (typeof x === "string" ? JSON.stringify(x) : typeof x === "object" && x ? (Array.isArray(x) ? "a list" : "an object") : String(x));
+
+/** Stops at an option that doesn't exist, and at a value it doesn't take. */
+function checkOptions(given: object, rules: Record<string, Rule>, where: string): void {
+  if (typeof given !== "object" || given === null || Array.isArray(given)) throw new MeltorError(`${where}: expected { ${Object.keys(rules).join(", ")} }`);
+  for (const [k, x] of Object.entries(given)) {
+    const [what, fits] = Object.hasOwn(rules, k) ? rules[k]! : [];
+    if (!fits) throw new MeltorError(`${where}: unknown option "${k}". Options: ${Object.keys(rules).join(", ")}`);
+    if (x !== undefined && !fits(x)) throw new MeltorError(`${where}: ${k} is ${named(x)}: expected ${what}`);
+  }
+}
+
+/** A voice is on tracks of its own in the project, which are named after it (Project.voice). */
+const ofVoice = (voice: string, track: string): boolean => track.startsWith(`${voice}-`) && /^[a-z]$/.test(track.slice(voice.length + 1));
+
 const OPTIONS = new Set<string>(["start", "duration", "from", "speed", "rect", "fade", "volume", "audio", "filters", "color", "duck", "hold"] satisfies (keyof AddOptions)[]);
 
 function builder(v: Video, known: Known): Builder {
   const { width, height, fps } = v.format;
   const track = (name: string, kind: "video" | "audio"): Track => {
     let plan = v.tracks.find((t) => t.name === name);
+    const voice = v.tracks.find((t) => t.voice && ofVoice(t.name, name));
+    if (voice) throw new MeltorError(`"${name}" can't be a track: voice "${voice.name}" uses the names ${voice.name}-a to ${voice.name}-z. Give it another name`);
     if (plan && plan.kind !== kind) throw new MeltorError(`"${name}" is already a ${plan.kind} track`);
     if (!plan) v.tracks.push(plan = { name, kind, items: [] });
     const self: Track = {
@@ -165,6 +189,7 @@ function builder(v: Video, known: Known): Builder {
         for (const k of ["start", "duration", "from"] as const) seconds(options[k], `${where}: ${k}`, k === "duration");
         if (options.speed !== undefined && !(options.speed >= 0.1 && options.speed <= 20)) throw new MeltorError(`${where}: speed is ${options.speed}: expected 0.1 to 20`);
         if (options.speed !== undefined && typeof source !== "string") throw new MeltorError(`${where}: speed is for media files. Change the speed of "${source.name}" where it is made`);
+        checkOptions({ volume: options.volume }, { volume: DECIBELS }, where);
         if (options.duck !== undefined) checkDuck(options.duck, where);
         plan.items.push({ track: name, index: plan.items.length, source, options });
         return self;
@@ -178,13 +203,15 @@ function builder(v: Video, known: Known): Builder {
     audio: (name) => track(name, "audio"),
     voice(name, cuts, options = {}) {
       if (v.tracks.some((t) => t.name === name)) throw new MeltorError(`track "${name}" exists already; a voice needs its own name`);
-      if (!cuts.length) throw new MeltorError(`voice "${name}" has no cuts`);
-      cuts.forEach((c, i) => {
-        if (typeof c.path !== "string" && !isSoundClip(c.path)) throw new MeltorError(`voice "${name}", cut ${i + 1}: path is missing`);
-        seconds(c.start, `voice "${name}", cut ${i + 1}: start`);
-        seconds(c.from, `voice "${name}", cut ${i + 1}: from`);
-        if (c.duration === undefined && typeof c.path === "string") throw new MeltorError(`voice "${name}", cut ${i + 1} (${c.path}): duration is missing`);
-        seconds(c.duration, `voice "${name}", cut ${i + 1}: duration`, true);
+      const other = v.tracks.find((t) => !t.voice && ofVoice(name, t.name));
+      if (other) throw new MeltorError(`voice "${name}" uses the track names ${name}-a to ${name}-z, and there is a track "${other.name}". Give one of them another name`);
+      if (!Array.isArray(cuts) || !cuts.length) throw new MeltorError(`voice "${name}" has no cuts`);
+      checkOptions(options, VOICE, `voice "${name}"`);
+      cuts.forEach((c: VoiceCut, i) => {
+        const where = `voice "${name}", cut ${i + 1}`;
+        checkOptions(c, CUT, where);
+        if (c.path === undefined) throw new MeltorError(`${where}: path is missing`);
+        if (c.duration === undefined && typeof c.path === "string") throw new MeltorError(`${where} (${c.path}): duration is missing`);
       });
       v.tracks.push({ name, kind: "voice", items: [], voice: { name, cuts, options } });
     },
@@ -195,7 +222,10 @@ function builder(v: Video, known: Known): Builder {
       // Whole frames, as on the timeline: otherwise clips that are placed one after another would overlap by one.
       return timing(clip, { ...t, duration: toSeconds(toFrames(t.duration, fps), fps) }, !!found);
     },
-    gain(db) { v.gain = db; },
+    gain(db) {
+      if (!DECIBELS[1](db)) throw new MeltorError(`gain is ${named(db)}: expected ${DECIBELS[0]}`);
+      v.gain = db;
+    },
     seconds: (frames) => toSeconds(frames, fps),
   };
 }

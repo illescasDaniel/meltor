@@ -7,6 +7,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse } from "yaml";
 import type { Engine } from "./engine.ts";
+import { DELAY } from "./project.ts";
 import { type Element, elements, parseXml, properties, walk } from "./xml.ts";
 
 export interface Report { errors: string[]; warnings: string[] }
@@ -38,6 +39,7 @@ export async function validate(file: string, engine: Engine): Promise<Report> {
       const where = `${e.tag} ${e.attrs["id"] ?? ""} (${service})`;
       if (!known) {
         if (service === LUT && Object.keys(properties(e)).every((k) => /^(av\.(file|interp)|mlt_service|in|out|_.*|shotcut:.*)$/.test(k))) continue; // the one Meltor writes, and looks into
+        if (service === DELAY && Object.keys(properties(e)).every((k) => /^(av\.(m|cm|mm)|mlt_service|in|out|_.*|shotcut:.*)$/.test(k))) continue; // the one a voice gets
         if (service.startsWith("avfilter.")) warnings.push(`${where}: avfilter service, parameters not checked`);
         else errors.push(`${where}: unknown ${kind} service`);
         continue;

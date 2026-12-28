@@ -2,7 +2,8 @@
  * The sound of clips that play faster or slower. MLT's timewarp keeps the pitch with Rubber Band, frame by frame: its sound comes
  * up to a tenth of a second late, and the first frames are heard twice. melty up to v0.3.1 has no Rubber Band, so there the pitch
  * changes. So for the mix FFmpeg writes the sound at its new speed first, and MLT plays that file. Measured with speech-like
- * sounds, it is 5 ms early where a clip is faster, 15 ms at half the speed and 35 ms at a quarter.
+ * sounds, it is 5 ms early where a clip is faster, 15 ms at half the speed and 35 ms at a quarter. Sharp sounds such as clicks
+ * come up to 40 ms early at half the speed, and up to 90 ms at a quarter.
  */
 import { createWriteStream } from "node:fs";
 import { open } from "node:fs/promises";
@@ -14,7 +15,7 @@ import { probe, soundFrom } from "./media.ts";
 import { each, lastLines, start } from "./process.ts";
 import { type Element, elements, properties, setProperty, walk } from "./xml.ts";
 
-const RATE = 48000, FRAME = 6, HEADER = 80; // 24 bits, stereo
+const RATE = 48000, FRAME = 8, HEADER = 80; // 32-bit float, stereo: with whole numbers FFmpeg makes 5.1 quieter when it becomes stereo, and MLT doesn't
 
 /** FFmpeg's filters for a speed: one atempo leaves samples out above 2, and takes nothing below 0.5. */
 export function tempo(speed: number): string {
@@ -26,7 +27,7 @@ export function tempo(speed: number): string {
 function header(bytes: number): Buffer {
   const h = Buffer.alloc(HEADER), big = (n: number, at: number) => h.writeBigUInt64LE(BigInt(n), at);
   h.write("RF64", 0); h.writeUInt32LE(0xffffffff, 4); h.write("WAVEds64", 8); h.writeUInt32LE(28, 16); big(bytes + HEADER - 8, 20); big(bytes, 28); big(bytes / FRAME, 36);
-  h.write("fmt ", 48); h.writeUInt32LE(16, 52); h.writeUInt16LE(1, 56); h.writeUInt16LE(2, 58); h.writeUInt32LE(RATE, 60); h.writeUInt32LE(RATE * FRAME, 64); h.writeUInt16LE(FRAME, 68); h.writeUInt16LE(24, 70);
+  h.write("fmt ", 48); h.writeUInt32LE(16, 52); h.writeUInt16LE(3, 56); h.writeUInt16LE(2, 58); h.writeUInt32LE(RATE, 60); h.writeUInt32LE(RATE * FRAME, 64); h.writeUInt16LE(FRAME, 68); h.writeUInt16LE(32, 70);
   h.write("data", 72); h.writeUInt32LE(0xffffffff, 76);
   return h;
 }
@@ -68,7 +69,7 @@ export async function stretchSound(engine: Engine, copy: Element, folder: string
     const { seek, filter } = soundFrom((from / fps) * speed), h = await open(file, "w");
     try { await h.write(header(bytes)); await h.truncate(HEADER + bytes); } finally { await h.close(); }
     const ffmpeg = start(engine.ffmpeg, ["-v", "error", "-nostdin", ...seek, "-t", String(((to - from) / fps) * speed + 2), "-i", path, "-map", map, "-af", `${filter},aresample=${RATE},${tempo(speed)},atrim=end_sample=${(bytes - hole) / FRAME}`,
-      "-ac", "2", "-f", "s24le", "-"], { stdio: ["ignore", "pipe", "pipe"] });
+      "-ac", "2", "-f", "f32le", "-"], { stdio: ["ignore", "pipe", "pipe"] });
     let said = "";
     ffmpeg.stderr!.on("data", (d) => { said += d; });
     const ended = new Promise<number>((done) => { ffmpeg.on("error", (x) => { said ||= x.message; done(1); }); ffmpeg.on("close", (c) => done(c ?? 1)); });
