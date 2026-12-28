@@ -92,6 +92,8 @@ All options are under [Command](#command). Clips, logs and the project go to `.m
 
 Older versions of a scene stay there, so going back to one is free, until no render has used them for two weeks. A transparent 4K scene can be gigabytes: `meltor video.ts --clean` lists the clips this video doesn't use, and `--clean --delete` deletes them for good. Of a scene that changed and isn't rendered again yet, the newest version stays.
 
+Finished pieces of the picture stay as well. The next render makes only the pieces that look different now, for a new title a few seconds instead of the whole video, and one that was stopped goes on where it was. A piece is used again only when everything in it is the same: scenes, files, filters, places and times, the quality, and the versions of Meltor and melty. So a clip that moves everything after it means new pieces from there on. Pieces with an SVG file that is used `"as-is"`, or with MLT's own text filters, are always made again, because fonts and other files can change them. With `--jobs 1`, or where only one renderer fits, the picture is one piece. The pieces need about as much space as the finished picture; those that no longer fit are deleted after each render, and `--clean --delete` deletes all. `--fresh` makes everything again.
+
 Two scenes are drawn at a time (`--scenes`), while finished ones are converted and checked. With less than about 17 GB of RAM or 4.5 GB of graphics memory free, or a memory cap below 12 GB, it is one. Remotion scenes with Three.js, `threejs` and `blender` scenes are always drawn alone. A scene that fails next to another one is drawn once more by itself. Browser scenes (HTML, Remotion, Three.js) use fewer tabs when graphics memory is short, and wait up to 30 seconds for it. If it ran short while they were drawn, they are drawn once more, and after that it is an error: Chrome would leave out parts of the picture without a word. Together they stay under the memory cap (`--memory-max`).
 
 Only one Meltor at a time uses the graphics card. It takes a lock file for it (`$XDG_RUNTIME_DIR/meltor-gpu.lock`); set `MELTOR_GPU_LOCK` to share a lock with other programs, or to `none`.
@@ -177,6 +179,7 @@ Final render
   --vcodec <name>          av1_nvenc (default) or hevc_nvenc
   --hlg-vcodec, --hlg-cq   HDR10: encoder and quality (14) of the HLG file in between, where one is needed
   --abitrate <rate>        Opus (default 320k)
+  --fresh                  render all of the picture again, also the pieces that didn't change since the last time
   --jobs <n>               renderers at the same time (default: as many as fit in the memory, at most 3)
   --memory-max <size>      for all of them together, and for the scenes (default 70 % of the available RAM, at most 20G)
   --decoder-threads <n>    per source file (default 2; 0: one per core, faster, more memory)

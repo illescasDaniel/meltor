@@ -9,6 +9,7 @@ import { type Engine, findEngine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { gpuLock, type Lock } from "./lock.ts";
 import { stillClip } from "./media.ts";
+import { keptPieces } from "./pieces.ts";
 import { capSelf, defaultMemoryMax } from "./melt.ts";
 import { must } from "./process.ts";
 import type { Project } from "./project.ts";
@@ -222,6 +223,9 @@ export class Run {
       if (!unused.length) this.log("no unused clips");
       else if (remove) this.log(`deleted ${what}`);
       else this.log(`${what}, in ${join(this.work, "clips")}. Delete them with --clean --delete, unless another video file or a saved .mlt uses them`);
+      const kept = await keptPieces(join(this.work, "render"));
+      if (remove) for (const k of kept) await rm(k.path, { force: true });
+      if (kept.length) this.log(`${remove ? "deleted" : "besides"} ${size(kept.reduce((n, k) => n + k.bytes, 0))} of finished pieces of the picture${remove ? "" : ", which make the next render shorter; --clean --delete deletes them too"}`);
       if (waiting.length) this.log(`not rendered as they are now, so the newest older version stays: ${waiting.join(", ")}`);
       return unused;
     } finally { await this.#free(); }

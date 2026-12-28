@@ -11,15 +11,16 @@
  */
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { type FileHandle, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { type FileHandle, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Engine } from "./engine.ts";
-import { MeltorError } from "./errors.ts";
+import { MeltorError, message } from "./errors.ts";
 import { addMetadata, CHECK_FRAMES, checkHdr10, encodeArgs, finishAv1, type HdrMetadata, LUT_MIME, LUT_NAME, LUT_SIZE, measure, MULTIPASS, parseMetadata, PQ_CODECS, readLut } from "./hdr10.ts";
 import { countFrames, probe, MAXRATE } from "./media.ts";
 import { autoJobs, bytes, endSlice, lowMemory, memorySlice, startMelt } from "./melt.ts";
 import { describeLevels, encodeSound, levels, mux, planSound, type SoundPlan, startMix } from "./mix.ts";
 import { pictureId, pictureTag } from "./picture.ts";
+import { choosePieces, encodeKey, PieceStore } from "./pieces.ts";
 import { pqEngine, pqInOnePass } from "./pq.ts";
 import { isStopping, lastLines, must } from "./process.ts";
 import { Project } from "./project.ts";
@@ -65,6 +66,8 @@ export interface RenderSettings {
   hlgCq?: number | undefined;
   /** Render only these frames, first and last. */
   frames?: readonly [first: number, last: number] | undefined;
+  /** Use pieces of the picture that an earlier render left and that would be the same now. Default true. */
+  reuse?: boolean | undefined;
 }
 
 /** What `--preset youtube` means: the HDR10 file tested on YouTube. */
@@ -79,6 +82,7 @@ export interface Plan extends Encode, SoundPlan {
   jobs: number;
   stallSeconds: number;
   retries: number;
+  reuse: boolean;
 }
 
 /** Fill in the defaults and stop on settings that can't work, before anything is rendered. */
@@ -99,7 +103,7 @@ export function planRender(s: RenderSettings, output: string, hlg: boolean): Pla
   return {
     pq, vcodec, cq: s.cq ?? (pq ? PQ_CODECS[vcodec]!.cq : 18), hlg: { vcodec: hlgVcodec, cq: s.hlgCq ?? 14 }, lut,
     metadata: !pq || s.hdrMetadata === "none" ? undefined : s.hdrMetadata === undefined || s.hdrMetadata === "auto" ? "auto" : parseMetadata(s.hdrMetadata),
-    ...planSound(s), jobs: Math.floor(s.jobs ?? 0), stallSeconds: s.stallSeconds ?? 180, retries: s.retries ?? 2,
+    ...planSound(s), jobs: Math.floor(s.jobs ?? 0), stallSeconds: s.stallSeconds ?? 180, retries: s.retries ?? 2, reuse: s.reuse ?? true,
   };
 }
 
@@ -230,7 +234,15 @@ export class LogWatch {
 }
 
 export interface Piece { label: string; span?: readonly [number, number]; frames: number; out: string; log: string }
-export interface WatchOptions { stallSeconds: number; retries: number; retryDelay?: number; poll?: number; grace?: number }
+export interface WatchOptions {
+  stallSeconds: number;
+  retries: number;
+  retryDelay?: number;
+  poll?: number;
+  grace?: number;
+  /** Runs when a piece is finished and right. */
+  done?: (piece: Piece) => Promise<void>;
+}
 
 const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 const ended = (p: ChildProcess): boolean => p.pid === undefined || p.exitCode !== null || p.signalCode !== null;
@@ -296,7 +308,8 @@ export async function runPieces(pieces: readonly Piece[], jobs: number, run: (pi
       const i = queue.findIndex((q) => q.after <= Date.now());
       if (i < 0) { await wait(Math.min(100, poll)); continue; }
       const { piece, attempt } = queue.splice(i, 1)[0]!, shared = active > 1, bad = await once(piece, attempt);
-      if (!bad || failed) continue;
+      if (!bad) { await o.done?.(piece); continue; }
+      if (failed) continue;
       const crowded = bad.killed && shared; // others were at work when it began, also if they are done by now
       if (attempt > o.retries && !crowded) {
         failed = true;
@@ -326,35 +339,51 @@ export async function runPieces(pieces: readonly Piece[], jobs: number, run: (pi
 
 // ---- the render
 
-async function picture(engine: Engine, mlt: string, out: string, frames: number, info: ProjectInfo, encode: Encode, plan: Plan, work: string, fonts: string | undefined, log: Log): Promise<void> {
+interface PictureJob { mlt: string; out: string; frames: number; info: ProjectInfo; encode: Encode; plan: Plan; work: string; fonts: string | undefined; store: PieceStore }
+
+async function picture(engine: Engine, job: PictureJob, log: Log): Promise<void> {
+  const { mlt, out, frames, info, encode, plan, work, fonts, store } = job;
   const low = lowMemory(plan.memoryMax);
   if (low) log(low);
   const jobs = plan.jobs || await autoJobs(plan.memoryMax, log), first = plan.frames?.[0] ?? 0;
-  const spans = planPieces(frames, jobs, roundEven(CHUNK_SECONDS * info.fps)).map(([a, b]) => [a + first, b + first] as const);
+  await store.open();
+  const { used, missing } = choosePieces(plan.reuse ? await store.current() : [], [first, first + frames - 1], GOP);
+  const spans = missing.flatMap(([from, to]) => planPieces(to - from + 1, jobs, roundEven(CHUNK_SECONDS * info.fps)).map(([a, b]) => [a + from, b + from] as const));
   const run = (memory: { slice?: string | undefined; memoryMax?: string }) => (p: Piece, fd: number) => startMelt(engine, pictureArgs(mlt, p.out, encode, info.hlg, p.span), { log: fd, decoderThreads: plan.decoderThreads, fonts, ...memory });
   const count = (f: string) => (existsSync(f) ? countFrames(engine, f) : Promise.resolve(-1));
-  if (spans.length === 1) {
+  if (!used.length && spans.length === 1) {
     await rm(out, { force: true });
     await runPieces([{ label: "the picture", ...(plan.frames ? { span: plan.frames } : {}), frames, out, log: join(work, "melt-picture.log") }], 1, run({ memoryMax: plan.memoryMax }), count, plan, log);
     return;
   }
-  for (const old of await readdir(work)) if (old.startsWith("pieces-")) await rm(join(work, old), { recursive: true, force: true }); // what a stopped render left
-  const dir = await mkdtemp(join(work, "pieces-")), slice = await memorySlice(plan.memoryMax);
-  log(`picture: ${spans.length} pieces of up to ${spans[0]![1] - spans[0]![0] + 1} frames, ${jobs} at a time`);
-  const pieces = spans.map((span, i): Piece => {
-    const name = join(dir, String(i).padStart(4, "0"));
-    return { label: `piece ${i + 1} (${short(span[0] / info.fps)}-${short((span[1] + 1) / info.fps)} s)`, span, frames: span[1] - span[0] + 1, out: `${name}.mp4`, log: `${name}.log` };
-  });
-  const share = bytes(plan.memoryMax);
-  let peak: number | undefined;
-  try { await runPieces(pieces, jobs, run(slice ? { slice } : { memoryMax: share === undefined ? plan.memoryMax : String(Math.floor(share / jobs)) }), count, plan, log); } finally { if (slice) peak = endSlice(slice); }
-  if (peak) log(`picture: at most ${peak.toFixed(1)} GB of memory`);
-  const list = join(dir, "list.txt");
-  await writeFile(list, pieces.map((p) => `file '${p.out.replaceAll("'", "'\\''")}'\n`).join(""));
-  await must("joining the pieces", engine.ffmpeg, ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-map", "0:v:0", "-c", "copy", out]);
-  const got = await countFrames(engine, out);
-  if (got !== frames) throw new MeltorError(`the joined picture has ${got} frames instead of ${frames}`);
-  for (const p of pieces) await rm(p.out);
+  const time = (f: number) => short(f / info.fps), length = ([a, b]: readonly [number, number]) => b - a + 1, all = used.map(({ span, path }) => ({ span, path }));
+  if (used.length) log(`picture: ${time(used.reduce((n, u) => n + length(u.span), 0))} of ${time(frames)} s are unchanged and used again`);
+  if (spans.length) {
+    const slice = await memorySlice(plan.memoryMax), share = bytes(plan.memoryMax);
+    log(`picture: ${spans.length} piece${spans.length === 1 ? "" : "s"} of up to ${Math.max(...spans.map(length))} frames, ${Math.min(jobs, spans.length)} at a time`);
+    const pieces = spans.map((span, i): Piece & { span: readonly [number, number] } => {
+      const name = join(store.dir, String(i).padStart(4, "0"));
+      return { label: `piece ${i + 1} (${time(span[0])}-${time(span[1] + 1)} s)`, span, frames: length(span), out: `${name}.mp4`, log: `${name}.log` };
+    });
+    await store.see(spans);
+    let peak: number | undefined;
+    const done = async ({ span, out }: Piece): Promise<void> => { all.push({ span: span!, path: await store.keep(span!, out) }); };
+    try { await runPieces(pieces, jobs, run(slice ? { slice } : { memoryMax: share === undefined ? plan.memoryMax : String(Math.floor(share / jobs)) }), count, { ...plan, done }, log); } finally { if (slice) peak = endSlice(slice); }
+    if (peak) log(`picture: at most ${peak.toFixed(1)} GB of memory`);
+  }
+  const list = join(store.dir, "list.txt");
+  await writeFile(list, all.sort((x, y) => x.span[0] - y.span[0]).map((p) => `file '${p.path.replaceAll("'", "'\\''")}'\n`).join(""));
+  try {
+    await must("joining the pieces", engine.ffmpeg, ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-map", "0:v:0", "-c", "copy", out]);
+    const got = await countFrames(engine, out);
+    if (got !== frames) throw new MeltorError(`the joined picture has ${got} frames instead of ${frames}`);
+  } catch (e) {
+    if (!used.length || isStopping()) throw e;
+    log(`${message(e)}; a piece from an earlier render may be damaged, so they are made again`);
+    for (const u of used) await rm(u.path, { force: true });
+    return picture(engine, job, log);
+  }
+  await store.tidy();
 }
 
 /** HDR10 from the HLG file `src`, which changes: for what melt can't write as PQ. */
@@ -418,7 +447,8 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
 
   const t0 = Date.now(), seconds = () => (Date.now() - t0) / 1000, sound = await startMix(engine, soundMlt, wav, join(work, "melt-sound.log"), plan);
   try {
-    await picture(melty, pictureMlt, video, frames, info, twice ? plan.hlg : plan, plan, work, fonts, log);
+    const encode = twice ? plan.hlg : plan, store = new PieceStore(work, await encodeKey(engine, [...pictureArgs("", "", encode, info.hlg), melty === engine ? "" : "pq"]), engine, copy, folder);
+    await picture(melty, { mlt: pictureMlt, out: video, frames, info, encode, plan, work, fonts, store }, log);
     log(`picture: ${seconds().toFixed(0)} s (${(frames / seconds()).toFixed(1)} fps)`);
     await sound.done();
   } finally { await sound.stop(); }

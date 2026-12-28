@@ -44,6 +44,7 @@ Final render
   --vcodec <name>          av1_nvenc (default) or hevc_nvenc
   --hlg-vcodec, --hlg-cq   HDR10: encoder and quality (14) of the HLG file in between, where one is needed
   --abitrate <rate>        Opus (default 320k)
+  --fresh                  render all of the picture again, also the pieces that didn't change since the last time
   --jobs <n>               renderers at the same time (default: as many as fit in the memory, at most 3)
   --memory-max <size>      for all of them together, and for the scenes (default 70 % of the available RAM, at most 20G)
   --decoder-threads <n>    per source file (default 2; 0: one per core, faster, more memory)
@@ -81,7 +82,7 @@ async function main(argv: string[]): Promise<number> {
         range: { type: "string" }, transfer: { type: "string" }, "sdr-lut": { type: "string" }, "hdr-metadata": { type: "string" }, vcodec: { type: "string" },
         "hlg-vcodec": { type: "string" }, "hlg-cq": { type: "string" }, abitrate: { type: "string" }, jobs: { type: "string" }, scenes: { type: "string" }, "memory-max": { type: "string" },
         "decoder-threads": { type: "string" }, peak: { type: "string" }, "replace-sound": { type: "string" }, "stall-seconds": { type: "string" }, retries: { type: "string" }, project: { type: "string" }, expect: { type: "string" },
-        force: { type: "string" }, work: { type: "string" }, engine: { type: "string" }, browser: { type: "string" },
+        fresh: { type: "boolean" }, force: { type: "string" }, work: { type: "string" }, engine: { type: "string" }, browser: { type: "string" },
       },
     });
     if (o.help || (!positionals.length && !o.version)) { console.log(HELP); return o.help ? 0 : 2; }
@@ -144,7 +145,7 @@ async function main(argv: string[]): Promise<number> {
       render: {
         ...(o.preset ? YOUTUBE : {}), ...(o.transfer ? { transfer: o.transfer as "hlg" | "pq" } : {}), ...(o["sdr-lut"] ? { sdrLut: o["sdr-lut"] } : {}), hdrMetadata: o["hdr-metadata"], vcodec: o.vcodec, cq: optional("cq"),
         hlgVcodec: o["hlg-vcodec"], hlgCq: optional("hlg-cq"), abitrate: o.abitrate, lufs: orOff("lufs"), peak: orOff("peak"), jobs: optional("jobs"),
-        memoryMax: o["memory-max"], decoderThreads: optional("decoder-threads"), stallSeconds: optional("stall-seconds"), retries: optional("retries"),
+        memoryMax: o["memory-max"], decoderThreads: optional("decoder-threads"), stallSeconds: optional("stall-seconds"), retries: optional("retries"), reuse: !o.fresh,
       },
     };
     if (o.delete && !o.clean) throw new MeltorError("--delete goes with --clean");
