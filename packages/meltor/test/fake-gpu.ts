@@ -2,10 +2,12 @@
  * Stands in for the engine of a computer with an NVIDIA card: a melt that draws numbered test pictures instead of the project,
  * encoded on the processor, and that writes down which frames it was asked for. Sound goes to the real melt.
  */
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Engine } from "../src/engine.ts";
+import { meltEnv } from "../src/melt.ts";
 
 const MELT = (real: string, calls: string) => `#!/usr/bin/env bash
 out= a= b=
@@ -26,8 +28,12 @@ for x in "$@"; do case "$x" in 0=avformat:*) out="$x";; in=*) a="\${x#in=}";; ou
 echo "\${a:-all}-\${b:-}" >> ${JSON.stringify(calls)}
 exec xvfb-run -a ${JSON.stringify(real)}/bin/melt "\${args[@]}"
 `;
-/** Whether `draws` can work here. */
-export const canDraw = (): boolean => (process.env["PATH"] ?? "").split(":").some((d) => existsSync(join(d, "xvfb-run")));
+/** Whether `draws` can work here: a skip with the reason, or false. It needs Xvfb and an OpenGL driver for the processor, and draws one plain picture to see. */
+export function cannotDraw(real: Engine | undefined): string | false {
+  if (!real) return "the engine is not installed (meltor setup)";
+  const r = spawnSync("xvfb-run", ["-a", real.melt, "color:red", "out=29", "-consumer", "qglsl", "0=null:", "terminate_on_pause=1", "real_time=-1"], { encoding: "utf8", timeout: 60_000, env: meltEnv(real) });
+  return r.status === 0 ? false : `movit can't draw here (xvfb-run and Mesa): ${r.error?.message ?? `melt ended with ${r.status ?? r.signal}`}`;
+}
 
 /** `draws`: render the project. `calls()`: the frames that were rendered since the last time it was asked. `fail`: this piece fails until it is lifted. */
 export async function fakeGpu(real: Engine, dir: string, draws = false): Promise<{ engine: Engine; calls(): Promise<string[]>; fail(first: number, on: boolean): Promise<void> }> {

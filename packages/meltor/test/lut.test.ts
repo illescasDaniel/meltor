@@ -17,7 +17,7 @@ import { Timeline } from "../src/timeline.ts";
 import { validate } from "../src/validate.ts";
 import { type AddOptions, video } from "../src/video.ts";
 import { elements, formatXml, parseXml, properties } from "../src/xml.ts";
-import { canDraw, fakeGpu } from "./fake-gpu.ts";
+import { cannotDraw, fakeGpu } from "./fake-gpu.ts";
 
 let engine: Engine | undefined, dir = "";
 try { engine = findEngine(); } catch { /* the tests that need it are skipped */ }
@@ -68,7 +68,7 @@ test("in the project it is Shotcut's filter, in the render movit.lut3d, or FFmpe
   await assert.rejects(project([lut("no.cube")]), /track "a", clip 1: colour table .*no\.cube/);
 });
 
-test("the table on the graphics card, FFmpeg's in melt and FFmpeg's alone give the same picture", { skip: skip || (canDraw() && hasGpuLut(engine!) ? false : "needs xvfb-run and a melty with movit.lut3d") }, async () => {
+test("the table on the graphics card, FFmpeg's in melt and FFmpeg's alone give the same picture", { skip: cannotDraw(engine) || (hasGpuLut(engine!) ? false : "this melty has no movit.lut3d") }, async () => {
   const gpu = await fakeGpu(engine!, join(dir, "gpu"), true), size = "320x192", raw = async (args: string[]) => { const b = (await must("ffmpeg", engine!.ffmpeg, ["-v", "error", ...args, "-frames:v", "1", "-pix_fmt", "yuv444p10le", "-f", "rawvideo", "-"])).stdout as Buffer; return new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); };
   const rows = [...Array(125).keys()].map((i) => [i % 5, Math.floor(i / 5) % 5, Math.floor(i / 25)].map((x) => x / 4)).map(([r, g, b]) => `${(0.1 + 0.7 * r! ** 1.2).toFixed(6)} ${(0.05 + 0.8 * g!).toFixed(6)} ${(0.2 * r! + 0.6 * b! + 0.1).toFixed(6)}`);
   await writeFile(join(dir, "real.cube"), `LUT_3D_SIZE 5\n${rows.join("\n")}\n`);

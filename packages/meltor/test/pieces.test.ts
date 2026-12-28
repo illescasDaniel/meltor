@@ -13,7 +13,7 @@ import { must } from "../src/process.ts";
 import { type Entry, Project } from "../src/project.ts";
 import { render, renderCopy, type RenderSettings } from "../src/render.ts";
 import { parseXml } from "../src/xml.ts";
-import { canDraw, fakeGpu } from "./fake-gpu.ts";
+import { cannotDraw, fakeGpu } from "./fake-gpu.ts";
 
 let engine: Engine | undefined, dir = "";
 try { engine = findEngine(); } catch { /* the tests that need it are skipped */ }
@@ -127,7 +127,7 @@ test("a render makes the pieces that changed or are missing, and the file is the
   assert.deepEqual([await gpu.calls(), await countFrames(engine!, join(dir, "saved.mp4"))], [[], 600]);
 });
 
-test("a picture with pieces from earlier renders is bit-identical to a new one", { skip: skip || (canDraw() ? false : "xvfb-run is not installed") }, async () => {
+test("a picture with pieces from earlier renders is bit-identical to a new one", { skip: cannotDraw(engine) }, async () => {
   const gpu = await fakeGpu(engine!, join(dir, "gpu3"), true), work = join(dir, "work4"), mlt = join(dir, "z.mlt");
   let n = 0;
   for (const [name, source] of [["scene", "testsrc2=s=320x192:r=30:d=14"], ["title", "color=orange:s=320x192:r=30:d=2"]] as const) await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", `${source},format=yuv420p10le`, "-c:v", "libsvtav1", "-preset", "12", join(dir, `${name}.mp4`)]);
