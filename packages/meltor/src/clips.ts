@@ -19,7 +19,7 @@ import { type Conversion, blackBlocks, convert, countFrames, fits, hold, probe, 
 import { autoScenes, defaultMemoryMax, roomForScene } from "./melt.ts";
 import { isStopping, Turns } from "./process.ts";
 import { drawSvg } from "./svg-text.ts";
-import { type Rate, rate, short, toSeconds } from "./time.ts";
+import { type Rate, rate, rateAt, short, toSeconds } from "./time.ts";
 
 /** Raise it when Meltor changes how finished clips look (codec, colour): every clip is then rendered again. */
 const RECIPE = 3;
@@ -350,9 +350,12 @@ export class Clips {
     }
   }
 
-  /** Convert one part of a media file of the user's to the video's colour, once. */
-  async media(path: string, source: Conversion["source"], from: number, frames: number, lock: () => Promise<Lock>, dry: Dry = false, sound = false, shown = path): Promise<string | undefined> {
-    const { engine, video, log } = this.#o;
+  /**
+   * Convert one part of a media file of the user's to the video's colour, once. With a `speed`, the file gets just the pictures
+   * that are shown: at half the frame rate for twice the speed. `from` and `frames` count those.
+   */
+  async media(path: string, source: Conversion["source"], from: number, frames: number, lock: () => Promise<Lock>, dry: Dry = false, sound = false, shown = path, speed = 1): Promise<string | undefined> {
+    const { engine, log } = this.#o, video = speed === 1 ? this.#o.video : { ...this.#o.video, fps: rateAt(this.#o.video.fps, speed) };
     // The last one: files with sound that were converted before Meltor cut it by its timestamps are converted again.
     const key = sha(JSON.stringify([RECIPE, await this.#hash(path), source, video, from, frames, ...(sound ? ["sound 2"] : [])])).slice(0, 16);
     const base = join(this.#dir, `${basename(path).replace(/[^\w.-]+/g, "-")}-${key}`), out = `${base}.mov`, record = `${base}.json`;

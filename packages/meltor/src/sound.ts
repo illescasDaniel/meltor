@@ -7,8 +7,9 @@ import { MeltorError } from "./errors.ts";
 import { describeLevels, encodeSound, type Levels, levels, mux, planSound, type SoundPlan, type SoundSettings, startMix } from "./mix.ts";
 import { pictureId, pictureTag } from "./picture.ts";
 import { must } from "./process.ts";
-import { type ProjectInfo, readProject, renderCopy, windowFrames } from "./render.ts";
+import { isMedia, type ProjectInfo, readProject, renderCopy, windowFrames } from "./render.ts";
 import { finish, loudness, partOf, traits } from "./verify.ts";
+import { stretchSound } from "./speed.ts";
 import { type Element, element, formatXml, properties, walk } from "./xml.ts";
 
 type Log = (line: string) => void;
@@ -23,7 +24,7 @@ export interface SoundReport extends Levels {
 /** The copy melt mixes: clips without sound, such as all plugin clips, become blanks, so their files are not needed. */
 export function soundCopy(root: Element, folder: string): Element {
   const copy = renderCopy(root, folder, false), all = [...walk(copy)], tracks = new Set(all.filter((e) => e.tag === "track").map((e) => e.attrs["producer"]));
-  const silent = new Set(all.filter((e) => (e.tag === "producer" || e.tag === "chain") && !tracks.has(e.attrs["id"]) && properties(e)["mlt_service"]?.startsWith("avformat") && properties(e)["audio_index"] === "-1").map((e) => e.attrs["id"]));
+  const silent = new Set(all.filter((e) => (e.tag === "producer" || e.tag === "chain") && !tracks.has(e.attrs["id"]) && isMedia(properties(e)["mlt_service"]) && properties(e)["audio_index"] === "-1").map((e) => e.attrs["id"]));
   for (const list of all) if (list.tag === "playlist") list.children = list.children.map((e) => (typeof e !== "string" && e.tag === "entry" && silent.has(e.attrs["producer"])
     ? element("blank", { length: String(Number(e.attrs["out"]) - Number(e.attrs["in"]) + 1) }) : e));
   copy.children = copy.children.filter((e) => typeof e === "string" || !silent.has(e.attrs["id"]));
@@ -37,7 +38,9 @@ async function withMix<T>(engine: Engine, mlt: string, settings: SoundSettings, 
   before(info, frames);
   await mkdir(work, { recursive: true });
   const dir = await mkdtemp(join(work, "sound-")), copy = join(dir, "sound.mlt"), wav = join(dir, "sound.wav");
-  await writeFile(copy, formatXml(soundCopy(root, dirname(resolve(mlt)))));
+  const sounds = soundCopy(root, dirname(resolve(mlt)));
+  await stretchSound(engine, sounds, dirname(resolve(mlt)), dir, plan.frames);
+  await writeFile(copy, formatXml(sounds));
   const mix = await startMix(engine, copy, wav, join(dir, "melt-sound.log"), plan);
   try { await mix.done(); } catch (e) { await rm(wav, { force: true }); throw e; } finally { await mix.stop(); }
   try { return await use(wav, plan, info, frames); } finally { await rm(dir, { recursive: true, force: true }); }

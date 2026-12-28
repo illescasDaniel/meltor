@@ -20,6 +20,7 @@ test("mistakes in add() name the clip", async () => {
   await assert.rejects(load((v) => { v.track("a").add(undefined as unknown as string); }), /takes a file path or a clip/);
   await assert.rejects(load((v) => { v.track("a"); v.audio("a"); }), /"a" is already a video track/);
   await assert.rejects(load((v) => { v.voice("me", []); }), /no cuts/);
+  await assert.rejects(load((v) => { v.track("a").add("x.mp4", { speed: 0 }); }), /track "a", clip 1: speed is 0: expected 0\.1 to 20/);
 });
 
 test("tracks stack in the order they are first used", async () => {

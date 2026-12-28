@@ -21,11 +21,13 @@ How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor 
 | `start` | after the clip before | second on the timeline |
 | `duration` | the whole source | an image needs one |
 | `from` | 0 | first second taken from the source |
+| `speed` | 1 | 2 is twice as fast, 0.5 half as fast; 0.1 to 20, for media files. `duration` counts on the timeline, `from` in the source. The sound keeps its pitch, and slow motion shows pictures more than once |
 | `rect` | fit the frame | `[x, y, width, height]` in pixels |
-| `fade` | none | seconds, or `{ in, out }` |
+| `fade` | none | of the picture: seconds, or `{ in, out }` |
 | `volume` | 0 | dB |
 | `audio` | on | off by itself for a file that a voice or audio track uses |
 | `filters` | none | see [Filters](#filters) |
+| `duck` | none | lower this sound while someone speaks: see [Music under a voice](#music-under-a-voice) |
 | `hold` | false | stay on the last frame when the source is too short; without it that is an error |
 | `color` | "auto" | `"as-is"`: no colour conversion |
 
@@ -52,18 +54,32 @@ They come from `import { filters } from "@danielxir96/meltor"` and go into the o
 | `dropShadow({ color, radius, x, y })` | `color` is `#AARRGGBB` |
 | `liftGammaGain({ lift, gamma, gain })` | a number or `[r, g, b]` each |
 | `saturation(value)` | 1 changes nothing |
+| `lut(path)` | a look from a 3D colour table: a `.cube` file, looked up like FFmpeg's `lut3d=interp=tetrahedral`. In an HLG video the table gets HLG |
 | `graphicsWhite()` | the white of sRGB images in an HLG video. Images get it by themselves, unless they are `"as-is"` |
 | `volume(dB)` | also with keyframes |
 | `denoise(mix)` | for a voice, 0 to 1. Its sound comes 2 frames late, which `v.voice` makes up for |
 | `custom(service, properties)` | any other MLT filter |
 
-Keyframes are `[second, value]` pairs, counted from the start of the clip:
+Keyframes are `[second, value]` pairs, counted from the start of the clip. A third entry says how the value moves to the next one:
 
 ```ts
 v.track("small").add("cam.mov", { start: 10, duration: 5, filters: [
-  filters.rect([[0, [0, 0, 3840, 2160]], [0.6, [2600, 1400, 1120, 630]]]),
+  filters.rect([[0, [0, 0, 3840, 2160], "cubicInOut"], [0.6, [2600, 1400, 1120, 630]]]),
 ] });
 ```
+
+It is `"linear"` without one. `"hold"` jumps at the next keyframe, and `"smooth"` draws a curve through all of them. The others are a name with `In` (starts slowly), `Out` (ends slowly) or `InOut`: `sine`, `quad`, `cubic`, `quart`, `quint`, `expo` and `circ`, from soft to strong, `back` (goes a little too far), `elastic` and `bounce`. For something that arrives, `cubicOut` looks natural; for something that leaves, `cubicIn`.
+
+### Music under a voice
+
+```ts
+v.voice("me", cuts);
+v.audio("music").add("song.flac", { volume: -14, duck: "me" });
+```
+
+The music goes down by 8 dB while there is speech on the track `me`, and comes back when it is over. `duck` takes one name, a list of names, or an object with `under` (the names), `depth` (dB, -8), `attack` (seconds to go down, 0.25), `release` (seconds to come back, 0.6) and `gap` (it stays down in pauses up to this long, 1 second). Any track with sound can be the voice.
+
+Meltor listens to the voice before the render, so the music is already down at the first word. Speech is what is at most 22 dB quieter than the loud parts of its clip, so background noise doesn't count, but a noise as loud as the voice does. In the project it is a volume filter with a few keyframes, which you can move in Shotcut. `--check` doesn't listen.
 
 ### Pictures that follow a voice
 
@@ -84,11 +100,13 @@ The picture is rendered by several `melt` processes at once, each encoding its p
 
 `--preset youtube` makes the HDR10 file that YouTube shows best on both kinds of screens: PQ, measured light levels, and a table for its SDR version, which YouTube otherwise makes too dark. The video must have `color: "hlg"`.
 
-The picture is encoded once, by `av1_nvenc` (`--cq`, default 24): the graphics card converts it from HLG to PQ while it renders, and the HDR metadata goes into the finished stream. Two cases need an HLG file in between (`--hlg-cq`) and a second NVENC encode, and are slower: `--vcodec hevc_nvenc`, and MLT filters or transitions outside Meltor's own that run on the processor. Meltor says so when it starts.
+The picture is encoded once, by `av1_nvenc` (`--cq`, default 24): the graphics card converts it from HLG to PQ while it renders, and the HDR metadata goes into the finished stream. Two cases need an HLG file in between (`--hlg-cq`) and a second NVENC encode, and are slower: `--vcodec hevc_nvenc`, and MLT filters or transitions outside Meltor's own that run on the processor. A colour table (`filters.lut`) is one of them with melty v0.3.1 and older; newer versions have it on the graphics card. Meltor says so when it starts.
 
 All options are under [Command](#command). Clips, logs and the project go to `.meltor` next to the video file; you can delete it at any time. `--force` renders clips again, `--force price,demo` only these.
 
 Older versions of a scene stay there, so going back to one is free, until no render has used them for two weeks. A transparent 4K scene can be gigabytes: `meltor video.ts --clean` lists the clips this video doesn't use, and `--clean --delete` deletes them for good. Of a scene that changed and isn't rendered again yet, the newest version stays.
+
+Finished pieces of the picture stay as well. The next render makes only the pieces that look different now, for a new title a few seconds instead of the whole video, and one that was stopped goes on where it was. A piece is used again only when everything in it is the same: scenes, files, filters, places and times, the quality, and the versions of Meltor and melty. So a clip that moves everything after it means new pieces from there on. Pieces with an SVG file that is used `"as-is"`, or with MLT's own text filters, are always made again, because fonts and other files can change them. With `--jobs 1`, or where only one renderer fits, the picture is one piece. The pieces need about as much space as the finished picture; those that no longer fit, or whose frames are all in newer ones, are deleted after each render, and `--clean --delete` deletes all of this video. A `--range` uses the pieces of the whole video that lie in it, and the other way round. `--fresh` makes everything again.
 
 Two scenes are drawn at a time (`--scenes`), while finished ones are converted and checked. With less than about 17 GB of RAM or 4.5 GB of graphics memory free, or a memory cap below 12 GB, it is one. Remotion scenes with Three.js, `threejs` and `blender` scenes are always drawn alone. A scene that fails next to another one is drawn once more by itself. Browser scenes (HTML, Remotion, Three.js) use fewer tabs when graphics memory is short, and wait up to 30 seconds for it. If it ran short while they were drawn, they are drawn once more, and after that it is an error: Chrome would leave out parts of the picture without a word. Together they stay under the memory cap (`--memory-max`).
 
@@ -111,6 +129,8 @@ meltor video.ts --replace-sound video.mkv --out new.mkv    # the finished pictur
 
 Both also take an `.mlt` project, `--range`, `--lufs` and `--peak`.
 
+A clip with another `speed` keeps its pitch. FFmpeg writes its sound first (`atempo`), with any version of melty; it is about 5 ms early for faster clips and 15 ms at half the speed. The same goes for the speed filter of Shotcut projects with pitch compensation.
+
 `meltor sound` mixes only the sound and writes no video. It prints the gain a render would apply, the peak after it, whether the limiter would act, and the loudest moments, at least a second apart. It needs no graphics card, and scenes don't have to be rendered: plugin clips with a picture have no sound. Sound clips of plugins are made if they are missing. Meltor only asks a scene that isn't rendered for its length, like `--check`. If only a render can tell that (a terminal recording without a `duration`), render it first.
 
 `--replace-sound` copies the picture of a finished render, with its HDR metadata and SDR table, and gives it new sound: seconds or minutes instead of a whole render. It writes a new file of the same kind (`.mkv` or `.mp4`), never the old one. It stops when the picture would be another one now: another scene, file, filter, place or time, also when the length is the same. A new spoken sentence does that when [pictures follow it](#pictures-that-follow-a-voice). Then render the video again; finished clips are used again. Meltor knows this from a short hash that a render writes into its file (the comment of an MP4, the tag `MELTOR_PICTURE` of an MKV). A file from Meltor 0.2.6 or older has none, so there it can only compare the number of frames, and says so. A render of a `--range` needs the same `--range` here.
@@ -124,9 +144,17 @@ meltor sync cam.mov video.mkv 65 --expect 67    # is the sound where it should b
 meltor compare 65 look.png old.mkv video.mkv    # two files side by side, tone-mapped
 ```
 
+Both `meltor verify` and every render look through the whole picture and warn about what is often a mistake: black for a second or longer, or for a moment between two clips, the same picture for three seconds or longer, and more than three flashes a second on a quarter of the picture (the limit of ITU-R BT.1702; it is a check of the brightness, not a certificate). All of it can be meant, so it is never an error. It takes about as long as decoding the video; `--no-look` leaves it out.
+
 `meltor verify` also finds a file whose sound is stored more than a second away from its picture. Such a file has everything in it, but players go silent.
 
-The same as functions from `"@danielxir96/meltor"`: `render`, `validate`, `verify`, `soundSource` (`meltor sync`), `compare`, `measureSound` (`meltor sound`), `replaceSound`, `loudness` and `interleaving`.
+The same as functions from `"@danielxir96/meltor"`: `render`, `validate`, `verify`, `soundSource` (`meltor sync`), `compare`, `measureSound` (`meltor sound`), `replaceSound`, `loudness`, `interleaving` and `look`.
+
+### For programs and AI agents
+
+`--json` prints the result of `--check`, `meltor sound` and `meltor verify` as JSON, alone on stdout; messages go to stderr. The exit code is 0 only when all is well. `--check` gives the clips (`render`: those that a render would make), and everything on the timeline with its start and end in seconds; the types are `CheckReport`, `SoundReport` and `Look`. `verify` gives `ok`, `found`, `problems`, `warnings` and `look`. After an error it is `{ "error": … }`.
+
+`--sheet` puts one picture from every part between two cuts on one PNG, with the second and what is on screen below each. Long parts get one every 20 seconds, and there are at most 48 in all. It takes as long as that many `--stills`. [Editing advice](craft.md) says what to look for; `meltor docs craft` prints it.
 
 ## Command
 
@@ -138,6 +166,7 @@ meltor: videos as code
   meltor <video.ts>                     render it (HLG or SDR, AV1, next to the file)
   meltor <video.ts> --preset youtube    HDR10 with an SDR look for normal screens (.mkv, needs color: "hlg")
   meltor <video.ts> --stills 2,8.5      PNGs of these seconds, no full render
+  meltor <video.ts> --sheet             one labelled picture from every part between two cuts, 24 on a PNG
   meltor <video.ts> --check             find errors and list what would run
   meltor <video.ts> --clean             list finished clips it no longer uses; with --delete, delete them
   meltor <project.mlt>                  render an MLT/Shotcut project
@@ -147,8 +176,9 @@ meltor: videos as code
   meltor docs [topic...]                the documentation of this version, with all types; made for AI agents
 
   meltor sound <video.ts|project.mlt>   mix only the sound: loudness, peaks and the loudest moments; no file
-  meltor verify <file>                  check a finished file: HDR tags and metadata, frames, sound
-      [--project <file.mlt>] [--transfer hlg|pq|sdr] [--sdr-lut] [--hdr-metadata none]
+  meltor verify <file>                  check a finished file: HDR tags and metadata, frames, sound, black, still and
+                                        flashing parts
+      [--project <file.mlt>] [--transfer hlg|pq|sdr] [--sdr-lut] [--hdr-metadata none] [--no-look]
   meltor sync <source> <file> <seconds> where in <source> the file's sound at that moment comes from
       [--expect <seconds>]
   meltor compare <seconds> <out.png> <file...>   the same moment of several files side by side
@@ -162,6 +192,7 @@ Output
                            with --lufs off there is none unless you give one
   --range <from>,<to>      render only this part, in seconds
   --mlt <file>             render the clips and write only the Shotcut/MLT project
+  --json                   with --check, sound and verify: the result as JSON; everything else goes to stderr
 
 Clips
   --force [name,...]       render these clips again, or all of them
@@ -175,11 +206,13 @@ Final render
   --vcodec <name>          av1_nvenc (default) or hevc_nvenc
   --hlg-vcodec, --hlg-cq   HDR10: encoder and quality (14) of the HLG file in between, where one is needed
   --abitrate <rate>        Opus (default 320k)
+  --fresh                  render all of the picture again, also the pieces that didn't change since the last time
   --jobs <n>               renderers at the same time (default: as many as fit in the memory, at most 3)
   --memory-max <size>      for all of them together, and for the scenes (default 70 % of the available RAM, at most 20G)
   --decoder-threads <n>    per source file (default 2; 0: one per core, faster, more memory)
   --stall-seconds <n>      run a renderer again that makes no progress for this long (default 180, 0: never)
   --retries <n>            how often (default 2)
+  --no-look                don't look through the finished picture for black, still and flashing parts, which takes a while
 
 Programs
   --engine <folder>        a melty folder instead of the installed one

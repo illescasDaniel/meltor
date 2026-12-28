@@ -3,15 +3,17 @@ import { existsSync } from "node:fs";
 import { extname, resolve } from "node:path";
 import { type Clip, type ClipOutput, isSoundClip, type SoundClip, soundId } from "./clip.ts";
 import type { Clips, Dry, Job, SoundJob } from "./clips.ts";
+import { duck, type Speech, speechIn } from "./duck.ts";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
 import { fade, type Filter, rect, volume } from "./filters.ts";
 import type { Lock } from "./lock.ts";
+import { checkLut, LUT } from "./lut.ts";
 import { type MediaInfo, probe, videoSize } from "./media.ts";
 import { each } from "./process.ts";
 import { type Cut, type Entry, Project } from "./project.ts";
 import { roundEven, short, toFrames, toSeconds } from "./time.ts";
-import type { Placement, Video } from "./video.ts";
+import { duckOptions, type Placement, type Video } from "./video.ts";
 
 /** A clip may be this many frames longer than its source: the last frame is held, which nobody sees. */
 const SLACK = 2;
@@ -25,7 +27,12 @@ export interface Still {
   /** A file with the frame `at` of a clip that is not rendered; undefined if it can't give one. */
   picture(job: Job, output: ClipOutput, at: number): Promise<string | undefined>;
 }
-interface BuildOptions { lock: () => Promise<Lock>; dry?: Dry; still?: Still }
+/** `listen`: read the sound of voices that music goes down under; without it all of a voice's clips count as speech. */
+interface BuildOptions { lock: () => Promise<Lock>; dry?: Dry; still?: Still; listen?: boolean }
+/** A clip with sound, in frames. */
+interface Heard { path: string; start: number; from: number; frames: number; speed?: number | undefined }
+/** A clip on the timeline, from frame `start` up to but not including `end`. */
+export interface Shown { track: string; kind: "video" | "audio" | "voice"; name: string; start: number; end: number }
 interface Span { start: number; from: number; frames: number }
 
 export class Timeline {
@@ -35,6 +42,9 @@ export class Timeline {
   readonly #clips: Clips;
   readonly media = new Map<string, MediaInfo>();
   readonly jobs = new Map<Clip, Job>();
+  /** What the last build put on the timeline. */
+  shown: Shown[] = [];
+  readonly #speech = new Map<string, Promise<Speech[]>>();
 
   constructor(video: Video, dir: string, engine: Engine, clips: Clips) {
     [this.video, this.#dir, this.#engine, this.#clips] = [video, dir, engine, clips];
@@ -52,6 +62,7 @@ export class Timeline {
         if (typeof p.source === "string") use(p.source, this.#where(p));
         else if (!isSoundClip(p.source)) placements.set(p.source, [...(placements.get(p.source) ?? []), p]);
       }
+      for (const p of t.items) for (const f of p.options.filters ?? []) { const table = this.#table(f); if (table) await checkLut(table, this.#where(p)); }
       t.voice?.cuts.forEach((c, i) => typeof c.path === "string" && use(c.path, `voice "${t.name}", cut ${i + 1}`));
     }
     const missing = [...uses].filter(([f]) => !existsSync(f));
@@ -81,31 +92,58 @@ export class Timeline {
     const { format, title, tracks, gain } = this.video, { fps } = format;
     const project = new Project({ ...format, hlg: format.color === "hlg", ...(title === undefined ? {} : { title }) });
     project.gain = gain;
+    this.shown = [];
     const files = [...tracks.filter((t) => t.kind === "audio").flatMap((t) => t.items.map((p) => p.source)), ...tracks.flatMap((t) => t.voice?.cuts.map((c) => c.path) ?? [])];
     const heard = new Set(files.filter((f) => typeof f === "string").map(this.#path));
+    // What is heard on each track, and the clips that wait for it, because their volume depends on it.
+    const sounds = new Map<string, Heard[]>(tracks.map((t) => [t.name, []])), waiting: { p: Placement; start: number; frames: number; add(more: Filter[]): void }[] = [];
     for (const t of tracks.toSorted((a, b) => Number(a.kind !== "video") - Number(b.kind !== "video"))) {
-      if (t.voice) { this.#voice(project, t.voice); continue; }
+      if (t.voice) { sounds.set(t.name, this.#voice(project, t.voice)); continue; }
       if (!t.items.length) continue;
       const track = project.track(t.name, t.kind === "audio" ? "audio" : "video");
       const placed: { start: number; end: number; what: string }[] = [];
       let end = 0;
       for (const p of t.items) {
-        const o = p.options, start = o.start === undefined ? end : toFrames(o.start, fps), from = toFrames(o.from ?? 0, fps);
+        const o = p.options, start = o.start === undefined ? end : toFrames(o.start, fps), from = toFrames((o.from ?? 0) / (o.speed ?? 1), fps);
         const source = await this.#source(p, t.kind === "audio");
+        const fast = o.speed === undefined || o.speed === 1 ? "" : ` at ${short(o.speed)} times its speed`;
         let frames = o.duration === undefined ? source.frames - from : this.#frames(o.start ?? toSeconds(start, fps), o.duration);
         if (source.image && o.duration === undefined) throw new MeltorError(`${this.#where(p)} (${source.name}): an image needs a duration`);
-        if (frames < 1) throw new MeltorError(`${this.#where(p)} (${source.name}): nothing is left after ${short(o.from ?? 0)} s; the source is ${short(toSeconds(source.frames, fps))} s long`);
+        if (frames < 1) throw new MeltorError(`${this.#where(p)} (${source.name}): nothing is left after ${short(o.from ?? 0)} s; the source is ${short(toSeconds(source.frames, fps))} s long${fast}`);
         if (!source.image && !o.hold && from + frames > source.frames + SLACK)
-          throw new MeltorError(`${this.#where(p)} (${source.name}): it needs ${short(toSeconds(from + frames, fps))} s of source, which is ${short(toSeconds(source.frames, fps))} s long. Shorten it, or set hold: true to stay on the last frame`);
+          throw new MeltorError(`${this.#where(p)} (${source.name}): it needs ${short(toSeconds(from + frames, fps))} s of source, which is ${short(toSeconds(source.frames, fps))} s long${fast}. Shorten it, or set hold: true to stay on the last frame`);
         const what = `${this.#where(p)} (${source.name})`, other = placed.find((x) => start < x.end && x.start < start + frames);
         if (other) throw new MeltorError(`${what}: it is on screen from ${short(toSeconds(start, fps))} to ${short(toSeconds(start + frames, fps))} s, but ${other.what} on the same track is there from ${short(toSeconds(other.start, fps))} to ${short(toSeconds(other.end, fps))} s. Move it, or use another track`);
         const at = await source.place({ start, from, frames }, options);
-        project.add(track, { ...at, start, frames, filters: this.#filters(p), audio: this.#sound(p, t.kind === "audio", source.audio, heard), image: source.qimage });
+        const audio = this.#sound(p, t.kind === "audio", source.audio, heard), add = (more: Filter[]) => project.add(track, { ...at, start, frames, filters: [...this.#filters(p), ...more], audio, image: source.qimage });
+        if (audio) sounds.get(t.name)!.push({ path: at.path, start, from: at.from ?? 0, frames, speed: at.speed });
+        if (o.duck === undefined) add([]);
+        else if (!audio) throw new MeltorError(`${what}: duck: the clip has no sound here`);
+        else waiting.push({ p, start, frames, add });
         end = start + frames;
+        this.shown.push({ track: t.name, kind: t.kind, name: source.name, start, end });
         placed.push({ start, end, what });
       }
     }
+    for (const w of waiting) w.add(await this.#duck(w.p, w.start, w.frames, sounds, !!options.listen));
     return project;
+  }
+
+  async #duck(p: Placement, start: number, frames: number, sounds: ReadonlyMap<string, Heard[]>, listen: boolean): Promise<Filter[]> {
+    const o = duckOptions(p.options.duck!), { fps } = this.video.format, speech: Speech[] = [];
+    for (const name of [o.under].flat()) {
+      const clips = sounds.get(name);
+      if (!clips || name === p.track) throw new MeltorError(`${this.#where(p)}: duck: ${clips ? "it is on that track itself" : `there is no track "${name}". Tracks: ${[...sounds.keys()].join(", ")}`}`);
+      if (!clips.length) throw new MeltorError(`${this.#where(p)}: duck: nothing is heard on track "${name}"`);
+      for (const c of clips) for (const [a, b] of listen ? await this.#listen(c) : [[0, c.frames] as const]) speech.push([c.start + a, c.start + b]);
+    }
+    return [duck(speech, start, frames, fps[0] / fps[1], o)].filter((f) => f !== undefined);
+  }
+
+  #listen({ path, from, frames, speed = 1 }: Heard): Promise<Speech[]> {
+    const key = JSON.stringify([path, from, frames, speed]), known = this.#speech.get(key) ?? speechIn(this.#engine, path, from, frames, this.video.format.fps, speed);
+    this.#speech.set(key, known);
+    return known;
   }
 
   #sound(p: Placement, audioTrack: boolean, has: boolean, heard: Set<string>): boolean {
@@ -114,9 +152,14 @@ export class Timeline {
     return has && (p.options.audio ?? !heard.has(this.#path(p.source as string)));
   }
 
+  /** The colour table of a filter. */
+  #table({ service, props }: Filter): string | undefined {
+    return service === LUT && typeof props !== "function" && props["av.file"] ? resolve(this.#dir, props["av.file"]) : undefined;
+  }
+
   #filters(p: Placement): Filter[] {
     const o = p.options, f = typeof o.fade === "number" ? { in: o.fade, out: o.fade } : o.fade;
-    return [...(o.rect ? [rect(o.rect)] : []), ...(o.filters ?? []),
+    return [...(o.rect ? [rect(o.rect)] : []), ...(o.filters ?? []).map((f) => { const table = this.#table(f); return table ? { ...f, props: { ...f.props, "av.file": table } } : f; }),
       ...(f ? [fade(f.in ?? 0, f.out ?? 0)] : []), ...(o.volume ? [volume(o.volume)] : [])];
   }
 
@@ -124,7 +167,7 @@ export class Timeline {
     name: string; frames: number; audio: boolean;
     /** Any length will do; `qimage`: MLT reads the image file itself. */
     image: boolean; qimage: boolean;
-    place(at: Span, options: BuildOptions): Promise<Pick<Entry, "path" | "from" | "sourceFrames">>;
+    place(at: Span, options: BuildOptions): Promise<Pick<Entry, "path" | "from" | "sourceFrames" | "speed">>;
   }> {
     const { format } = this.video, { fps } = format;
     if (isSoundClip(p.source)) {
@@ -148,11 +191,14 @@ export class Timeline {
     const path = this.#path(p.source), info = this.media.get(path)!, v = info.video, name = p.source;
     if (!audioTrack && !v) throw new MeltorError(`${this.#where(p)} (${name}): it has only sound. Use v.audio("...") for it`);
     if (audioTrack && !info.audio) throw new MeltorError(`${this.#where(p)} (${name}): it has no sound`);
-    const length = roundEven((info.duration * fps[0]) / fps[1]), hlg = format.color === "hlg";
+    // At another speed, all frames are those of the clip on the timeline.
+    const speed = p.options.speed ?? 1, length = roundEven((info.duration * fps[0]) / fps[1] / speed), hlg = format.color === "hlg";
     // movit takes images as Rec.709 pictures and changes the colours of everything above one at the bottom, so in an HLG
     // video they become one-frame clips.
+    if (speed !== 1 && v?.image && !audioTrack) throw new MeltorError(`${this.#where(p)} (${name}): an image has no speed`);
+    const warp = speed === 1 ? {} : { speed };
     const qimage = !audioTrack && v!.image && (p.options.color === "as-is" || !hlg);
-    if (audioTrack || p.options.color === "as-is" || qimage) return { name, image: qimage, qimage, audio: info.audio, frames: length, place: async ({ from }) => ({ path, from, ...(qimage ? {} : { sourceFrames: length }) }) };
+    if (audioTrack || p.options.color === "as-is" || qimage) return { name, image: qimage, qimage, audio: info.audio, frames: length, place: async ({ from }) => ({ path, from, ...warp, ...(qimage ? {} : { sourceFrames: length }) }) };
     if (v!.transfer === "smpte2084") throw new MeltorError(`${this.#where(p)} (${name}): it is HDR10 (PQ). Convert it to HLG first, or set color: "as-is" to use it without any conversion`);
     if (v!.codec === "svg") return { name, image: true, qimage, audio: false, frames: Infinity, place: async (_, { lock, dry, still }) => ({ path: dry === true && !still ? path : await this.#clips.svg(path, lock, still ? false : dry), from: 0, sourceFrames: 1 }) };
     if (v!.image) {
@@ -165,16 +211,17 @@ export class Timeline {
     return {
       name, image: false, qimage: false, audio: info.audio, frames: length,
       place: async (at, { lock, dry, still }) => {
-        if (!convert) return { path, from: at.from, sourceFrames: length };
+        if (!convert) return { path, from: at.from, ...warp, sourceFrames: length };
         const k = still && frameOf(still, at), [from, frames] = k === undefined ? [at.from, Math.min(at.frames, Math.max(1, length - at.from))] : [Math.min(k, length - 1), 1];
-        const converted = await this.#clips.media(path, source, from, frames, lock, k === undefined && dry, info.audio);
+        const converted = await this.#clips.media(path, source, from, frames, lock, k === undefined && dry, info.audio, path, speed);
         // Not converted yet: the file itself, from the same second, so that its sound is right.
-        return converted ? { path: converted, from: 0, sourceFrames: frames } : { path, from: at.from, sourceFrames: length };
+        if (!converted) return { path, from: at.from, ...warp, sourceFrames: length };
+        return k === undefined ? { path: converted, from: 0, ...warp, sourceFrames: frames } : { path: converted, from: 0, sourceFrames: 1 };
       },
     };
   }
 
-  #voice(project: Project, { name, cuts, options }: NonNullable<Video["tracks"][number]["voice"]>): void {
+  #voice(project: Project, { name, cuts, options }: NonNullable<Video["tracks"][number]["voice"]>): Heard[] {
     const { fps } = this.video.format;
     let end = 0; // seconds
     const placed = cuts.map((c, i): Cut => {
@@ -188,6 +235,8 @@ export class Timeline {
       return { path, clean: !!made, start: toFrames(start, fps), end: toFrames(end, fps), from: toFrames(from, fps) };
     });
     project.voice(name, placed, options);
+    placed.forEach((c, i) => { const p = cuts[i]!.path; this.shown.push({ track: name, kind: "voice", name: isSoundClip(p) ? p.name : p, start: c.start, end: c.end }); });
+    return placed.map((c) => ({ path: c.path, start: c.start, from: c.from, frames: c.end - c.start }));
   }
 }
 

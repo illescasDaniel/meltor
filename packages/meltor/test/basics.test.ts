@@ -46,6 +46,10 @@ test("filters turn seconds into frames", () => {
   assert.equal(props(f.fade(0, 0.5))["opacity"], "0=1;89=1;119=0");
   assert.equal(props(f.volume(-6))["level"], "-6");
   assert.equal(props(f.liftGammaGain({ gain: [1, 2, 3] }))["gain_g"], "2.0000");
+  // The easing belongs to the keyframe it starts from, as in MLT's mlt_animation.c.
+  assert.equal(props(f.opacity([[0, 0, "sineIn"], [0.5, 1, "hold"], [1, 0, "linear"], [1.5, 1, "bounceInOut"], [2, 0]]))["opacity"], "0a=0;30|=1;60=0;90D=1;120=0");
+  assert.equal(props(f.rect([[0, [0, 0, 10, 20], "cubicOut"], [1, [5, 0, 10, 20]]]))["rect"], "0h=0 0 10 20 1;60=5 0 10 20 1");
+  assert.throws(() => props(f.volume([[0, 0, "easeIn" as f.Easing], [1, 1]])), /unknown easing "easeIn" of the keyframe at 0 s.*cubicOut/);
 });
 
 test("a black block is found, thin black lines are not", () => {

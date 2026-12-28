@@ -30,6 +30,8 @@ export interface Entry {
   image?: boolean;
   /** Frames the source has. A longer clip stays on the last one. */
   sourceFrames?: number;
+  /** 2: twice as fast. `from` and `sourceFrames` then count frames of the clip at this speed. The pitch of the sound stays. */
+  speed?: number;
   /** Keep the source's sound / picture. Default: what the track is for. */
   audio?: boolean;
   video?: boolean;
@@ -90,7 +92,11 @@ export class Project {
   add(track: ProjectTrack, e: Entry): void {
     if (!(e.frames > 0)) throw new RangeError(`${e.path}: shorter than one frame`);
     const a = e.image ? 0 : (e.from ?? 0), b = a + e.frames - 1, id = `p${this.#producers.length + 1}`;
-    const props: Record<string, string> = { resource: e.path, mlt_service: e.image ? "qimage" : "avformat-novalidate" };
+    const speed = e.speed ?? 1, warped = speed !== 1;
+    if (!(speed > 0) || (warped && e.image)) throw new RangeError(`${e.path}: speed ${speed}`);
+    // As Shotcut writes it.
+    const props: Record<string, string> = warped ? { resource: `${speed}:${e.path}`, mlt_service: "timewarp", warp_speed: String(speed), warp_resource: e.path, warp_pitch: "1" }
+      : { resource: e.path, mlt_service: e.image ? "qimage" : "avformat-novalidate" };
     Object.assign(props, e.image ? { length: String(e.frames + 1), ttl: "1" }
       : { length: "999999", eof: "pause", seekable: "1", "shotcut:skipConvert": "1" });
     if (!(e.audio ?? track.kind === "audio")) props["audio_index"] = "-1";

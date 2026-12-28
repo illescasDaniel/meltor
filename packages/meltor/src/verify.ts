@@ -9,9 +9,10 @@ import { createInterface } from "node:readline";
 import type { Engine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { LUT_MIME, lutSize, PQ_CODECS, streamMetadata, topBoxes } from "./hdr10.ts";
+import { describeLook, type Look, look } from "./look.ts";
 import { soundFrom } from "./media.ts";
 import { pictureOf } from "./picture.ts";
-import { exec, lastLines, must, start } from "./process.ts";
+import { exec, isStopping, lastLines, must, start } from "./process.ts";
 
 export type Transfer = "sdr" | "hlg" | "pq";
 const MASTERING = "Mastering display metadata";
@@ -21,7 +22,7 @@ const TRANSFERS = { hlg: { tag: "arib-std-b67", code: 18 }, pq: { tag: "smpte208
 
 interface Stream {
   index: number; codec_type: string; codec_name?: string; pix_fmt?: string; width?: number; height?: number; nb_read_packets?: string;
-  color_primaries?: string; color_transfer?: string; color_space?: string; tags?: Record<string, string>;
+  avg_frame_rate?: string; color_primaries?: string; color_transfer?: string; color_space?: string; tags?: Record<string, string>;
   side_data_list?: { side_data_type: string; max_luminance?: string; max_content?: number; max_average?: number }[];
 }
 const read = async (engine: Engine, file: string): Promise<{ streams?: Stream[]; format?: { tags?: Record<string, string> } }> =>
@@ -35,6 +36,8 @@ export interface Expected {
   /** HDR10: an attached SDR table, and mastering metadata (expected unless false). */
   lut?: boolean | undefined;
   metadata?: boolean | undefined;
+  /** Also look through the picture for black, still and flashing parts, which decodes all of it. Default false. */
+  look?: boolean | undefined;
 }
 
 const transferOf = (v: Stream): Transfer => (v.color_transfer === TRANSFERS.pq.tag ? "pq" : v.color_transfer === TRANSFERS.hlg.tag ? "hlg" : "sdr");
@@ -61,17 +64,21 @@ export const partOf = (out: string): string => { const ext = extname(out); retur
 export async function finish(engine: Engine, out: string, make: (part: string) => Promise<Expected & { limit: number | null }>, log: (line: string) => void): Promise<void> {
   const part = partOf(out);
   await rm(part, { force: true });
-  const { limit, ...expected } = await make(part), { found, problems, peak } = await verify(engine, part, expected);
+  const { limit, ...expected } = await make(part), { found, problems, peak, warnings } = await verify(engine, part, expected);
   log(`checked: ${found.join("; ")}`);
   if (problems.length) throw new MeltorError(`the finished file is not right, so it was left as ${part}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
   if (limit !== null && peak !== undefined && peak > limit) log(`warning: the finished sound peaks at ${peak.toFixed(1)} dBFS, above --peak ${limit}: encoding it as Opus raised it`);
+  for (const w of warnings) log(`warning: ${w}`);
   await rename(part, out);
 }
 
-/** What was found, for people to read, and everything that is wrong. `peak`: the sound's true peak in dBFS, if there is sound. */
-export async function verify(engine: Engine, file: string, expected: Expected = {}): Promise<{ found: string[]; problems: string[]; peak?: number }> {
+/**
+ * What was found, for people to read, and everything that is wrong. `peak`: the sound's true peak in dBFS, if there is sound.
+ * `look`: parts of the picture that may not be meant, if they were asked for; `warnings` says the same for people.
+ */
+export async function verify(engine: Engine, file: string, expected: Expected = {}): Promise<{ found: string[]; problems: string[]; warnings: string[]; peak?: number; look?: Look }> {
   const all = await streams(engine, file), v = all.find((s) => s.codec_type === "video"), found: string[] = [], problems: string[] = [];
-  if (!v) return { found, problems: ["no video stream"] };
+  if (!v) return { found, problems: ["no video stream"], warnings: [] };
   const transfer = expected.transfer ?? transferOf(v);
   found.push(`${v.width}x${v.height} ${v.codec_name}, ${v.nb_read_packets} frames, ${{ sdr: "SDR", hlg: "HLG", pq: "HDR10" }[transfer]}`);
   if (!v.pix_fmt?.includes("10")) problems.push(`the picture is ${v.pix_fmt}, not 10-bit`);
@@ -93,13 +100,22 @@ export async function verify(engine: Engine, file: string, expected: Expected = 
     const picture = await length(engine, file, "v:0");
     if (sound && picture && Math.abs(sound - picture) > 0.25) problems.push(`the sound is ${sound.toFixed(2)} s long, the picture ${picture.toFixed(2)} s`);
     const { gap, at } = await interleaving(engine, file);
-    if (gap > MAX_GAP) problems.push(`picture and sound are ${gap.toFixed(1)} s apart in the file (at ${at.toFixed(1)} s), so players go silent: put them together again`);
+    if (gap > MAX_GAP) problems.push(`picture and sound are ${gap.toFixed(1)} s apart in the file (at ${Math.max(0, at).toFixed(1)} s), so players go silent: put them together again`);
     else found.push(`picture and sound at most ${gap.toFixed(2)} s apart in the file`);
     const { lufs, peak } = await loudness(engine, file);
     found.push(`loudness ${lufs.toFixed(1)} LUFS, peak ${peak.toFixed(1)} dBFS`);
     top = peak;
   }
-  return { found, problems, ...(top === undefined ? {} : { peak: top }) };
+  const [num, den] = (v.avg_frame_rate ?? "").split("/").map(Number), warnings: string[] = [];
+  let seen: Look | undefined;
+  if (expected.look) try {
+    seen = await look(engine, file, num! / (den || 1) || 30, v.color_transfer ?? "");
+    warnings.push(...describeLook(seen));
+  } catch (e) { // a finished render is not thrown away for it
+    if (isStopping()) throw e;
+    warnings.push(message(e));
+  }
+  return { found, problems, warnings, ...(top === undefined ? {} : { peak: top }), ...(seen ? { look: seen } : {}) };
 }
 
 async function checkHdr10(engine: Engine, file: string, all: Stream[], v: Stream, { lut, metadata = true }: Expected, found: string[], problems: string[]): Promise<void> {

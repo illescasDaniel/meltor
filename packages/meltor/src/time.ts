@@ -16,6 +16,14 @@ export function rate(fps: number | Rate): Rate {
   throw new RangeError(`fps ${fps}: use a whole number, 23.976, 29.97, 59.94 or a fraction such as [60000, 1001]`);
 }
 
+/** The frame rate of a file whose frames are shown one by one at `speed`: the simplest fraction that stays right for hours. */
+export function rateAt([n, d]: Rate, speed: number): Rate {
+  const x = n / (d * speed);
+  let [a, b, c, e, rest] = [1, 0, Math.floor(x), 1, x]; // continued fractions
+  while (Math.abs(c / e / x - 1) > 1e-10) { rest = 1 / (rest - Math.floor(rest)); const k = Math.floor(rest); [a, b, c, e] = [c, e, k * c + a, k * e + b]; }
+  return [c, e];
+}
+
 /** Round to the nearest integer, halves to the even one. Another rule would move clips of existing videos by a frame. */
 export function roundEven(x: number): number {
   const f = Math.floor(x), d = x - f;

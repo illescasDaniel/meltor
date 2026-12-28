@@ -7,6 +7,7 @@ const NODE = [22, 18] as const, HELP = `meltor: videos as code
   meltor <video.ts>                     render it (HLG or SDR, AV1, next to the file)
   meltor <video.ts> --preset youtube    HDR10 with an SDR look for normal screens (.mkv, needs color: "hlg")
   meltor <video.ts> --stills 2,8.5      PNGs of these seconds, no full render
+  meltor <video.ts> --sheet             one labelled picture from every part between two cuts, 24 on a PNG
   meltor <video.ts> --check             find errors and list what would run
   meltor <video.ts> --clean             list finished clips it no longer uses; with --delete, delete them
   meltor <project.mlt>                  render an MLT/Shotcut project
@@ -16,8 +17,9 @@ const NODE = [22, 18] as const, HELP = `meltor: videos as code
   meltor docs [topic...]                the documentation of this version, with all types; made for AI agents
 
   meltor sound <video.ts|project.mlt>   mix only the sound: loudness, peaks and the loudest moments; no file
-  meltor verify <file>                  check a finished file: HDR tags and metadata, frames, sound
-      [--project <file.mlt>] [--transfer hlg|pq|sdr] [--sdr-lut] [--hdr-metadata none]
+  meltor verify <file>                  check a finished file: HDR tags and metadata, frames, sound, black, still and
+                                        flashing parts
+      [--project <file.mlt>] [--transfer hlg|pq|sdr] [--sdr-lut] [--hdr-metadata none] [--no-look]
   meltor sync <source> <file> <seconds> where in <source> the file's sound at that moment comes from
       [--expect <seconds>]
   meltor compare <seconds> <out.png> <file...>   the same moment of several files side by side
@@ -31,6 +33,7 @@ Output
                            with --lufs off there is none unless you give one
   --range <from>,<to>      render only this part, in seconds
   --mlt <file>             render the clips and write only the Shotcut/MLT project
+  --json                   with --check, sound and verify: the result as JSON; everything else goes to stderr
 
 Clips
   --force [name,...]       render these clips again, or all of them
@@ -44,11 +47,13 @@ Final render
   --vcodec <name>          av1_nvenc (default) or hevc_nvenc
   --hlg-vcodec, --hlg-cq   HDR10: encoder and quality (14) of the HLG file in between, where one is needed
   --abitrate <rate>        Opus (default 320k)
+  --fresh                  render all of the picture again, also the pieces that didn't change since the last time
   --jobs <n>               renderers at the same time (default: as many as fit in the memory, at most 3)
   --memory-max <size>      for all of them together, and for the scenes (default 70 % of the available RAM, at most 20G)
   --decoder-threads <n>    per source file (default 2; 0: one per core, faster, more memory)
   --stall-seconds <n>      run a renderer again that makes no progress for this long (default 180, 0: never)
   --retries <n>            how often (default 2)
+  --no-look                don't look through the finished picture for black, still and flashing parts, which takes a while
 
 Programs
   --engine <folder>        a melty folder instead of the installed one
@@ -59,7 +64,7 @@ Programs
 `;
 
 /** Options that go with `meltor sound`, and the ones --replace-sound takes besides. The others are about the picture. */
-const SOUND_OPTIONS = new Set(["lufs", "peak", "range", "work", "engine", "memory-max", "decoder-threads"]), REPLACE_OPTIONS = new Set(["replace-sound", "out", "overwrite", "abitrate"]);
+const SOUND_OPTIONS = new Set(["json", "lufs", "peak", "range", "work", "engine", "memory-max", "decoder-threads"]), REPLACE_OPTIONS = new Set(["replace-sound", "out", "overwrite", "abitrate"]);
 
 async function main(argv: string[]): Promise<number> {
   const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
@@ -78,15 +83,16 @@ async function main(argv: string[]): Promise<number> {
       args, allowPositionals: true, options: {
         help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" }, out: { type: "string", short: "o" }, overwrite: { type: "boolean" },
         preset: { type: "string" }, stills: { type: "string" }, check: { type: "boolean" }, clean: { type: "boolean" }, delete: { type: "boolean" }, cq: { type: "string" }, lufs: { type: "string" }, mlt: { type: "string" },
-        range: { type: "string" }, transfer: { type: "string" }, "sdr-lut": { type: "string" }, "hdr-metadata": { type: "string" }, vcodec: { type: "string" },
+        sheet: { type: "boolean" }, json: { type: "boolean" }, range: { type: "string" }, transfer: { type: "string" }, "sdr-lut": { type: "string" }, "hdr-metadata": { type: "string" }, vcodec: { type: "string" },
         "hlg-vcodec": { type: "string" }, "hlg-cq": { type: "string" }, abitrate: { type: "string" }, jobs: { type: "string" }, scenes: { type: "string" }, "memory-max": { type: "string" },
         "decoder-threads": { type: "string" }, peak: { type: "string" }, "replace-sound": { type: "string" }, "stall-seconds": { type: "string" }, retries: { type: "string" }, project: { type: "string" }, expect: { type: "string" },
-        force: { type: "string" }, work: { type: "string" }, engine: { type: "string" }, browser: { type: "string" },
+        fresh: { type: "boolean" }, "no-look": { type: "boolean" }, force: { type: "string" }, work: { type: "string" }, engine: { type: "string" }, browser: { type: "string" },
       },
     });
     if (o.help || (!positionals.length && !o.version)) { console.log(HELP); return o.help ? 0 : 2; }
     if (o.version) { console.log((await import("./version.ts")).VERSION); return 0; }
-    const [first, ...rest] = positionals as [string, ...string[]], log = (l: string) => console.log(l);
+    const [first, ...rest] = positionals as [string, ...string[]], log = (l: string) => (o.json ? console.error(l) : console.log(l)), result = (x: object) => console.log(JSON.stringify(x, undefined, 2));
+    if (o.json && !(first === "sound" || first === "verify" || (o.check && !o.stills && !o.sheet))) throw new MeltorError("--json goes with --check, meltor sound and meltor verify");
     const number = (name: string, v: string): number => { if (!v.trim() || !Number.isFinite(Number(v))) throw new MeltorError(`--${name} ${v}: expected a number`); return Number(v); };
     const optional = (name: "cq" | "hlg-cq" | "jobs" | "scenes" | "decoder-threads" | "stall-seconds" | "retries" | "expect"): number | undefined => (o[name] === undefined ? undefined : number(name, o[name]));
     const orOff = (name: "lufs" | "peak"): number | null | undefined => (o[name] === undefined ? undefined : o[name] === "off" ? null : number(name, o[name]));
@@ -102,8 +108,10 @@ async function main(argv: string[]): Promise<number> {
         if (rest.length !== 1) throw new MeltorError("meltor verify <file>");
         const transfer = o.transfer as "hlg" | "pq" | "sdr" | undefined, info = o.project ? (await (await import("./render.ts")).readProject(o.project)).info : undefined;
         if (transfer !== undefined && !["hlg", "pq", "sdr"].includes(transfer)) throw new MeltorError(`--transfer ${transfer}: expected hlg, pq or sdr`);
-        const { found, problems } = await verify(engine, rest[0]!, { transfer: transfer ?? (info && !info.hlg ? "sdr" : undefined), frames: info?.frames, lut: o["sdr-lut"] !== undefined, metadata: o["hdr-metadata"] !== "none" });
+        const { found, problems, warnings, look } = await verify(engine, rest[0]!, { look: !o["no-look"], transfer: transfer ?? (info && !info.hlg ? "sdr" : undefined), frames: info?.frames, lut: o["sdr-lut"] !== undefined, metadata: o["hdr-metadata"] !== "none" });
+        if (o.json) { result({ ok: !problems.length, found, problems, warnings, ...(look ? { look } : {}) }); return problems.length ? 1 : 0; }
         for (const f of found) log(f);
+        for (const w of warnings) log(`warning: ${w}`);
         for (const p of problems) log(`PROBLEM: ${p}`);
         log(problems.length ? `${problems.length} problem${problems.length > 1 ? "s" : ""}` : "OK");
         return problems.length ? 1 : 0;
@@ -140,23 +148,24 @@ async function main(argv: string[]): Promise<number> {
     if (scenes !== undefined && !(Number.isInteger(scenes) && scenes > 0)) throw new MeltorError(`--scenes ${scenes}: expected a whole number above 0`);
     const options = {
       ...(o.out ? { out: o.out } : {}), ...(o.work ? { work: o.work } : {}), ...(o.engine ? { engine: o.engine } : {}), ...(o.browser ? { browser: o.browser } : {}),
-      ...(o.force === undefined ? {} : { force: o.force ? o.force.split(",") : true as const }), overwrite: !!o.overwrite, scenes, capMemory: true, ...(range ? { range: [range[0]!, range[1]!] as const } : {}),
+      ...(o.force === undefined ? {} : { force: o.force ? o.force.split(",") : true as const }), overwrite: !!o.overwrite, look: !o["no-look"], scenes, capMemory: true, ...(range ? { range: [range[0]!, range[1]!] as const } : {}),
       render: {
         ...(o.preset ? YOUTUBE : {}), ...(o.transfer ? { transfer: o.transfer as "hlg" | "pq" } : {}), ...(o["sdr-lut"] ? { sdrLut: o["sdr-lut"] } : {}), hdrMetadata: o["hdr-metadata"], vcodec: o.vcodec, cq: optional("cq"),
         hlgVcodec: o["hlg-vcodec"], hlgCq: optional("hlg-cq"), abitrate: o.abitrate, lufs: orOff("lufs"), peak: orOff("peak"), jobs: optional("jobs"),
-        memoryMax: o["memory-max"], decoderThreads: optional("decoder-threads"), stallSeconds: optional("stall-seconds"), retries: optional("retries"),
+        memoryMax: o["memory-max"], decoderThreads: optional("decoder-threads"), stallSeconds: optional("stall-seconds"), retries: optional("retries"), reuse: !o.fresh,
       },
     };
     if (o.delete && !o.clean) throw new MeltorError("--delete goes with --clean");
-    if (o.clean && (o.check || o.stills !== undefined || o.mlt || o.force !== undefined)) throw new MeltorError("--clean goes with --delete and --work only");
-    const old = o["replace-sound"], print = (r: SoundReport) => { for (const l of describeReport(r)) log(l); };
+    if (o.clean && (o.check || o.stills !== undefined || o.sheet || o.mlt || o.force !== undefined)) throw new MeltorError("--clean goes with --delete and --work only");
+    const old = o["replace-sound"], print = (r: SoundReport) => { if (o.json) result(r); else for (const l of describeReport(r)) log(l); };
     if (/\.mlt$/i.test(input)) {
       if (o.clean) throw new MeltorError("--clean is for video files, not for an .mlt project");
       const [{ findEngine }, { gpuLock }, path] = [await import("./engine.ts"), await import("./lock.ts"), await import("node:path")], engine = findEngine(o.engine);
-      if (o.stills !== undefined || o.mlt || o.force !== undefined) throw new MeltorError("--stills, --mlt and --force are for video files, not for an .mlt project");
+      if (o.stills !== undefined || o.sheet || o.mlt || o.force !== undefined) throw new MeltorError("--stills, --sheet, --mlt and --force are for video files, not for an .mlt project");
       const file = path.resolve(input), work = o.work ? path.resolve(o.work) : path.join(path.dirname(file), ".meltor");
-      await checkProject(engine, file, log);
-      if (o.check) { log("no errors"); return 0; }
+      const warnings: string[] = [];
+      await checkProject(engine, file, (w) => { warnings.push(w.replace(/^warning: /, "")); log(w); });
+      if (o.check) { if (o.json) result({ warnings }); else log("no errors"); return 0; }
       if (sound) { print(await measureSound(engine, file, await withRange(file, options.render, options.range), work)); return 0; }
       if (old !== undefined) {
         const from = path.resolve(old), out = await replacementFile(file, from, options);
@@ -165,21 +174,23 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       const out = outputFile(file, options), lock = await gpuLock(log);
-      try { await renderProject(engine, file, out, path.join(work, "render", path.basename(file, ".mlt")), options.render, options.range, log); } finally { await lock.release(); }
+      try { await renderProject(engine, file, out, path.join(work, "render", path.basename(file, ".mlt")), options.render, options.range, log, options.look); } finally { await lock.release(); }
       log(`done: ${out}`);
       return 0;
     }
-    const run = new Run(input, options);
+    const run = new Run(input, { ...options, log });
     if (sound) print(await run.sound());
     else if (old !== undefined) await run.replaceSound(old);
     else if (o.clean) await run.clean(!!o.delete);
-    else if (o.check) await run.check();
+    else if (o.check) { const report = await run.check(); if (o.json) result(report); }
+    else if (o.sheet) await run.sheet();
     else if (o.stills !== undefined) await run.stills(o.stills.split(/[\s,]+/).filter(Boolean).map((s) => number("stills", s)));
     else if (o.mlt) await run.project(o.mlt);
     else await run.render();
     return 0;
   } catch (e) {
     const known = e instanceof MeltorError || (e as { code?: string })?.code?.startsWith("ERR_PARSE_ARGS");
+    if (argv.includes("--json")) console.log(JSON.stringify({ error: message(e) }, undefined, 2));
     console.error(`error: ${known ? message(e) : e instanceof Error ? e.stack : String(e)}`);
     return 1;
   }

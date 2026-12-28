@@ -13,7 +13,7 @@ import * as filters from "../src/filters.ts";
 import { encodeArgs } from "../src/hdr10.ts";
 import { bytes, defaultMemoryMax, jobsThatFit, roomForScene, scenesThatFit, lowMemory } from "../src/melt.ts";
 import { Project } from "../src/project.ts";
-import { LogWatch, type Piece, pictureArgs, planPieces, planRender, render, renderCopy, runPieces, YOUTUBE } from "../src/render.ts";
+import { LogWatch, type Piece, pictureArgs, planPieces, planRender, planSpan, readProject, render, renderCopy, runPieces, toFrames, YOUTUBE } from "../src/render.ts";
 import { Timeline } from "../src/timeline.ts";
 import { video } from "../src/video.ts";
 import { type Element, elements, parseXml, properties, walk } from "../src/xml.ts";
@@ -57,6 +57,27 @@ test("pieces follow each other, are multiples of the key frame distance, and the
   }
   assert.deepEqual(planPieces(53917, 3, 1800)[0], [0, 1799]);
   assert.ok(planPieces(1500, 3, 1800).length >= 3);
+  // Of a part, they start where those of the whole do, and are never very short.
+  assert.deepEqual(planSpan(0, 1499, 3, 1800), planPieces(1500, 3, 1800));
+  for (const [from, to] of [[30, 1000], [119, 1000], [90, 1000], [90, 200], [130, 140], [0, 120], [5, 1201]] as const) {
+    const p = planSpan(from, to, 3, 1800);
+    assert.deepEqual([p[0]![0], p.at(-1)![1]], [from, to]);
+    for (let i = 1; i < p.length; i++) assert.deepEqual([p[i]![0], p[i]![0] % 120], [p[i - 1]![1] + 1, 0]);
+    if (to - from >= 60) assert.ok(p.every(([a, b]) => b - a + 1 >= 60), String(p));
+  }
+});
+
+test("times of a project from Shotcut become frames", async (t) => {
+  assert.deepEqual(["12", "00:00:01.500", "00:00:01,500", "01:01:00.040", "00:00:01:15", "2:03", "00:00:00.020"].map((x) => toFrames(x, 25)), [12, 38, 38, 91501, 40, 53, 0]);
+  assert.deepEqual([toFrames("00:00:10.010", 60000 / 1001), toFrames("00:00:01;02", 30000 / 1001), toFrames("a:b", 25)], [600, undefined, undefined]);
+  const dir = await mkdtemp(join(tmpdir(), "meltor-times-")), mlt = join(dir, "x.mlt"), p = new Project({ width: 1920, height: 1080, fps: [60, 1], hlg: false });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  p.add(p.track("v", "video"), { path: "a.mp4", start: 30, frames: 100 });
+  await writeFile(mlt, p.toXml());
+  const { root, info } = await readProject(mlt), clock = (n: string) => `00:00:${(Number(n) / 60).toFixed(3).padStart(6, "0")}`;
+  await writeFile(mlt, p.toXml().replace(/ (in|out|length)="(\d+)"/g, (_, k, n) => ` ${k}="${clock(n)}"`).replace(/(name="length">)(\d+)/g, (_, k, n) => k + clock(n)));
+  assert.match(await readFile(mlt, "utf8"), /<blank length="00:00:00.500"/);
+  assert.deepEqual(await readProject(mlt), { root, info });
 });
 
 test("the copies melt renders: clips are closed, and the picture's has no sound", () => {

@@ -1,7 +1,8 @@
 export { video } from "./video.ts";
 export type { AddOptions, Build, Builder, Timing, Track, VideoFile, VideoSettings, VoiceCut } from "./video.ts";
+export type { DuckOptions } from "./duck.ts";
 export * as filters from "./filters.ts";
-export type { Filter, Keys, Rect } from "./filters.ts";
+export type { Easing, Filter, Keys, Rect } from "./filters.ts";
 export type { VoiceOptions } from "./project.ts";
 export { isClip, isSoundClip } from "./clip.ts";
 export type { Clip, ClipOutput, ClipSource, Color, PlanContext, RenderContext, SoundClip, SoundMaker, SoundPart, SoundTiming, VideoFormat, Word } from "./clip.ts";
@@ -17,3 +18,4 @@ export type { Levels, SoundSettings } from "./mix.ts";
 export { measureSound, type Moment, replaceSound, type SoundReport } from "./sound.ts";
 export { type Report, validate } from "./validate.ts";
 export { compare, type Expected, interleaving, loudness, soundSource, verify } from "./verify.ts";
+export { describeLook, type Look, look, type Stretch } from "./look.ts";

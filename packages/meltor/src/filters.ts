@@ -4,6 +4,7 @@
  * The movit filters run on the GPU; qtcrop, dropshadow, volume and rnnoise run on the CPU. movit has no HLG curve: its
  * "linear" is the Rec.709 curve, so grade numbers from other editors don't transfer. Fit them against a reference frame.
  */
+import { MeltorError } from "./errors.ts";
 import { short } from "./time.ts";
 
 /** What a filter can know about the clip it is on. */
@@ -20,16 +21,32 @@ export interface Filter {
   props: Record<string, string> | ((clip: ClipSpan) => Record<string, string>);
 }
 
-/** Keyframes: [second, value] pairs, counted from the start of the clip, linear in between. */
-export type Keys<T = number> = readonly (readonly [second: number, value: T])[];
+/**
+ * How a value moves from its keyframe to the next one. "linear" is the default, "hold" stays until the next keyframe, and
+ * "smooth" is a curve through all keyframes. For the others: In starts slowly, Out ends slowly, and sine, quad, cubic, quart,
+ * quint, expo and circ are ever stronger. "back" goes a little too far, "elastic" swings and "bounce" bounces.
+ */
+export type Easing = "linear" | "hold" | "smooth" | `${(typeof CURVES)[number]}${"In" | "Out" | "InOut"}`;
+/** Keyframes: [second, value], counted from the start of the clip. A third entry is the way to the next keyframe, linear without it. */
+export type Keys<T = number> = readonly (readonly [second: number, value: T, easing?: Easing])[];
 export type Rect = readonly [x: number, y: number, width: number, height: number];
+
+/** In the order of MLT's letters for them: sine is a, b and c, quad d, e and f, up to bounce with B, C and D. */
+const CURVES = ["sine", "quad", "cubic", "quart", "quint", "expo", "circ", "back", "elastic", "bounce"] as const;
+const LETTERS = "abcdefghijklmnopqrstuvwxyzABCD";
+/** What MLT wants before the = of a keyframe. */
+const MARKS = new Map<string, string>([["linear", ""], ["hold", "|"], ["smooth", "~"], ...CURVES.flatMap((c, i) => ["In", "Out", "InOut"].map((d, k): [string, string] => [c + d, LETTERS[3 * i + k]!]))]);
 
 const num = (x: number): string => String(x);
 const rectText = (r: Rect, opacity = 1): string => [...r, opacity].map(short).join(" ");
 const isKeys = <T>(v: T | Keys<T>): v is Keys<T> => Array.isArray(v) && Array.isArray(v[0]);
 
 function keyed<T>(value: Keys<T>, text: (v: T) => string, clip: ClipSpan): string {
-  return value.map(([s, v]) => `${clip.toFrames(s)}=${text(v)}`).join(";");
+  return value.map(([s, v, easing = "linear"]) => {
+    const mark = MARKS.get(easing);
+    if (mark === undefined) throw new MeltorError(`unknown easing "${easing}" of the keyframe at ${s} s. There are: ${[...MARKS.keys()].join(", ")}`);
+    return `${clip.toFrames(s)}${mark}=${text(v)}`;
+  }).join(";");
 }
 
 /** Any other MLT filter: its service name and its properties. */
@@ -71,6 +88,12 @@ export function liftGammaGain({ lift = 0, gamma = 1, gain = 1 }: { lift?: Rgb; g
   };
   return { service: "movit.lift_gamma_gain", props: { ...rgb("lift", lift), ...rgb("gamma", gamma), ...rgb("gain", gain) } };
 }
+
+/**
+ * A look from a 3D colour table, a .cube file of up to 129 points a side. It gets the colours of the video as they are: Rec.709,
+ * or HLG in an HLG video, so a table made for SDR doesn't fit one that is HLG. A relative path starts at the video file.
+ */
+export const lut = (path: string): Filter => ({ service: "avfilter.lut3d", props: { "av.file": path, "av.interp": "tetrahedral" } });
 
 /** 0 is grey, 1 changes nothing. */
 export const saturation = (value: number): Filter => ({ service: "movit.saturation", props: { saturation: value.toFixed(4) } });

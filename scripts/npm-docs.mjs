@@ -4,7 +4,7 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url), to = new URL("packages/meltor/", root), at = "illescasDaniel/meltor";
-const DOCS = ["docs/reference.md", "docs/plugins.md", "docs/example.ts"], shipped = new Set(["README.md", "LICENSE", ...DOCS]);
+const DOCS = ["docs/reference.md", "docs/plugins.md", "docs/craft.md", "docs/example.ts"], shipped = new Set(["README.md", "LICENSE", ...DOCS]);
 
 /** Where a link in `file` leads from inside the package. Stops when it leads nowhere. */
 function target(file, link) {

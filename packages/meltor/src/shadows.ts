@@ -15,7 +15,7 @@ import { type Element, elements, properties, property, walk } from "./xml.ts";
 const SERVICE = "movit.rounded_shadow";
 const OPAQUE = /^(yuv4|yuvj4|nv12|nv16|nv24|p010|p016|p210|p410|rgb24|bgr24|rgb48|bgr48|gbrp(?!a)|gray)/;
 /** Filters that may come before the rectangle: they leave an opaque layer opaque. */
-const KEEP_OPAQUE = new Set(["crop", "movit.lift_gamma_gain", "movit.saturation"]);
+const KEEP_OPAQUE = new Set(["crop", "movit.lift_gamma_gain", "movit.saturation", "movit.lut3d"]);
 
 type Props = Record<string, string>;
 export interface Picture { width: number; height: number; pix_fmt?: string; sample_aspect_ratio?: string; tags?: Props; side_data_list?: { rotation?: number }[] }
@@ -45,8 +45,8 @@ async function reason(producer: Props, before: Props[], crop: Props, shadow: Pro
   if (!rect) return "an animated, relative or translucent rectangle";
   if (last?.["mlt_service"] !== "movit.rect" || String(fixedRect(last["rect"])) !== String(rect)) return "no movit.rect with the same rectangle right before it";
   if (before.slice(0, -1).some((f) => !KEEP_OPAQUE.has(f["mlt_service"] ?? ""))) return "another filter before the rectangle";
-  if (!/^(avformat.*|qimage|pixbuf)$/.test(producer["mlt_service"] ?? "")) return "a source that is not a media file";
-  const path = producer["resource"] ?? "", info = await probe(isAbsolute(path) ? path : join(root, path));
+  if (!/^(avformat.*|timewarp|qimage|pixbuf)$/.test(producer["mlt_service"] ?? "")) return "a source that is not a media file";
+  const path = producer["warp_resource"] ?? producer["resource"] ?? "", info = await probe(isAbsolute(path) ? path : join(root, path));
   if (!info) return "a source ffprobe can't read";
   if (!OPAQUE.test(info.pix_fmt ?? "") || on(info.tags?.["alpha_mode"])) return "a source with transparency";
   if (!["1:1", "0:1", "N/A"].includes(info.sample_aspect_ratio ?? "1:1") || info.tags?.["rotate"] || info.side_data_list?.some((s) => s.rotation)) return "a rotated source or non-square pixels";
