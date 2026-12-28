@@ -118,8 +118,8 @@ function checkPlace(out: string): void {
 type Log = (line: string) => void;
 
 /** Stops on errors in a project; shows its warnings. */
-export async function checkProject(engine: Engine, mlt: string, log: Log): Promise<void> {
-  const { errors, warnings } = await validate(mlt, engine);
+export async function checkProject(engine: Engine, mlt: string, log: Log, options?: Parameters<typeof validate>[2]): Promise<void> {
+  const { errors, warnings } = await validate(mlt, engine, options);
   for (const w of warnings) log(`warning: ${w}`);
   if (errors.length) throw new MeltorError(`${basename(mlt)} has errors:\n${errors.map((e) => `  ${e}`).join("\n")}`);
 }
@@ -263,8 +263,8 @@ export class Run {
     return to;
   }
 
-  async #validate(mlt: string): Promise<void> {
-    await checkProject(this.engine, mlt, this.log);
+  async #validate(mlt: string, options?: Parameters<typeof checkProject>[3]): Promise<void> {
+    await checkProject(this.engine, mlt, this.log, options);
   }
 
   /** List what would run and check everything that can be checked without a render. */
@@ -290,7 +290,7 @@ export class Run {
       const project = await timeline.build({ lock: this.#gpu, dry: true });
       const mlt = await this.#write(project, join(this.work, `${this.name}.check.mlt`));
       const warn = (w: string) => { report.warnings.push(w.replace(/^warning: /, "")); this.log(w); };
-      await checkProject(this.engine, mlt, warn);
+      await checkProject(this.engine, mlt, warn, { files: "none" }); // clips are not all made yet
       (await svgTextWarnings((await readProject(mlt)).root, this.work)).forEach(warn);
       await rm(mlt);
       report.timeline = { seconds: project.toSeconds(project.length), frames: project.length, exact: !guessed, clips: timeline.shown.map(({ start, end, ...s }) => ({ ...s, start: project.toSeconds(start), end: project.toSeconds(end) })) };
@@ -396,7 +396,7 @@ export class Run {
     }
     const mlt = await this.#write(project, join(this.work, `${this.name}.sound.mlt`));
     try {
-      await this.#validate(mlt);
+      await this.#validate(mlt, { files: "heard" });
       return await use(mlt, await withRange(mlt, this.#o.render ?? {}, this.#o.range, this.log), async () => parseXml((await timeline.build({ lock: this.#gpu, dry: "names" })).toXml()));
     } finally { await rm(mlt, { force: true }); }
   }

@@ -1,17 +1,19 @@
 /** HDR10 metadata, the SDR table, light levels, and checks of finished files. */
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { type Engine, findEngine } from "../src/engine.ts";
 import { addMetadata, av1MetadataTypes, defaultLut, finishAv1, frameLight, hevcSeiTypes, insertObus, lightLevel, lutSize, metadataBoxes, metadataObus, parseMetadata, pqToNits } from "../src/hdr10.ts";
 import { convert, countFrames, probe } from "../src/media.ts";
-import { must } from "../src/process.ts";
+import { exec, must } from "../src/process.ts";
 import { checkDtd, checkValue, parseDtd } from "../src/validate.ts";
-import { findIn, soundSource, verify } from "../src/verify.ts";
+import { compare, findIn, soundSource, verify } from "../src/verify.ts";
 import { parseXml } from "../src/xml.ts";
 
 let engine: Engine | undefined, dir = "";
@@ -43,6 +45,7 @@ test("metadata: values, boxes and the encoder's text", () => {
   assert.deepEqual(Array.from({ length: 8 }, (_, i) => b.readUInt16BE(8 + i * 2)), [13250, 34500, 7500, 3000, 34000, 16000, 15635, 16450]);
   assert.deepEqual([b.readUInt32BE(24), b.readUInt32BE(28), b.readUInt16BE(40), b.readUInt16BE(42)], [10000000, 50, 788, 98]);
   assert.throws(() => parseMetadata("1000,400"), /PEAK,MAXCLL,MAXFALL/);
+  assert.throws(() => parseMetadata("1000,0,0"), /MaxCLL 0 .*expected 1 <= MaxCLL/);
   const o = metadataObus(m), display = 3 + 4 + 1 + 3;
   assert.deepEqual([...o.subarray(0, 8)], [0x2a, 6, 1, 788 >> 8, 788 & 255, 0, 98, 0x80]);
   assert.deepEqual([...o.subarray(8, 11), o.at(-1)], [0x2a, 26, 2, 0x80]);
@@ -98,6 +101,26 @@ test("an SDR file passes as SDR, and a missing sound is a problem", { skip }, as
   assert.match((await verify(engine!, f, { transfer: "hlg" })).problems.join("; "), /color_primaries is/);
 });
 
+test("a file is compared with its project: size, frame rate, frames and colours", { skip }, async () => {
+  const sdr = ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=1,format=yuv420p10le", "-f", "lavfi", "-i", "sine=d=1", "-c:a", "libopus", "-c:v", "libsvtav1", "-preset", "12"], tags = ["-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"];
+  const file = await make("as-planned.mp4", sdr), hlg = await make("hlg.mp4", [...sdr.slice(0, 3), `${sdr[3]},setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv`, ...sdr.slice(4), ...tags]);
+  const project = { width: 320, height: 180, fps: 30, frames: 30, hlg: false }, problems = async (f: string, p: object, more = {}) => (await verify(engine!, f, { project: { ...project, ...p }, ...more })).problems;
+  assert.deepEqual([await problems(file, {}), await problems(hlg, { hlg: true })], [[], []]);
+  assert.deepEqual(await problems(file, { width: 640, height: 360 }), ["the picture is 320x180, not 640x360 as in the project"]);
+  assert.deepEqual(await problems(file, { fps: 60, frames: 60 }), ["the picture has 30 fps, not 60 as in the project", "30 frames, not 60"]);
+  assert.deepEqual(await problems(file, { fps: 30000 / 1001 }), ["the picture has 30 fps, not 29.97 as in the project"]);
+  assert.deepEqual(await problems(file, { hlg: true }), ["the picture is SDR, but the project is HLG"]);
+  assert.deepEqual(await problems(hlg, {}), ["the picture is HLG, but the project is SDR"]);
+  assert.deepEqual((await verify(engine!, hlg, { transfer: "sdr" })).problems, ["the picture is HLG, not SDR"]);
+});
+
+test("10 bits are 10 bits, and sound that starts late is a warning", { skip }, async () => {
+  const input = ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=1", "-f", "lavfi", "-i", "sine=d=1"];
+  assert.deepEqual((await verify(engine!, await make("eight.mkv", [...input, "-c:v", "ffv1", "-pix_fmt", "yuv410p"]))).problems, ["the picture is yuv410p, not 10-bit"]);
+  const good = await make("on-time.mkv", [...input, "-c:v", "ffv1", "-pix_fmt", "yuv420p10le"]), late = await make("too-late.mkv", ["-i", good, "-itsoffset", "0.5", "-i", good, "-map", "0:v", "-map", "1:a", "-c", "copy"]);
+  assert.deepEqual([(await verify(engine!, good)).warnings, (await verify(engine!, late)).warnings], [[], ["the sound starts 0.50 s after the picture"]]);
+});
+
 test("sound is found where it comes from", { skip }, async () => {
   const src = await make("noise.wav", ["-f", "lavfi", "-i", "anoisesrc=d=40:seed=7:r=48000"]), cut = await make("cut.wav", ["-ss", "31.25", "-i", src, "-t", "4"]);
   const { time, likeness } = await soundSource(engine!, src, cut, 1);
@@ -105,6 +128,50 @@ test("sound is found where it comes from", { skip }, async () => {
   assert.ok(likeness > 0.99, String(likeness));
   const x = Float32Array.from({ length: 200000 }, (_, i) => Math.sin(i * i)); // crosses the blocks the search works in
   for (const at of [0, 65000, 198000]) assert.equal(findIn(x, x.slice(at, at + 2000)).lag, at);
+});
+
+test("sound that is not in the source is an error, and places that are as good are named", { skip }, async () => {
+  const noise = (name: string, seed: number) => make(name, ["-f", "lavfi", "-i", `anoisesrc=d=6:seed=${seed}:r=48000`]), src = await noise("one.wav", 1), other = await noise("other.wav", 2);
+  await assert.rejects(soundSource(engine!, src, other, 1), /is not in .*one\.wav: the most similar place, at .* s, has a likeness of only 0\.0/);
+  const loop = await make("loop.wav", ["-stream_loop", "2", "-i", src]), cut = await make("loop-cut.wav", ["-ss", "7", "-i", loop, "-t", "3"]);
+  const first = await soundSource(engine!, loop, cut, 0), near = await soundSource(engine!, loop, cut, 0, 2, 13.1);
+  assert.deepEqual([first.others.length, near.time, near.others], [2, 13, [7, 1]]);
+  // Louder than the part that is looked for, but not like it.
+  const x = Float32Array.from({ length: 60000 }, (_, i) => Math.sin(i * i) * (i < 30000 ? 1 : 0.01));
+  assert.deepEqual(findIn(x, x.slice(40000, 42000)), { lag: 40000, likeness: findIn(x, x.slice(40000, 42000)).likeness, others: [] });
+  const silent = await make("silent.mp4", ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=1", "-c:v", "libsvtav1", "-preset", "12"]);
+  for (const [a, b, at, why] of [[src, silent, 0, /silent\.mp4 has no sound/], [silent, src, 0, /silent\.mp4 has no sound/], [src, src, -1, /starts at 0/], [src, src, 9, /ends before 9 s/], [cut, src, 0, /is not in|is shorter/]] as const) await assert.rejects(soundSource(engine!, a, b, at), why);
+});
+
+test("the command says what it found, and its exit code too", { skip }, async () => {
+  const run = async (...args: string[]) => { const r = await exec(process.execPath, [fileURLToPath(new URL("../src/cli.ts", import.meta.url)), ...args], { cwd: dir }); return [r.code, `${r.stdout}${r.stderr}`] as const; };
+  await make("tone.wav", ["-f", "lavfi", "-i", "sine=f=440:d=9"]); await make("tone-cut.wav", ["-f", "lavfi", "-i", "sine=f=440:d=3"]); await make("noise-cut.wav", ["-f", "lavfi", "-i", "anoisesrc=d=3:seed=5"]);
+  const tone = await run("sync", "tone.wav", "tone-cut.wav", "0", "--expect", "5"), lost = await run("sync", "tone.wav", "noise-cut.wav", "0");
+  assert.deepEqual([tone[0], lost[0]], [0, 1]);
+  assert.match(tone[1], /0 s in the file is 5\.0000 s in the source .*: OK\nwarning: it is as much like \d+ other places/);
+  assert.match(lost[1], /is not in tone\.wav/);
+  await writeFile(join(dir, "hlg.mlt"), '<mlt><profile width="640" height="360" frame_rate_num="30" frame_rate_den="1" colorspace="2020"/><producer id="p"><property name="length">30</property><property name="resource">red</property></producer><tractor out="29"><property name="shotcut:colorTransfer">arib-std-b67</property><track producer="p"/></tractor></mlt>');
+  await make("small.mkv", ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=1", "-f", "lavfi", "-i", "sine=d=1", "-c:v", "ffv1", "-pix_fmt", "yuv420p10le"]);
+  const wrong = await run("verify", "small.mkv", "--project", "hlg.mlt", "--no-look");
+  assert.equal(wrong[0], 1);
+  assert.match(wrong[1], /PROBLEM: the picture is 320x180, not 640x360 as in the project\nPROBLEM: the picture is SDR, but the project is HLG/);
+});
+
+test("pictures side by side: other shapes fit in, and there is always a new picture or an error", { skip }, async () => {
+  const wide = await make("wide.mp4", ["-f", "lavfi", "-i", "color=white:s=320x180:r=30:d=1", "-c:v", "libsvtav1", "-preset", "12"]), tall = await make("tall.mkv", ["-f", "lavfi", "-i", "color=white:s=180x320:r=30:d=2", "-c:v", "ffv1"]);
+  const squeezed = await make("squeezed.mkv", ["-f", "lavfi", "-i", "color=white:s=240x180:r=30:d=2,setsar=4/3", "-c:v", "ffv1"]), photo = await make("photo.jpg", ["-i", wide, "-frames:v", "1"]), sound = await make("only-sound.wav", ["-f", "lavfi", "-i", "sine=d=1"]);
+  const out = join(dir, "side.png"), size = async () => { const v = (await probe(engine!, out)).video!; return [v.width, v.height]; };
+  await compare(engine!, [wide, tall, squeezed, photo], 0.5, out);
+  assert.deepEqual(await size(), [3840, 540]);
+  const { stdout } = await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-i", out, "-vf", "crop=3840:1:0:270,format=gray", "-f", "rawvideo", "-"]), white = [0, 1, 2, 3].map((i) => stdout.subarray(i * 960, (i + 1) * 960).filter((x) => x > 200).length);
+  assert.ok(white.every((x, i) => Math.abs(x - [960, 304, 960, 960][i]!) <= 2), String(white));
+  await compare(engine!, [squeezed], 1.99, out); // inside the last picture
+  assert.deepEqual(await size(), [960, 540]);
+  await rm(out);
+  await assert.rejects(compare(engine!, [tall, wide], 1.5, out), /wide\.mp4 has no picture at 1\.5 s: it ends at 1 s/);
+  await assert.rejects(compare(engine!, [sound], 0, out), /only-sound\.wav has no picture/);
+  await assert.rejects(compare(engine!, [wide], -1, out), /starts at 0/);
+  assert.equal(existsSync(out), false);
 });
 
 test("sound is found to the millisecond in every kind of file, at any second", { skip }, async () => {

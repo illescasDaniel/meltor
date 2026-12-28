@@ -137,7 +137,7 @@ A clip with another `speed` keeps its pitch. FFmpeg writes its sound first (`ate
 
 `meltor sound` mixes only the sound and writes no video. It prints the gain a render would apply, the peak after it, whether the limiter would act, and the loudest moments, at least a second apart. It needs no graphics card, and scenes don't have to be rendered: plugin clips with a picture have no sound. Sound clips of plugins are made if they are missing. Meltor only asks a scene that isn't rendered for its length, like `--check`. If only a render can tell that (a terminal recording without a `duration`), render it first.
 
-`--replace-sound` copies the picture of a finished render, with its HDR metadata and SDR table, and gives it new sound: seconds or minutes instead of a whole render. It writes a new file of the same kind (`.mkv` or `.mp4`), never the old one. It stops when the picture would be another one now: another scene, file, filter, place or time, also when the length is the same. A new spoken sentence does that when [pictures follow it](#pictures-that-follow-a-voice). Then render the video again; finished clips are used again. Meltor knows this from a short hash that a render writes into its file (the comment of an MP4, the tag `MELTOR_PICTURE` of an MKV). A file from Meltor 0.2.6 or older has none, so there it can only compare the number of frames, and says so. A render of a `--range` needs the same `--range` here.
+`--replace-sound` copies the picture of a finished render, with its HDR metadata and SDR table, and gives it new sound: seconds or minutes instead of a whole render. It writes a new file of the same kind (`.mkv` or `.mp4`), never the old one. It stops when the picture would be another one now: another scene, file, filter, place or time, also when the length is the same. A new spoken sentence does that when [pictures follow it](#pictures-that-follow-a-voice). Then render the video again; finished clips are used again. Meltor knows this from a short hash that a render writes into its file (the comment of an MP4, the tag `MELTOR_PICTURE` of an MKV). The hash has the size of each media file and up to 3 MB of it, so a change of the same size in the middle of a larger file goes unnoticed. A file from Meltor 0.2.6 or older has none, so there it can only compare the number of frames, and says so. A render of a `--range` needs the same `--range` here.
 
 ### Projects and finished files
 
@@ -148,9 +148,29 @@ meltor sync cam.mov video.mkv 65 --expect 67    # is the sound where it should b
 meltor compare 65 look.png old.mkv video.mkv    # two files side by side, tone-mapped
 ```
 
+Before a project is rendered, and with `--check`, Meltor looks for what melt would leave out without a word: missing files, unknown filters and properties, a transition to a track that isn't there, a project that contains itself. A missing file that nothing on the timeline uses is a warning. A project without a `<profile>` is PAL with 25 fps, and one without an `out` is as long as its longest track, as in melt.
+
+Projects are SDR, or HLG with BT.2020. Meltor refuses BT.2020 without HLG and projects in PQ: in Shotcut, choose BT.2020 and HLG in a custom video mode, and `--preset youtube` then makes HDR10.
+
+melty is built without some of the filters of Shotcut, and `--check` names them and says what to use instead, if there is something. These can't be rendered:
+
+| | Can't be rendered |
+|---|---|
+| Text | Text: Simple (use Text: Rich), Subtitle Burn In, Timer |
+| Place and shape | Size, Position & Rotate (use Size & Position with GPU effects), Corner Pin, Stabilize, Motion Tracker, Lens Correction and the 360° filters |
+| Colour | Color Grading, White Balance, Saturation and Vignette without GPU effects, Gradient Map, HSL Primaries, HSL Range, Invert Colors, Levels, Sepia Tone, Threshold, Posterize |
+| Blur and noise | Glow, Sharpen and the older blurs without GPU effects, and Reduce Noise: Wavelet, Smart Blur, Quantization and HQDN3D |
+| Transparency | Chroma Key, Key Spill, Alpha Channel, Alpha Strobe, Blend Mode without GPU effects, and the masks Simple Shape, From File and Draw |
+| Effects | Old Film, Sketch, Halftone, Mosaic, Glitch, Wave, Fisheye, Distort, Outline, Spot Remover, Audio Dance Visualization, and all others of frei0r |
+| Sound | all of LADSPA, such as Equalizer, Compressor, Reverb, Delay, High Pass and Low Pass; Pitch (with melty v0.3.1 and older), VST plugins, and Normalize, because Meltor sets the loudness of the whole video |
+
 Both `meltor verify` and every render look through the whole picture and warn about what is often a mistake: black for a second or longer, or for a moment between two clips, the same picture for three seconds or longer, and more than three flashes a second on a quarter of the picture (the limit of ITU-R BT.1702; it is a check of the brightness, not a certificate). All of it can be meant, so it is never an error. It takes about as long as decoding the video; `--no-look` leaves it out.
 
-`meltor verify` also finds a file whose sound is stored more than a second away from its picture. Such a file has everything in it, but players go silent.
+`meltor verify` also finds a file whose sound is stored more than a second away from its picture. Such a file has everything in it, but players go silent. Sound that starts more than 0.1 seconds after the picture is a warning. With `--project`, the size, frame rate, number of frames and colours have to be those of the project; a video from an HLG project can be HLG or HDR10.
+
+`meltor sync` compares 2 seconds of sound, at any volume. The likeness is 1 for the same sound, and stays above 0.8 after Opus, noise reduction, a limiter or quieter music. Below 0.3 the sound is not in the source, which is an error. In a loop or a steady tone several places are as good: it says so, and `--expect` chooses the closest one.
+
+`meltor compare` gives all files the shape of the first one, with black around the others. A photo works too. A moment after the end of a file is an error.
 
 The same as functions from `"@danielxir96/meltor"`: `render`, `validate`, `verify`, `soundSource` (`meltor sync`), `compare`, `measureSound` (`meltor sound`), `replaceSound`, `loudness`, `interleaving` and `look`.
 

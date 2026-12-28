@@ -13,7 +13,7 @@ const VERSION = 1;
 const TAG = "MELTOR_PICTURE", COMMENT = "meltor picture ";
 /** Decided by the sound, or about the project and not its picture. */
 const LEFT_OUT = /^(shotcut:|_|set\.test_audio$|audio_index$|astream$|xml_retain$|mlt_service$|length$|a_track$|b_track$)/;
-/** The name of a file that Meltor made says what is in it (clips.ts); it can be gone. The number at the end is a length, which the timeline has too. */
+/** The name of a file that Meltor made says what is in it (clips.ts); it can be gone. The number at the end is a length, which the timeline has too. Other files can have such a name as well: `made`. */
 const MADE = /^(.+-[0-9a-f]{16})(-\d+)?\.(mp4|mov)$/;
 
 /** Pictures that can change without a change here: they depend on fonts, on other files, or on a whole folder. */
@@ -31,12 +31,12 @@ interface Reader {
  * them, not by their name, and large ones also by their time.
  */
 async function reader(engine: Engine, root: Element, folder: string, exact: boolean): Promise<Reader> {
-  const all = [...walk(root)], byId = new Map(all.filter((e) => e.attrs["id"]).map((e) => [e.attrs["id"], e])), sound = await soundServices(engine), base = resolve(folder, root.attrs["root"] || ".");
+  const all = [...walk(root)], byId = new Map(all.filter((e) => e.attrs["id"]).map((e) => [e.attrs["id"], e])), sound = await soundServices(engine), base = root.attrs["root"] ? resolve(root.attrs["root"]) : resolve(folder);
   const files = new Map<string, Promise<string | undefined>>(), file = (p: string) => { let f = files.get(p); if (!f) files.set(p, f = content(resolve(base, p), exact)); return f; };
   /** A path counts as what is in the file. Some services write something before it, such as the speed: "2:clip.mp4". */
   const value = async (v: string): Promise<string> => {
-    const made = exact ? null : MADE.exec(basename(v));
-    if (made) return made[1]!;
+    const name = exact ? null : MADE.exec(basename(v));
+    if (name && await made(resolve(base, v))) return name[1]!;
     for (const path of [v, v.slice(v.indexOf(":") + 1)]) if (path && path.length < 4096 && !path.includes("\0")) { const c = await file(path); if (c) return v.slice(0, v.length - path.length) + c; }
     return v;
   };
@@ -49,7 +49,7 @@ async function reader(engine: Engine, root: Element, folder: string, exact: bool
   };
   const isSound = (e: Element) => sound.has(`${e.tag} ${properties(e)["mlt_service"]}`);
   /** What a project can also have, but no one here knows how to describe. */
-  const unknown = (e: Element, seen: { open: boolean }, ...known: string[]) => { if (elements(e).some((c) => c.tag !== "property" && c.tag !== "filter" && !known.includes(c.tag))) seen.open = true; };
+  const unknown = (e: Element, seen: { open: boolean }, ...known: string[]) => { if (elements(e).some((c) => c.tag !== "property" && c.tag !== "filter" && !known.includes(c.tag) && !(c.tag === "properties" && LEFT_OUT.test(c.attrs["name"] ?? "")))) seen.open = true; };
   const filters = async (e: Element, seen: { open: boolean }): Promise<unknown[]> => { const out = []; for (const f of elements(e, "filter")) if (!isSound(f)) out.push([await service(f, seen), f.attrs["in"], f.attrs["out"]]); return out; };
   /** `span`: the part of the timeline that counts, only for the timeline itself and its tracks. Undefined: nothing of this track is in it. */
   const describe = async (e: Element | undefined, seen: { open: boolean }, span?: Span): Promise<unknown> => {
@@ -79,8 +79,9 @@ async function reader(engine: Engine, root: Element, folder: string, exact: bool
     // Tracks that are only heard, or have nothing in the span, are left out, and the others are counted again.
     const shown: { i: number; track: unknown }[] = [];
     for (const [i, t] of elements(e, "track").entries()) {
-      const track = t.attrs["hide"] === "video" || t.attrs["hide"] === "both" ? undefined : await describe(byId.get(t.attrs["producer"]), seen, span);
-      if (track !== undefined) shown.push({ i, track });
+      const { hide, in: a, out: b } = t.attrs, from = Number(a ?? 0); // a dissolve has cuts as tracks
+      const track = hide === "video" || hide === "both" ? undefined : await describe(byId.get(t.attrs["producer"]), seen, span && [span[0] + from, span[1] + from]);
+      if (track !== undefined) shown.push({ i, track: a === undefined && b === undefined ? track : [track, a, b] });
     }
     const number = new Map(shown.map(({ i }, n) => [String(i), n])), joins: unknown[] = [];
     for (const t of elements(e, "transition")) {
@@ -133,6 +134,10 @@ async function readServices(engine: Engine): Promise<Set<string>> {
   }));
   return found;
 }
+
+/** Did Meltor make this file with such a name? Then its record is next to it, or it is gone: a project isn't rendered without its other files. */
+const made = async (path: string): Promise<boolean> =>
+  await readFile(path.replace(/\.\w+$/, ".json"), "utf8").then((t) => t.includes('"inputs"'), () => false) || !await stat(path).then(() => true, () => false);
 
 /** The size and up to 3 MB of a file: enough to notice another one, also in footage of many GB. `exact`: of larger ones also the time. */
 async function content(path: string, exact: boolean): Promise<string | undefined> {

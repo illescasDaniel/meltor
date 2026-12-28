@@ -32,7 +32,7 @@ export interface HdrMetadata { peak: number; maxCll: number; maxFall: number }
 
 export function checkMetadata(m: HdrMetadata): HdrMetadata {
   if (!(m.peak >= 1 && m.peak <= 10000)) throw new MeltorError(`mastering peak ${m.peak} is not 1-10000 nits`);
-  if (!(m.maxFall >= 0 && m.maxFall <= m.maxCll && m.maxCll <= 10000)) throw new MeltorError(`MaxCLL ${m.maxCll} and MaxFALL ${m.maxFall}: expected 0 <= MaxFALL <= MaxCLL <= 10000`);
+  if (!(m.maxCll >= 1 && m.maxFall >= 0 && m.maxFall <= m.maxCll && m.maxCll <= 10000)) throw new MeltorError(`MaxCLL ${m.maxCll} and MaxFALL ${m.maxFall}: expected 1 <= MaxCLL <= 10000 and 0 <= MaxFALL <= MaxCLL`);
   return m;
 }
 

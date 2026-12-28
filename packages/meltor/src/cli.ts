@@ -124,7 +124,7 @@ async function main(argv: string[]): Promise<number> {
         if (rest.length !== 1) throw new MeltorError("meltor verify <file>");
         const transfer = o.transfer as "hlg" | "pq" | "sdr" | undefined, info = o.project ? (await (await import("./render.ts")).readProject(o.project)).info : undefined;
         if (transfer !== undefined && !["hlg", "pq", "sdr"].includes(transfer)) throw new MeltorError(`--transfer ${transfer}: expected hlg, pq or sdr`);
-        const { found, problems, warnings, look } = await verify(engine, rest[0]!, { look: !o["no-look"], transfer: transfer ?? (info && !info.hlg ? "sdr" : undefined), frames: info?.frames, lut: o["sdr-lut"] !== undefined, metadata: o["hdr-metadata"] !== "none" });
+        const { found, problems, warnings, look } = await verify(engine, rest[0]!, { look: !o["no-look"], transfer, project: info, lut: o["sdr-lut"] !== undefined, metadata: o["hdr-metadata"] !== "none" });
         if (o.json) { result({ ok: !problems.length, found, problems, warnings, ...(look ? { look } : {}) }); return problems.length ? 1 : 0; }
         for (const f of found) log(f);
         for (const w of warnings) log(`warning: ${w}`);
@@ -134,8 +134,9 @@ async function main(argv: string[]): Promise<number> {
       }
       if (first === "sync") {
         if (rest.length !== 3) throw new MeltorError("meltor sync <source> <file> <seconds> [--expect <seconds>]");
-        const at = number("seconds", rest[2]!), { time, likeness } = await soundSource(engine, rest[0]!, rest[1]!, at), expect = optional("expect"), off = expect === undefined ? 0 : (time - expect) * 1000;
+        const at = number("seconds", rest[2]!), expect = optional("expect"), { time, likeness, others } = await soundSource(engine, rest[0]!, rest[1]!, at, undefined, expect), off = expect === undefined ? 0 : (time - expect) * 1000;
         log(`${at} s in the file is ${time.toFixed(4)} s in the source (likeness ${likeness.toFixed(3)})${expect === undefined ? "" : `, ${off >= 0 ? "+" : ""}${off.toFixed(1)} ms: ${Math.abs(off) < 5 ? "OK" : "OUT OF SYNC"}`}`);
+        if (others.length) log(`warning: it is as much like ${others.length} other place${others.length > 1 ? "s" : ""}, such as ${others[0]!.toFixed(4)} s${expect === undefined ? ". --expect chooses the closest one" : "; this is the closest one to --expect"}`);
         return Math.abs(off) < 5 ? 0 : 1;
       }
       if (rest.length < 3) throw new MeltorError("meltor compare <seconds> <out.png> <file...>");
@@ -186,7 +187,7 @@ async function main(argv: string[]): Promise<number> {
       const file = path.resolve(input), work = o.work ? path.resolve(o.work) : path.join(path.dirname(file), ".meltor");
       checkInput(file);
       const warnings: string[] = [], warn = (w: string) => { warnings.push(w.replace(/^warning: /, "")); log(w); };
-      await checkProject(engine, file, warn);
+      await checkProject(engine, file, warn, sound || old !== undefined ? { files: "heard" } : {});
       if (o.check) await withRange(file, options.render, options.range, warn);
       if (o.check) { if (o.json) result({ warnings }); else log("no errors"); return 0; }
       if (sound) { print(await measureSound(engine, file, await withRange(file, options.render, options.range, log), work)); return 0; }
