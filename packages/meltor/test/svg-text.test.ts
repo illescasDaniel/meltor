@@ -85,7 +85,7 @@ test("the engine draws letters, not boxes", { skip: noFonts }, async (t) => {
   const width = async (file: string, name: string, use: string | undefined): Promise<number> => {
     const png = join(dir, "out", `${name}.png`), log = await open(join(dir, "out", `${name}.log`), "w");
     try {
-      const melt = startMelt(engine, ["-profile", "atsc_720p_25", `qimage:${file}`, "out=0", "-consumer", `avformat:${png}`, "f=image2", "vcodec=png", "update=1", "an=1", "real_time=-1"], { log: log.fd, decoderThreads: 1, fonts: use });
+      const melt = startMelt(engine, ["-profile", "atsc_720p_25", `qimage:${file}`, "out=0", "-consumer", `avformat:${png}`, "f=image2", "vcodec=png", "update=1", "an=1", "real_time=-1"], { log: log.fd, cwd: dir, decoderThreads: 1, fonts: use });
       await new Promise((done, fail) => { melt.on("close", done); melt.on("error", fail); });
     } finally { await log.close(); }
     const { stdout } = await exec(engine.ffmpeg, ["-v", "error", "-i", png, "-vf", "format=gray", "-f", "rawvideo", "-"]);

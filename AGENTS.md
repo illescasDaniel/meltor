@@ -7,7 +7,7 @@ A code-only video editor: a TypeScript library plus the `meltor` command. Read [
 - `packages/meltor/src/`
   - `video.ts` what users write → `timeline.ts` seconds, sources, colour → `project.ts` the `.mlt` in frames (`filters.ts`, `xml.ts`).
   - `clip.ts` the plugin interface; `clips.ts` change detection, rendering and checking clips; `media.ts` ffprobe/ffmpeg work and colour conversion.
-  - `render.ts` the final render: copies for melt, pieces, the watchdog; `mix.ts` the mix, gain, peak limit, Opus and mux, for the render and for `sound.ts` (`meltor sound`, `--replace-sound`); `melt.ts` starting melt and its memory; `shadows.ts` shadows on the GPU; `cuts.ts` clips that are used twice, as in the dissolves of Shotcut; `svg-text.ts` fonts for text in SVG files; `pq.ts` HDR10 straight from melt; `hdr10.ts` light level, metadata, the SDR table; `validate.ts` checks a project; `verify.ts` checks a file.
+  - `render.ts` the final render: copies for melt, pieces, the watchdog; `mix.ts` the mix, gain, peak limit, Opus and mux, for the render and for `sound.ts` (`meltor sound`, `--replace-sound`); `melt.ts` starting melt and its memory; `background.ts` black below what is transparent; `links.ts` plain names for melt; `shadows.ts` shadows on the GPU; `cuts.ts` clips that are used twice, as in the dissolves of Shotcut; `svg-text.ts` fonts for text in SVG files; `pq.ts` HDR10 straight from melt; `hdr10.ts` light level, metadata, the SDR table; `validate.ts` checks a project; `verify.ts` checks a file.
   - `run.ts` what the command does with a video file; `cli.ts` its options; `setup.ts`/`engine.ts` the fixed engine and browser; `docs.ts` what `meltor docs` prints; `download.ts` asking and downloading, for the setup of plugins; `lock.ts` the GPU lock and the lock of a work folder.
   - `browser/` shared by the plugins that draw scenes (`@danielxir96/meltor/browser`): bundling, Chrome over its debugging pipe, the graphics-card check, `SceneFile`, `memory.ts` (nothing drawn with too little graphics memory is kept).
 - `packages/meltor-plugin-{remotion,threejs,vhs}/` one function each.
@@ -39,7 +39,7 @@ npm run meltor -- examples/demo/video.ts --check
 - `meltor docs` prints `docs/reference.md`, `docs/plugins.md` and `docs/example.ts` with the types from `dist/*.d.ts`, so a comment on a public type is documentation. A new option of a video file or a new filter also goes into `docs/reference.md`, and a changed `--help` into its last section: `docs.test.ts` fails otherwise.
 - `work/` and `docs/brief.md` are git-ignored: private footage and paths stay there. Never commit camera takes, voices or absolute paths. Tests and examples use generated media.
 - A change of the render keeps the decoded frames bit-identical, unless it is meant to change the picture. Compare them with a render of the version before it.
-- The engine is [melty](https://github.com/illescasDaniel/melty), Daniel's optimised fork of melt. Projects stay compatible with Shotcut: what only melty can do goes into the copy that is rendered (`shadows.ts`, `svg-text.ts`, `extendHeld` in `render.ts`), not into the `.mlt`.
+- The engine is [melty](https://github.com/illescasDaniel/melty), Daniel's optimised fork of melt. Projects stay compatible with Shotcut: what only melty can do goes into the copy that is rendered (`background.ts`, `links.ts`, `shadows.ts`, `svg-text.ts`, `extendHeld` in `render.ts`), not into the `.mlt`.
 - MLT, movit and melty are GPL: run them as programs, never copy their code or files here.
 - On npm the core is `@danielxir96/meltor` (npm refuses `meltor`: too close to `multer`). The project, repository, command and plugins keep the short name.
 
@@ -62,6 +62,9 @@ npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a c
 
 - `0.mlt_image_format=yuv420p10` is required: without it movit turns BT.2020 into Rec.709 primaries. Never set `colorspace=2020` on the consumer.
 - Before melty v0.3.0, melt goes on printing frames after an NVENC error and never ends, so the watchdog reads its log. `--engine` can be an older one.
+- Shotcut's lowest track isn't put onto its background, so a fade there doesn't darken. The copy puts every layer onto the background instead; where that is blank MLT passes over it, and the frame is bit-identical.
+- melt reads `?`, `%` and `=` in the name of a project as part of an address or a property, and `%d` in the name of a picture as a number to fill in. Give it paths from `links.ts`, and FFmpeg images with `input()` in `media.ts`.
+- `-ss 0` before a JPG of more than 2 KB gives no picture: leave it out when it is 0.
 - `autoclose` on every playlist of the copy that is rendered, never in the project itself (it breaks Shotcut).
 - MLT's `mlt-xml.dtd` has a mistake (`<!ELEMENT properties property >`), which `parseDtd` accepts.
 - Mux with `-max_interleave_delta 0` and with sound that is encoded already (`mux` in `mix.ts`). Without it, copying an attachment (`-map 0:t`) writes all the sound behind the picture: players go silent, while loudness and length are right. ffprobe hides it in an MP4 unless it gets `-interleaved_read 0`.
@@ -82,5 +85,5 @@ npm run meltor -- site/film/video.ts --overwrite && site/encode.sh   # after a c
 ## Colour, the part that is easy to break
 
 - An HLG video: every layer must reach movit as BT.2020 HLG YUV, or as RGBA (PNG in a `.mov`) with Rec.709 primaries when it has transparency (`MOVIT_ALPHA` in `media.ts` says why).
-- An image read by MLT itself (`qimage`) at the bottom switches the whole frame to Rec.709 primaries, while the file still says BT.2020. So in HLG videos images become one-frame clips; an SVG file is drawn as a PNG first (`drawSvg` in `svg-text.ts`). A transparent clip (RGBA) does the same where nothing is below it.
+- An image read by MLT itself (`qimage`) at the bottom switches the whole frame to Rec.709 primaries, while the file still says BT.2020. So in HLG videos images become one-frame clips; an SVG file is drawn as a PNG first (`drawSvg` in `svg-text.ts`). A transparent clip (RGBA) does the same where nothing is below it, so there the rendered copy has a black clip below (`background.ts`), which is HLG YUV itself, and exactly neutral.
 - A producer must end on its source's last frame (`sourceFrames`): before melty v0.2.1, a render piece that starts on a held frame after the end is white or crashes melt, and `--engine` can be an older one.

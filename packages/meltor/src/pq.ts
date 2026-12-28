@@ -59,7 +59,8 @@ export async function pqEngine(engine: Engine, dir: string): Promise<Engine> {
   return new Engine(dir);
 }
 
-const SOUND = new Set(["volume", "rnnoise", "mix", DELAY]);
+/** Filters and transitions that only change the sound. */
+export const SOUND = new Set(["volume", "rnnoise", "mix", DELAY]);
 /** CPU filters that take the picture as RGBA. */
 const RGBA = new Set(["qtcrop", "dropshadow", "crop"]);
 

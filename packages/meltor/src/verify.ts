@@ -9,8 +9,8 @@ import { createInterface } from "node:readline";
 import type { Engine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { LUT_MIME, lutSize, PQ_CODECS, streamMetadata, topBoxes } from "./hdr10.ts";
-import { describeLook, type Look, look } from "./look.ts";
-import { probe, soundFrom } from "./media.ts";
+import { describeLook, type Look, look, type Stretch, within } from "./look.ts";
+import { input, probe, soundFrom } from "./media.ts";
 import { pictureOf } from "./picture.ts";
 import { exec, isStopping, lastLines, must, start } from "./process.ts";
 import type { ProjectInfo } from "./render.ts";
@@ -30,7 +30,7 @@ interface Stream {
   side_data_list?: { side_data_type: string; rotation?: number; max_luminance?: string; max_content?: number; max_average?: number }[];
 }
 const read = async (engine: Engine, file: string): Promise<{ streams?: Stream[]; format?: { format_name?: string; duration?: string; tags?: Record<string, string> } }> =>
-  JSON.parse((await must(`reading ${file}`, engine.ffprobe, ["-v", "error", "-count_packets", "-show_streams", "-show_format", "-of", "json", file])).stdout.toString()) as Awaited<ReturnType<typeof read>>;
+  JSON.parse((await must(`reading ${file}`, engine.ffprobe, ["-v", "error", "-count_packets", "-show_streams", "-show_format", "-of", "json", ...input(file)])).stdout.toString()) as Awaited<ReturnType<typeof read>>;
 const streams = async (engine: Engine, file: string): Promise<Stream[]> => (await read(engine, file)).streams ?? [];
 
 export interface Expected {
@@ -44,6 +44,8 @@ export interface Expected {
   metadata?: boolean | undefined;
   /** Also look through the picture for black, still and flashing parts, which decodes all of it. Default false. */
   look?: boolean | undefined;
+  /** Where clips fade from or to nothing: black there is no gap. */
+  fades?: readonly Stretch[] | undefined;
 }
 
 const transferOf = (v: Stream): Transfer => (v.color_transfer === TRANSFERS.pq.tag ? "pq" : v.color_transfer === TRANSFERS.hlg.tag ? "hlg" : "sdr");
@@ -122,6 +124,7 @@ export async function verify(engine: Engine, file: string, expected: Expected = 
   let seen: Look | undefined;
   if (expected.look) try {
     seen = await look(engine, file, fps || 30, v.color_transfer ?? "");
+    seen.gaps = seen.gaps.filter((s) => !within(s, expected.fades ?? []));
     warnings.push(...describeLook(seen));
   } catch (e) { // a finished render is not thrown away for it
     if (isStopping()) throw e;
@@ -345,7 +348,7 @@ export async function compare(engine: Engine, files: readonly string[], at: numb
       // FFmpeg starts with the first picture after a moment, so inside the last one it finds none and says nothing.
       for (const from of photo ? [undefined] : at < length ? [at, Math.max(0, at - 1 / (rateOf(v) || 30))] : [at]) {
         if (await stat(png).then(() => true, () => false)) break;
-        await must(`reading ${f}`, engine.ffmpeg, ["-v", "error", "-nostdin", "-y", ...(from === undefined ? [] : ["-ss", String(from)]), "-i", f, "-map", "0:v:0",
+        await must(`reading ${f}`, engine.ffmpeg, ["-v", "error", "-nostdin", "-y", ...(from === undefined ? [] : ["-ss", String(from)]), ...input(f), "-map", "0:v:0",
           "-vf", `${hdr}${box},drawtext=text='${name}':fontcolor=white:fontsize=22:box=1:boxcolor=black`, "-frames:v", "1", "-update", "1", png]);
       }
       if (!await stat(png).then(() => true, () => false)) throw new MeltorError(`${f} has no picture at ${at} s${length ? `: it ends at ${short(length)} s` : ""}`);

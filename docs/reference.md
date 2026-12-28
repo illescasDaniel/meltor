@@ -4,7 +4,7 @@ How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor 
 
 ## Describe a video
 
-`video(settings, build)` takes the format: `size` ("4k", "1440p", "1080p", "720p" or `[width, height]`), `fps` (60, 59.94, 30..., or a pair of whole numbers such as `[60000, 1001]`), `color` ("sdr" or "hlg") and a `title`. Without them it is 1080p, 60 fps and SDR. All times are seconds. The start and the end of a clip are rounded to whole frames, so clips of half a second at 25 fps have 12 or 13 frames, and a long row of them stays in time.
+`video(settings, build)` takes the format: `size` ("4k", "1440p", "1080p", "720p" or `[width, height]`), `fps` (60, 59.94, 30..., or a pair of whole numbers such as `[60000, 1001]`), `color` ("sdr" or "hlg") and a `title`. Without them it is 1080p, 60 fps and SDR. All times are seconds. What nothing covers is black, also behind a layer that fades or is transparent. The start and the end of a clip are rounded to whole frames, so clips of half a second at 25 fps have 12 or 13 frames, and a long row of them stays in time.
 
 | In `build(v)` | |
 |---|---|
@@ -19,17 +19,19 @@ How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor 
 | Option of `add` | Default | |
 |---|---|---|
 | `start` | after the clip before | second on the timeline |
-| `duration` | the whole source | an image needs one |
+| `duration` | the whole source | an image needs one. A file whose sound is longer than its picture ends with the picture on a video track, and with the sound on an audio track |
 | `from` | 0 | first second taken from the source |
 | `speed` | 1 | 2 is twice as fast, 0.5 half as fast; 0.1 to 20, for media files. `duration` counts on the timeline, `from` in the source. The sound keeps its pitch, and slow motion shows pictures more than once |
 | `rect` | fit the frame | `[x, y, width, height]` in pixels |
-| `fade` | none | of the picture: seconds, or `{ in, out }` |
+| `fade` | none | of the picture: seconds, or `{ in, out }`. In a clip that is too short for both, both get shorter |
 | `volume` | 0 | dB |
 | `audio` | on | off by itself for a file that a voice or audio track uses |
 | `filters` | none | see [Filters](#filters) |
 | `duck` | none | lower this sound while someone speaks: see [Music under a voice](#music-under-a-voice) |
 | `hold` | false | stay on the last frame when the source is too short; its sound ends there. Without it, a clip more than two frames too long is an error |
 | `color` | "auto" | `"as-is"`: no colour conversion |
+
+Of a file with several sound tracks, the first one is used. A file that ends in the middle, such as a download that was stopped, gets a warning: its last part may stand still and be silent. Meltor sees that only in Matroska and WebM.
 
 A cut of `v.voice` has a `path`, a `duration`, and like a clip `from` and `start`. The `path` can also be a plugin's sound clip: it needs no `duration` and gets no noise reduction. The options are for the whole voice:
 
@@ -48,16 +50,16 @@ They come from `import { filters } from "@danielxir96/meltor"` and go into the o
 
 | Filter | |
 |---|---|
-| `rect([x, y, width, height], { opacity, distort })` | size and position; also with keyframes |
+| `rect([x, y, width, height], { opacity, distort })` | size and position, also with keyframes; `opacity` is one number for the whole clip |
 | `opacity(value)` | 0 to 1; also with keyframes |
-| `fade(in, out)` | through transparency, in seconds |
-| `crop({ left, right, top, bottom })` | pixels of the source |
-| `roundedCorners([x, y, width, height], radius)` | right after `rect`, with the same rectangle |
-| `dropShadow({ color, radius, x, y })` | `color` is `#AARRGGBB` |
+| `fade(in, out)` | through transparency, in seconds; like the option `fade` |
+| `crop({ left, right, top, bottom })` | pixels of the source, as it is shown. Something has to be left |
+| `roundedCorners([x, y, width, height], radius)` | `radius` in pixels, at most half of the shorter side. Right after `rect`, with the same rectangle. Up to version 0.2.7 the corners had half the radius: halve the number to keep that look |
+| `dropShadow({ color, radius, x, y })` | `color` is `#AARRGGBB` or `#RRGGBB` |
 | `liftGammaGain({ lift, gamma, gain })` | a number or `[r, g, b]` each |
 | `saturation(value)` | 1 changes nothing |
 | `lut(path)` | a look from a 3D colour table: a `.cube` file, looked up like FFmpeg's `lut3d=interp=tetrahedral`. In an HLG video the table gets HLG |
-| `graphicsWhite()` | the white of sRGB images in an HLG video. Images get it by themselves, unless they are `"as-is"` |
+| `graphicsWhite()` | the white of sRGB images in an HLG video. Images get it by themselves, unless they are `"as-is"`. In an SDR video it does nothing |
 | `volume(dB)` | also with keyframes |
 | `denoise(mix)` | for a voice, 0 to 1. Its sound comes 20 to 40 ms late, depending on the frame rate, which `v.voice` makes up for |
 | `custom(service, properties)` | any other MLT filter |
@@ -71,6 +73,8 @@ v.track("small").add("cam.mov", { start: 10, duration: 5, filters: [
 ```
 
 It is `"linear"` without one. `"hold"` jumps at the next keyframe, and `"smooth"` draws a curve through all of them. The others are a name with `In` (starts slowly), `Out` (ends slowly) or `InOut`: `sine`, `quad`, `cubic`, `quart`, `quint`, `expo` and `circ`, from soft to strong, `back` (goes a little too far), `elastic` and `bounce`. For something that arrives, `cubicOut` looks natural; for something that leaves, `cubicIn`.
+
+Keyframes can lie outside the clip, which then shows its part of the movement. Before the start of the clip that goes only with `"linear"` and `"hold"`; with another easing it is an error. Of two keyframes on one frame the later one counts.
 
 ### Music under a voice
 

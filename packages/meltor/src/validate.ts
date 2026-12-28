@@ -10,6 +10,7 @@ import { parse } from "yaml";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
 import { exec } from "./process.ts";
+import { input } from "./media.ts";
 import { DELAY } from "./project.ts";
 import { isMedia, readProject } from "./render.ts";
 import { short } from "./time.ts";
@@ -167,7 +168,7 @@ async function pastTheEnd(engine: Engine, root: Element, folder: string, shown: 
     if (!name || Number.isNaN(out) || properties(source)["length"] !== undefined || !/^(avformat)?$/.test(properties(source)["mlt_service"] ?? "")) continue;
     const path = resolve(folder, root.attrs["root"] ?? "", name);
     if (!ends.has(path)) {
-      const r = await exec(engine.ffprobe, ["-v", "error", "-show_entries", "format=format_name,duration", "-of", "json", path]);
+      const r = await exec(engine.ffprobe, ["-v", "error", "-show_entries", "format=format_name,duration", "-of", "json", ...input(path)]);
       const { format_name: format = "", duration } = r.code ? {} : (JSON.parse(r.stdout.toString()) as { format?: { format_name?: string; duration?: string } }).format ?? {};
       ends.set(path, duration === undefined || /image2|_pipe/.test(format) ? Infinity : Math.round(Number(duration) * fps));
     }

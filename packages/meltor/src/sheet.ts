@@ -2,6 +2,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Engine } from "./engine.ts";
+import { input } from "./media.ts";
 import { must } from "./process.ts";
 import { short } from "./time.ts";
 import type { Shown } from "./timeline.ts";
@@ -42,7 +43,7 @@ export async function sheets(engine: Engine, pictures: readonly { file: string; 
       return `[${i}:v]scale=${WIDTH}:-2,setsar=1,pad=iw+8:ih+36:4:4:color=0x202020${labels ? `,drawtext=textfile=label-${at + i}.txt:expansion=none:fontcolor=white:fontsize=17:x=8:y=h-25` : ""}[c${i}]`;
     }));
     const place = part.map((_, i) => `${Array.from({ length: i % COLUMNS }, () => "w0").join("+") || "0"}_${Array.from({ length: Math.floor(i / COLUMNS) }, () => "h0").join("+") || "0"}`).join("|");
-    await must("the contact sheet", engine.ffmpeg, ["-v", "error", "-nostdin", "-y", ...part.flatMap((p) => ["-i", p.file]), "-filter_complex",
+    await must("the contact sheet", engine.ffmpeg, ["-v", "error", "-nostdin", "-y", ...part.flatMap((p) => input(p.file)), "-filter_complex",
       `${cells.join(";")};${part.map((_, i) => `[c${i}]`).join("")}${part.length > 1 ? `xstack=inputs=${part.length}:layout=${place}:fill=0x202020` : "null"}[out]`, "-map", "[out]", "-frames:v", "1", "-update", "1", to], { cwd: dir });
     files.push(to);
   }

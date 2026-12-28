@@ -13,12 +13,15 @@ import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { type FileHandle, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
+import { blackBelow, fadesOf } from "./background.ts";
 import type { Engine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { addMetadata, CHECK_FRAMES, checkHdr10, encodeArgs, finishAv1, type HdrMetadata, LUT_MIME, LUT_NAME, LUT_SIZE, measure, MULTIPASS, parseMetadata, PQ_CODECS, readLut } from "./hdr10.ts";
 import { ownSources } from "./cuts.ts";
 import { countFrames, probe, MAXRATE } from "./media.ts";
 import { hasGpuLut, lutsToGpu } from "./lut.ts";
+import { plain, withLinks } from "./links.ts";
+import type { Stretch } from "./look.ts";
 import { autoJobs, bytes, endSlice, lowMemory, memorySlice, startMelt } from "./melt.ts";
 import { describeLevels, encodeSound, levels, mixedFrames, mux, planSound, type SoundPlan, startMix } from "./mix.ts";
 import { pictureId, pictureTag } from "./picture.ts";
@@ -26,7 +29,7 @@ import { choosePieces, encodeKey, PieceStore } from "./pieces.ts";
 import { pqEngine, pqInOnePass } from "./pq.ts";
 import { isStopping, lastLines, must } from "./process.ts";
 import { Project } from "./project.ts";
-import { hasGpuShadows, shadowsToGpu } from "./shadows.ts";
+import { ffprobe, hasGpuShadows, shadowsToGpu } from "./shadows.ts";
 import { stretchSound } from "./speed.ts";
 import { svgFonts } from "./svg-text.ts";
 import { roundEven, short } from "./time.ts";
@@ -460,7 +463,7 @@ async function picture(engine: Engine, job: PictureJob, log: Log): Promise<void>
   await store.open();
   const { used, missing } = choosePieces(plan.reuse ? await store.current() : [], [first, first + frames - 1], GOP);
   const spans = missing.flatMap(([from, to]) => planSpan(from, to, jobs, roundEven(CHUNK_SECONDS * info.fps)));
-  const run = (memory: { slice?: string | undefined; memoryMax?: string }) => (p: Piece, fd: number) => startMelt(engine, pictureArgs(mlt, p.out, encode, info.hlg, p.span), { log: fd, decoderThreads: plan.decoderThreads, fonts, ...memory });
+  const run = (memory: { slice?: string | undefined; memoryMax?: string }) => (p: Piece, fd: number) => startMelt(engine, pictureArgs(mlt, p.out, encode, info.hlg, p.span), { log: fd, cwd: work, decoderThreads: plan.decoderThreads, fonts, ...memory });
   const count = (f: string) => (existsSync(f) ? countFrames(engine, f) : Promise.resolve(-1));
   if (!used.length && spans.length === 1) {
     await rm(out, { force: true });
@@ -514,7 +517,7 @@ const tryHdr10 = (engine: Engine, pq: Engine | undefined, encode: Encode): Promi
   await writeFile(mlt, p.toXml());
   const fd = await open(log, "w");
   try {
-    const melt = startMelt(pq, pictureArgs(mlt, raw, encode, true), { log: fd.fd, decoderThreads: 1 }), code = await new Promise<number>((done) => { melt.on("close", (c) => done(c ?? 1)); melt.on("error", () => done(1)); });
+    const melt = startMelt(pq, pictureArgs(mlt, raw, encode, true), { log: fd.fd, cwd: dir, decoderThreads: 1 }), code = await new Promise<number>((done) => { melt.on("close", (c) => done(c ?? 1)); melt.on("error", () => done(1)); });
     if (code) throw new MeltorError(`melt ended with ${code}:\n${lastLines((await readFile(log, "latin1")).replace(/\r/g, "\n"), 5)}`);
   } finally { await fd.close(); }
   await finishAv1(engine, raw, out, "30/1", md);
@@ -532,11 +535,11 @@ async function attachLut(plan: Plan, work: string, log: Log): Promise<string[]> 
 }
 
 /** Render `mlt` to `out`, which must not exist. `work` holds the logs and the files in between. */
-export async function render(engine: Engine, mlt: string, out: string, settings: RenderSettings, work: string, log: Log): Promise<Plan & { total: number; info: ProjectInfo }> {
+export async function render(engine: Engine, mlt: string, out: string, settings: RenderSettings, work: string, log: Log): Promise<Plan & { total: number; info: ProjectInfo; fades: Stretch[] }> {
   if (existsSync(out)) throw new MeltorError(`${out} exists already`);
   const { root, info } = await readProject(mlt), plan = planRender(settings, out, info.hlg), frames = windowFrames(plan.frames, info);
   if (plan.lut) await readLut(plan.lut);
-  const folder = dirname(resolve(mlt)), name = basename(mlt, ".mlt");
+  const folder = dirname(resolve(mlt)), name = plain(basename(mlt, ".mlt"));
   await mkdir(work, { recursive: true });
   log(`rendering ${frames} frames (${short(frames / info.fps)} s), ${info.hlg ? (plan.pq ? "HLG to HDR10" : "HLG") : "SDR"}`);
   const made = pictureTag(out, await pictureId(engine, root, folder, plan.frames)); // before the render: a file may change while it runs
@@ -545,13 +548,15 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   await rm(stretched, { recursive: true, force: true });
   await mkdir(stretched);
   await stretchSound(engine, sounds, folder, stretched, mixedFrames(plan.frames, info.fps));
-  await writeFile(soundMlt, formatXml(sounds));
+  await writeFile(soundMlt, formatXml(await withLinks(sounds, folder, work, "links-sound")));
   const copy = renderCopy(root, folder, true);
   ownSources(copy);
   if (extendHeld(copy, engine.holdsFrames) && !engine.holdsFrames) log("warning: this engine is older than melty v0.2.1: keyframes stop where a clip's source ends, also in stills of clips that are not rendered");
   await lutsToGpu(copy, folder, hasGpuLut(engine), log);
-  if (hasGpuShadows(engine)) await shadowsToGpu(copy, engine, log);
+  const look = ffprobe(engine);
+  if (hasGpuShadows(engine)) await shadowsToGpu(copy, engine, log, look);
   const fonts = await svgFonts(copy, folder, join(work, "svg"), log);
+  await blackBelow(copy, engine, folder, work, info, look);
   let twice: string | undefined, melty = engine;
   if (plan.pq) {
     twice = plan.vcodec === "av1_nvenc" ? pqInOnePass(copy) : plan.vcodec;
@@ -559,7 +564,7 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
     else melty = await pqEngine(engine, join(work, "pq-engine"));
     await tryHdr10(engine, twice ? undefined : melty, plan);
   }
-  await writeFile(pictureMlt, formatXml(copy));
+  await writeFile(pictureMlt, formatXml(await withLinks(copy, folder, work, "links")));
   await rm(wav, { force: true });
 
   const t0 = Date.now(), seconds = () => (Date.now() - t0) / 1000, sound = await startMix(engine, soundMlt, wav, join(work, "melt-sound.log"), plan, info.fps);
@@ -585,5 +590,6 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   for (const f of [finished, wav, opus]) await rm(f); // as big as the video; the logs stay
   await rm(stretched, { recursive: true, force: true });
   await rm(join(work, "pq-engine"), { recursive: true, force: true });
-  return { ...plan, total: frames, info };
+  const second = (frame: number) => (frame - (plan.frames?.[0] ?? 0)) / info.fps;
+  return { ...plan, total: frames, info, fades: fadesOf(root).map(([a, b]) => ({ from: second(a), to: second(b + 1) })) };
 }

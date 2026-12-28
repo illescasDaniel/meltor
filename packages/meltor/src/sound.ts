@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
+import { withLinks } from "./links.ts";
 import { describeLevels, encodeSound, type Levels, levels, mixedFrames, mux, planSound, type SoundPlan, type SoundSettings, startMix } from "./mix.ts";
 import { pictureId, pictureTag } from "./picture.ts";
 import { must } from "./process.ts";
@@ -40,7 +41,7 @@ async function withMix<T>(engine: Engine, mlt: string, settings: SoundSettings, 
   const dir = await mkdtemp(join(work, "sound-")), copy = join(dir, "sound.mlt"), wav = join(dir, "sound.wav");
   const sounds = soundCopy(root, dirname(resolve(mlt)));
   await stretchSound(engine, sounds, dirname(resolve(mlt)), dir, mixedFrames(plan.frames, info.fps));
-  await writeFile(copy, formatXml(sounds));
+  await writeFile(copy, formatXml(await withLinks(sounds, dirname(resolve(mlt)), dir, "links")));
   const mix = await startMix(engine, copy, wav, join(dir, "melt-sound.log"), plan, info.fps);
   try { await mix.done(); } catch (e) { await rm(wav, { force: true }); throw e; } finally { await mix.stop(); }
   try { return await use(wav, plan, info, frames); } finally { await rm(dir, { recursive: true, force: true }); }

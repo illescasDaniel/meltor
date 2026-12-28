@@ -53,7 +53,7 @@ export default video({ size: "4k", fps: 60 }, (v) => {
 
   // On top: a title, a picture in the corner, then every shot at once.
   v.track("a").add(remotion("./scenes/title.tsx", fonts), { start: 0.5, duration: 3.5 })
-    .add(head, { start: 28, duration: 4, filters: [f.rect(card), f.roundedCorners(card, 200)] })
+    .add(head, { start: 28, duration: 4, filters: [f.rect(card), f.roundedCorners(card, 100)] })
     .add(melt, { start: 45, from: 5, duration: 3, fade: 0.25, filters: corner() })
     .add(melt, { start: 48, from: 4, duration: 6, filters: tile(0, 0) });
   v.track("b").add(words, { start: 48.5, duration: 5.5, hold: true, filters: tile(1, 0) });
@@ -85,7 +85,7 @@ function tile(column: number, row: number) {
 
 function corner() {
   const at = [2560, 1370, 1120, 630] as const;
-  return [f.rect(at), f.roundedCorners(at, 48), f.dropShadow()];
+  return [f.rect(at), f.roundedCorners(at, 24), f.dropShadow()];
 }
 
 /** The face, on its card in a shot that goes to its place in the wall. */

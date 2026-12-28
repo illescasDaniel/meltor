@@ -23,6 +23,8 @@ import { type Rate, rate, rateAt, short, toSeconds } from "./time.ts";
 
 /** Raise it when Meltor changes how finished clips look (codec, colour): every clip is then rendered again. */
 const RECIPE = 3;
+/** The same for clips of HLG videos: since 4, the transparent ones have their right colours. */
+const HLG_RECIPE = 4;
 /** The same for clips that are only sound. */
 const SOUND_RECIPE = 1;
 const KEEP_DAYS = 14;
@@ -125,7 +127,7 @@ export class Clips {
   async plan(clip: Clip, frames?: number): Promise<Job> {
     const { video, dir } = this.#o, ctx = this.context(clip, frames);
     const files = await named(clip, () => clip.inputs(ctx)), inputs = await this.#hashAll(clip, files.map((f) => resolve(dir, f)));
-    const key = sha(JSON.stringify([RECIPE, clip.recipe ?? clip.plugin, clip.options ?? null, video, Object.entries(inputs).sort()])).slice(0, 16);
+    const key = sha(JSON.stringify([video.color === "hlg" ? HLG_RECIPE : RECIPE, clip.recipe ?? clip.plugin, clip.options ?? null, video, Object.entries(inputs).sort()])).slice(0, 16);
     const job: Job = { clip, frames, key, inputs, file: "", why: "" };
     let done: Record_ | undefined;
     for (const byLength of [false, true]) {
@@ -359,8 +361,8 @@ export class Clips {
   async media(path: string, source: Conversion["source"], from: number, frames: number, lock: () => Promise<Lock>, dry: Dry = false, sound = false, shown = path, speed = 1): Promise<string | undefined> {
     const { engine, log } = this.#o, video = speed === 1 ? this.#o.video : { ...this.#o.video, fps: rateAt(this.#o.video.fps, speed) };
     // The last one: files with sound that were converted before Meltor cut it by its timestamps are converted again.
-    const key = sha(JSON.stringify([RECIPE, await this.#hash(path), source, video, from, frames, ...(sound ? ["sound 2"] : [])])).slice(0, 16);
-    const base = join(this.#dir, `${basename(path).replace(/[^\w.-]+/g, "-")}-${key}`), out = `${base}.mov`, record = `${base}.json`;
+    const key = sha(JSON.stringify([source.alpha && video.color === "hlg" ? HLG_RECIPE : RECIPE, await this.#hash(path), source, video, from, frames, ...(sound ? ["sound 2"] : [])])).slice(0, 16);
+    const base = join(this.#dir, `${basename(path).replace(/[^\w.-]+/g, "-").slice(0, 80)}-${key}`), out = `${base}.mov`, record = `${base}.json`;
     this.#media.add(base);
     const old = await readRecord(record);
     if (old && (await stat(out).then((s) => s.size, () => -1)) === old.size) { await touch(record); return out; }
@@ -369,9 +371,12 @@ export class Clips {
     await lock();
     log(`converting ${relative(this.#o.dir, shown)} (${source.color.toUpperCase()}, ${frames === 1 ? "one frame" : `${short(toSeconds(frames, video.fps))} s`}) for the ${video.color.toUpperCase()} video`);
     const part = `${base}.part.mov`;
-    await convert(engine, path, part, { source, video, part: { from: toSeconds(from, video.fps), frames } });
-    const got = await countFrames(engine, part);
-    if (got < frames - 1) throw new MeltorError(`${path}: only ${got} of ${frames} frames after ${short(toSeconds(from, video.fps))} s`);
+    let got: number;
+    try {
+      await convert(engine, path, part, { source, video, part: { from: toSeconds(from, video.fps), frames } });
+      got = await countFrames(engine, part);
+      if (got < frames - 1) throw new MeltorError(`${path}: only ${Math.max(0, got)} of ${frames} frames after ${short(toSeconds(from, video.fps))} s`);
+    } catch (e) { await rm(part, { force: true }); throw e; }
     await rename(part, out);
     const done: Record_ = { state: "ok", name: basename(path), inputs: {}, output: { ...video, color: video.color }, frames: got, size: (await stat(out)).size };
     await writeFile(record, JSON.stringify(done, null, 1));
