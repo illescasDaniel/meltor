@@ -16,6 +16,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Engine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { addMetadata, CHECK_FRAMES, checkHdr10, encodeArgs, finishAv1, type HdrMetadata, LUT_MIME, LUT_NAME, LUT_SIZE, measure, MULTIPASS, parseMetadata, PQ_CODECS, readLut } from "./hdr10.ts";
+import { ownSources } from "./cuts.ts";
 import { countFrames, probe, MAXRATE } from "./media.ts";
 import { hasGpuLut, lutsToGpu } from "./lut.ts";
 import { autoJobs, bytes, endSlice, lowMemory, memorySlice, startMelt } from "./melt.ts";
@@ -115,18 +116,62 @@ export interface ProjectInfo {
   fps: number;
   /** The same as a fraction, such as 60000/1001. */
   rate: string;
+  width: number;
+  height: number;
 }
 
+/** What melt takes for a project without a <profile>: MLT's dv_pal. */
+const NO_PROFILE = {
+  description: "DV/DVD PAL", width: "720", height: "576", progressive: "0", sample_aspect_num: "16", sample_aspect_den: "15",
+  display_aspect_num: "4", display_aspect_den: "3", frame_rate_num: "25", frame_rate_den: "1", colorspace: "601",
+};
+
+/** A project with its times in frames, its profile and an absolute `root`, as melt takes them. */
 export async function readProject(mlt: string): Promise<{ root: Element; info: ProjectInfo }> {
   if (!existsSync(mlt)) throw new MeltorError(`${mlt} does not exist`);
-  const root = parseXml(await readFile(mlt, "utf8"), mlt), tractor = [...walk(root)].filter((e) => e.tag === "tractor").at(-1), profile = elements(root, "profile")[0];
+  const root = parseXml(await readFile(mlt, "utf8"), mlt), tractor = [...walk(root)].filter((e) => e.tag === "tractor").at(-1);
   if (!tractor) throw new MeltorError(`${mlt}: no timeline (<tractor>) in it`);
-  const num = Number(profile?.attrs["frame_rate_num"] ?? 60), den = Number(profile?.attrs["frame_rate_den"] ?? 1);
+  if (root.attrs["profile"]) throw new MeltorError(`${mlt}: the profile "${root.attrs["profile"]}" is only a name. Write its size and frame rate in a <profile> element`);
+  if (root.attrs["root"]) root.attrs["root"] = resolve(root.attrs["root"]); // a relative one starts at the current folder
+  let profile = elements(root, "profile")[0];
+  if (!profile) root.children.unshift(profile = element("profile", { ...NO_PROFILE }));
+  const [num, den, width, height] = ["frame_rate_num", "frame_rate_den", "width", "height"].map((k) => Number(profile.attrs[k])) as [number, number, number, number];
+  if (!(num > 0 && den > 0)) throw new MeltorError(`${mlt}: the <profile> has no frame rate (frame_rate_num and frame_rate_den)`);
   countInFrames(root, num / den, mlt);
-  return { root, info: {
-    frames: Number(tractor.attrs["out"]) + 1, hlg: properties(tractor)["shotcut:colorTransfer"] === "arib-std-b67",
-    fps: num / den, rate: `${num}/${den}`,
-  } };
+  const longest = playtimes(root).get(tractor), out = position(tractor.attrs["out"]), frames = out === undefined ? longest : Math.min(out + 1, longest ?? Infinity);
+  if (frames === undefined) throw new MeltorError(`${mlt}: the length of the timeline is not known. Give its <tractor> an out="…", its last frame`);
+  if (!(frames > 0)) throw new MeltorError(`${mlt}: the timeline is empty`);
+  return { root, info: { frames, hlg: properties(tractor)["shotcut:colorTransfer"] === "arib-std-b67", fps: num / den, rate: `${num}/${den}`, width, height } };
+}
+
+const position = (v: string | undefined): number | undefined => (v === undefined || !Number.isFinite(Number(v)) ? undefined : Number(v));
+
+/**
+ * How many frames melt plays of the sources, playlists and tractors of a project; undefined where only the file can tell, or
+ * where something is written in a way that isn't read here. A tractor is as long as its longest track, whatever its `out`
+ * says, and a clip can't go past the `length` of its source. Everything stands before what refers to it.
+ */
+export function playtimes(root: Element): Map<Element, number | undefined> {
+  const byId = new Map<string | undefined, Element>(), lengths = new Map<Element, number | undefined>(), found = new Map<Element, number | undefined>();
+  const cut = (e: Element, length: number | undefined): number | undefined => {
+    const out = position(e.attrs["out"]), last = length === undefined ? out : out === undefined || out < 0 || out >= length ? Math.max(0, length - 1) : out;
+    return last === undefined ? undefined : Math.abs(last - Math.min(position(e.attrs["in"]) ?? 0, length === undefined ? Infinity : Math.max(0, length - 1))) + 1;
+  };
+  const refer = (e: Element, whole: boolean): number | undefined => {
+    const of = byId.get(e.attrs["producer"]);
+    return of && (whole ? found.get(of) : cut(e, lengths.get(of)));
+  };
+  for (const e of elements(root)) {
+    const kids = elements(e).filter((c) => c.tag !== "property" && c.tag !== "properties" && c.tag !== "filter" && c.tag !== "transition");
+    let length: number | undefined;
+    if (e.tag === "producer" || e.tag === "chain") length = position(properties(e)["length"]);
+    else if (e.tag === "playlist") length = kids.reduce<number | undefined>((n, c) => { const m = c.tag === "blank" ? position(c.attrs["length"]) : c.tag === "entry" ? refer(c, false) : undefined; return n === undefined || m === undefined ? undefined : n + m; }, 0);
+    else if (e.tag === "tractor") length = kids.reduce<number | undefined>((n, c) => { const m = c.tag === "track" ? refer(c, c.attrs["in"] === undefined && c.attrs["out"] === undefined) : undefined; return n === undefined || m === undefined ? undefined : Math.max(n, m); }, 0);
+    byId.set(e.attrs["id"], e);
+    lengths.set(e, length);
+    found.set(e, e.tag === "producer" || e.tag === "chain" ? cut(e, length) : length);
+  }
+  return found;
 }
 
 /**
@@ -479,6 +524,7 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   await stretchSound(engine, sounds, folder, stretched, plan.frames);
   await writeFile(soundMlt, formatXml(sounds));
   const copy = renderCopy(root, folder, true);
+  ownSources(copy);
   if (extendHeld(copy, engine.holdsFrames) && !engine.holdsFrames) log("warning: this engine is older than melty v0.2.1: keyframes stop where a clip's source ends, also in stills of clips that are not rendered");
   await lutsToGpu(copy, folder, hasGpuLut(engine), log);
   if (hasGpuShadows(engine)) await shadowsToGpu(copy, engine, log);

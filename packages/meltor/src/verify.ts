@@ -2,7 +2,7 @@
  * Checks on a finished file that the project can't tell: HDR tags and metadata, the attached SDR table, the number of
  * frames, the sound's length, loudness and place in the file, whether sound is where it should be, and the look next to other files.
  */
-import { mkdtemp, open, readFile, rename, rm } from "node:fs/promises";
+import { mkdtemp, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -10,22 +10,26 @@ import type { Engine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { LUT_MIME, lutSize, PQ_CODECS, streamMetadata, topBoxes } from "./hdr10.ts";
 import { describeLook, type Look, look } from "./look.ts";
-import { soundFrom } from "./media.ts";
+import { probe, soundFrom } from "./media.ts";
 import { pictureOf } from "./picture.ts";
 import { exec, isStopping, lastLines, must, start } from "./process.ts";
+import type { ProjectInfo } from "./render.ts";
+import { short } from "./time.ts";
 
 export type Transfer = "sdr" | "hlg" | "pq";
 const MASTERING = "Mastering display metadata";
+/** Seconds that the sound may start after the picture. */
+const MAX_LATE = 0.1;
 /** Seconds that picture and sound may be apart in a file. */
 const MAX_GAP = 1;
 const TRANSFERS = { hlg: { tag: "arib-std-b67", code: 18 }, pq: { tag: "smpte2084", code: 16 } } as const;
 
 interface Stream {
   index: number; codec_type: string; codec_name?: string; pix_fmt?: string; width?: number; height?: number; nb_read_packets?: string;
-  avg_frame_rate?: string; color_primaries?: string; color_transfer?: string; color_space?: string; tags?: Record<string, string>;
-  side_data_list?: { side_data_type: string; max_luminance?: string; max_content?: number; max_average?: number }[];
+  avg_frame_rate?: string; start_time?: string; duration?: string; sample_aspect_ratio?: string; color_primaries?: string; color_transfer?: string; color_space?: string; tags?: Record<string, string>;
+  side_data_list?: { side_data_type: string; rotation?: number; max_luminance?: string; max_content?: number; max_average?: number }[];
 }
-const read = async (engine: Engine, file: string): Promise<{ streams?: Stream[]; format?: { tags?: Record<string, string> } }> =>
+const read = async (engine: Engine, file: string): Promise<{ streams?: Stream[]; format?: { format_name?: string; duration?: string; tags?: Record<string, string> } }> =>
   JSON.parse((await must(`reading ${file}`, engine.ffprobe, ["-v", "error", "-count_packets", "-show_streams", "-show_format", "-of", "json", file])).stdout.toString()) as Awaited<ReturnType<typeof read>>;
 const streams = async (engine: Engine, file: string): Promise<Stream[]> => (await read(engine, file)).streams ?? [];
 
@@ -33,6 +37,8 @@ export interface Expected {
   /** Default: what the file says it is. */
   transfer?: Transfer | undefined;
   frames?: number | undefined;
+  /** The project it was rendered from, for its size, frame rate, number of frames and colours. A video from an HLG project is HLG, or the HDR10 made from it. */
+  project?: Pick<ProjectInfo, "width" | "height" | "fps" | "frames" | "hlg"> | undefined;
   /** HDR10: an attached SDR table, and mastering metadata (expected unless false). */
   lut?: boolean | undefined;
   metadata?: boolean | undefined;
@@ -41,6 +47,8 @@ export interface Expected {
 }
 
 const transferOf = (v: Stream): Transfer => (v.color_transfer === TRANSFERS.pq.tag ? "pq" : v.color_transfer === TRANSFERS.hlg.tag ? "hlg" : "sdr");
+const NAMES = { sdr: "SDR", hlg: "HLG", pq: "HDR10" };
+const rateOf = (v: Stream): number => { const [n, d] = (v.avg_frame_rate ?? "").split("/").map(Number); return n! / (d || 1); };
 const sideData = (v: Stream, type: string) => v.side_data_list?.find((s) => s.side_data_type === type);
 const isTable = (s: Stream): boolean => s.codec_type === "attachment" && s.tags?.["mimetype"] === LUT_MIME;
 
@@ -79,9 +87,13 @@ export async function finish(engine: Engine, out: string, make: (part: string) =
 export async function verify(engine: Engine, file: string, expected: Expected = {}): Promise<{ found: string[]; problems: string[]; warnings: string[]; peak?: number; look?: Look }> {
   const all = await streams(engine, file), v = all.find((s) => s.codec_type === "video"), found: string[] = [], problems: string[] = [];
   if (!v) return { found, problems: ["no video stream"], warnings: [] };
-  const transfer = expected.transfer ?? transferOf(v);
-  found.push(`${v.width}x${v.height} ${v.codec_name}, ${v.nb_read_packets} frames, ${{ sdr: "SDR", hlg: "HLG", pq: "HDR10" }[transfer]}`);
-  if (!v.pix_fmt?.includes("10")) problems.push(`the picture is ${v.pix_fmt}, not 10-bit`);
+  const { project } = expected, is = transferOf(v), transfer = expected.transfer ?? is, frames = expected.frames ?? project?.frames, fps = rateOf(v);
+  found.push(`${v.width}x${v.height} ${v.codec_name}, ${v.nb_read_packets} frames, ${NAMES[is]}`);
+  if (!/10(le|be)?$/.test(v.pix_fmt ?? "")) problems.push(`the picture is ${v.pix_fmt}, not 10-bit`);
+  if (project && (v.width !== project.width || v.height !== project.height)) problems.push(`the picture is ${v.width}x${v.height}, not ${project.width}x${project.height} as in the project`);
+  if (project && fps && Math.abs(fps / project.fps - 1) > 2e-4) problems.push(`the picture has ${short(fps)} fps, not ${short(project.fps)} as in the project`); // 30 and 29.97 are 1e-3 apart
+  if (project && !expected.transfer && (is !== "sdr") !== project.hlg) problems.push(`the picture is ${NAMES[is]}, but the project is ${project.hlg ? "HLG" : "SDR"}`);
+  if (transfer === "sdr" && is !== "sdr") problems.push(`the picture is ${NAMES[is]}, not SDR`);
   if (transfer !== "sdr") {
     const { tag, code } = TRANSFERS[transfer];
     for (const [k, want] of [["color_primaries", "bt2020"], ["color_transfer", tag], ["color_space", "bt2020nc"]] as const) if (v[k] !== want) problems.push(`${k} is ${v[k]}, not ${want}`);
@@ -91,9 +103,10 @@ export async function verify(engine: Engine, file: string, expected: Expected = 
       else if (c.primaries !== 9 || c.transfer !== code || c.matrix !== 9) problems.push(`the colr box says ${c.primaries}/${c.transfer}/${c.matrix}, not 9/${code}/9`);
     }
   }
-  if (expected.frames !== undefined && Number(v.nb_read_packets) !== expected.frames) problems.push(`${v.nb_read_packets} frames, not ${expected.frames}`);
+  if (frames !== undefined && Number(v.nb_read_packets) !== frames) problems.push(`${v.nb_read_packets} frames, not ${frames}`);
   if (transfer === "pq") await checkHdr10(engine, file, all, v, expected, found, problems);
-  const sound = await length(engine, file, "a:0");
+  const sound = await length(engine, file, "a:0"), warnings: string[] = [], late = Number(all.find((s) => s.codec_type === "audio")?.start_time) - Number(v.start_time);
+  if (late > MAX_LATE) warnings.push(`the sound starts ${late.toFixed(2)} s after the picture`);
   let top: number | undefined;
   if (sound === undefined) problems.push("no sound");
   else {
@@ -106,10 +119,9 @@ export async function verify(engine: Engine, file: string, expected: Expected = 
     found.push(`loudness ${lufs.toFixed(1)} LUFS, peak ${peak.toFixed(1)} dBFS`);
     top = peak;
   }
-  const [num, den] = (v.avg_frame_rate ?? "").split("/").map(Number), warnings: string[] = [];
   let seen: Look | undefined;
   if (expected.look) try {
-    seen = await look(engine, file, num! / (den || 1) || 30, v.color_transfer ?? "");
+    seen = await look(engine, file, fps || 30, v.color_transfer ?? "");
     warnings.push(...describeLook(seen));
   } catch (e) { // a finished render is not thrown away for it
     if (isStopping()) throw e;
@@ -217,23 +229,46 @@ async function samples(engine: Engine, file: string, from = 0, seconds?: number)
   return new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + (stdout.length & ~3)));
 }
 
-/** Where in `source` the sound at `at` in the finished file comes from, and how alike they are (1: the same). */
-export async function soundSource(engine: Engine, source: string, file: string, at: number, seconds = 2): Promise<{ time: number; likeness: number }> {
+/** Below this likeness the sound counts as not found. */
+const FOUND = 0.3;
+/** Seconds that can't be heard. */
+const IN_SYNC = 0.005;
+/** Places whose likeness is this close to the best one are as good, as in a loop or a steady tone. */
+const AS_GOOD = 0.02;
+
+/**
+ * Where in `source` the sound at `at` in the finished file comes from, and how alike they are (1: the same). `others`: more places
+ * that are as good. With `expect`, `time` is the one of them that is closest to it. An error if the sound is not in the source.
+ */
+export async function soundSource(engine: Engine, source: string, file: string, at: number, seconds = 2, expect?: number): Promise<{ time: number; likeness: number; others: number[] }> {
+  if (!(at >= 0)) throw new MeltorError(`${at} s: a moment in the file starts at 0`);
+  for (const f of [source, file]) if (!(await probe(engine, f)).audio) throw new MeltorError(`${f} has no sound`);
   const [src, part] = await Promise.all([samples(engine, source), samples(engine, file, at, seconds)]);
+  if (!part.length) throw new MeltorError(`the sound of ${file} ends before ${at} s`);
   if (!part.some((x) => x !== 0)) throw new MeltorError(`${file} is silent at ${at} s`);
-  if (src.length < part.length) throw new MeltorError(`${source} is shorter than ${seconds} s`);
-  const { lag, likeness } = findIn(src, part);
-  return { time: lag / SAMPLE_RATE, likeness };
+  if (src.length < part.length) throw new MeltorError(`${source} is shorter than ${short(part.length / SAMPLE_RATE)} s`);
+  const { lag, likeness, others } = findIn(src, part), places = [lag, ...others].map((x) => x / SAMPLE_RATE);
+  if (likeness < FOUND) throw new MeltorError(`the sound of ${file} at ${at} s is not in ${source}: the most similar place, at ${short(lag / SAMPLE_RATE)} s, has a likeness of only ${likeness.toFixed(2)}`);
+  if (expect !== undefined) places.sort((a, b) => Math.abs(a - expect) - Math.abs(b - expect));
+  return { time: places[0]!, likeness, others: places.filter((x) => Math.abs(x - places[0]!) > IN_SYNC) };
 }
 
-/** The place in `src` with the highest correlation with `part`, in blocks, so that a long recording needs little memory. */
-export function findIn(src: Float32Array, part: Float32Array): { lag: number; likeness: number } {
+/**
+ * The place in `src` that is most like `part`, at any volume (1: the same), and `others` that are as good. In blocks, so that a long recording needs little memory.
+ */
+export function findIn(src: Float32Array, part: Float32Array): { lag: number; likeness: number; others: number[] } {
   let n = 1 << 16;
   while (n < part.length * 4) n *= 2;
   const pr = new Float64Array(n), pi = new Float64Array(n), re = new Float64Array(n), im = new Float64Array(n), step = n - part.length + 1;
   pr.set(part);
   fft(pr, pi);
-  let best = -Infinity, lag = 0;
+  const energy = (x: Float32Array) => x.reduce((s, y) => s + y * y, 0), own = energy(part), silence = part.length * 1e-9; // -90 dBFS
+  const peaks: [lag: number, likeness: number][] = [];
+  let best = -Infinity, lag = 0, before = -Infinity, rising = true;
+  const peak = (at: number, like: number) => {
+    if (like > best) { best = like; lag = at; }
+    if (like >= best - AS_GOOD) peaks.push([at, like]);
+  };
   for (let at = 0; at + part.length <= src.length; at += step) {
     re.fill(0); im.fill(0);
     re.set(src.subarray(at, at + n));
@@ -241,10 +276,17 @@ export function findIn(src: Float32Array, part: Float32Array): { lag: number; li
     // Times the conjugate of the part's transform, and conjugated again: a second forward transform is then the inverse.
     for (let i = 0; i < n; i++) { const a = re[i]!, b = im[i]!; re[i] = a * pr[i]! + b * pi[i]!; im[i] = a * pi[i]! - b * pr[i]!; }
     fft(re, im);
-    for (let k = 0; k < step && at + k + part.length <= src.length; k++) if (re[k]! / n > best) { best = re[k]! / n; lag = at + k; }
+    let here = energy(src.subarray(at, at + part.length));
+    for (let k = at; k < at + step && k + part.length <= src.length; k++) {
+      const like = re[k - at]! / n / Math.sqrt(own * Math.max(here, silence) + 1e-18);
+      if (like < before && rising) peak(k - 1, before);
+      rising = like > before || (like === before && rising);
+      before = like;
+      here += src[k + part.length]! ** 2 - src[k]! ** 2;
+    }
   }
-  const norm = (x: Float32Array) => Math.sqrt(x.reduce((s, y) => s + y * y, 0));
-  return { lag, likeness: best / (norm(part) * norm(src.subarray(lag, lag + part.length)) + 1e-9) };
+  if (rising) peak(src.length - part.length, before);
+  return { lag, likeness: best, others: peaks.filter(([at, like]) => at !== lag && like >= best - AS_GOOD).map(([at]) => at) };
 }
 
 /** In place, for lengths that are a power of two. */
@@ -272,13 +314,40 @@ function fft(re: Float64Array, im: Float64Array): void {
 export const toneMap = (transfer: string): string => `setparams=color_primaries=bt2020:color_trc=${transfer}:colorspace=bt2020nc:range=tv,` +
   "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
 
-/** The same moment of several files side by side, as a PNG; HDR ones tone-mapped. */
+/** Width / height of a picture as players show it: with its pixels' shape, and turned. */
+function shape(v: Stream): number {
+  const [w, h] = (v.sample_aspect_ratio ?? "").split(":").map(Number), wide = (v.width! / v.height!) * (w && h ? w / h : 1);
+  return (v.side_data_list?.find((s) => s.rotation !== undefined)?.rotation ?? 0) % 180 ? 1 / wide : wide;
+}
+
+/**
+ * The same moment of several files side by side, as a PNG; HDR ones tone-mapped. All get the shape of the first file, with black
+ * around a picture of another shape. A photo is the same at every moment.
+ */
 export async function compare(engine: Engine, files: readonly string[], at: number, out: string, width = 960): Promise<void> {
-  const graph = await Promise.all(files.map(async (f, i) => {
-    const v = (await streams(engine, f)).find((s) => s.codec_type === "video"), hdr = v?.color_transfer === "smpte2084" || v?.color_transfer === "arib-std-b67";
-    const name = basename(f).replace(/[\\':%]/g, "_");
-    return `[${i}:v]${hdr ? `${toneMap(v!.color_transfer!)},` : ""}scale=${width}:-2,drawtext=text='${name}':fontcolor=white:fontsize=22:box=1:boxcolor=black[v${i}]`;
-  }));
-  await must("comparing", engine.ffmpeg, ["-v", "error", "-nostdin", "-y", ...files.flatMap((f) => ["-ss", String(at), "-i", f]), "-filter_complex",
-    `${graph.join(";")};${files.map((_, i) => `[v${i}]`).join("")}${files.length > 1 ? `hstack=${files.length}` : "null"}[out]`, "-map", "[out]", "-frames:v", "1", out]);
+  if (!(at >= 0)) throw new MeltorError(`${at} s: a moment in a file starts at 0`);
+  const dir = await mkdtemp(join(tmpdir(), "meltor-")), pictures: string[] = [], part = partOf(out);
+  let box = "";
+  try {
+    for (const f of files) {
+      const { streams: all = [], format } = await read(engine, f), v = all.find((s) => s.codec_type === "video");
+      if (!v) throw new MeltorError(`${f} has no picture`);
+      if (!box) {
+        const w = width, h = Math.max(2, 2 * Math.round(width / shape(v) / 2));
+        box = `scale=w='if(gt(dar,${w / h}),${w},max(2,2*round(${h}*dar/2)))':h='if(gt(dar,${w / h}),max(2,2*round(${w}/dar/2)),${h})',pad=${w}:${h}:-1:-1,setsar=1`;
+      }
+      const photo = /image2|_pipe/.test(format?.format_name ?? ""), length = Number(v.duration ?? format?.duration);
+      const hdr = transferOf(v) !== "sdr" ? `${toneMap(v.color_transfer!)},` : "", png = join(dir, `${pictures.length}.png`), name = basename(f).replace(/[\\':%]/g, "_");
+      // FFmpeg starts with the first picture after a moment, so inside the last one it finds none and says nothing.
+      for (const from of photo ? [undefined] : at < length ? [at, Math.max(0, at - 1 / (rateOf(v) || 30))] : [at]) {
+        if (await stat(png).then(() => true, () => false)) break;
+        await must(`reading ${f}`, engine.ffmpeg, ["-v", "error", "-nostdin", "-y", ...(from === undefined ? [] : ["-ss", String(from)]), "-i", f, "-map", "0:v:0",
+          "-vf", `${hdr}${box},drawtext=text='${name}':fontcolor=white:fontsize=22:box=1:boxcolor=black`, "-frames:v", "1", "-update", "1", png]);
+      }
+      if (!await stat(png).then(() => true, () => false)) throw new MeltorError(`${f} has no picture at ${at} s${length ? `: it ends at ${short(length)} s` : ""}`);
+      pictures.push(png);
+    }
+    await must("comparing", engine.ffmpeg, ["-v", "error", "-nostdin", "-y", ...pictures.flatMap((p) => ["-i", p]), "-filter_complex", pictures.length > 1 ? `hstack=${pictures.length}` : "null", "-frames:v", "1", "-update", "1", part]);
+    await rename(part, out);
+  } finally { for (const f of [dir, part]) await rm(f, { recursive: true, force: true }); }
 }
