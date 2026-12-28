@@ -104,6 +104,11 @@ test("a GIF with one picture is an image; a file without a length, and one that 
   await writeFile(join(dir, "cut.mkv"), whole.subarray(0, whole.length >> 1));
   const { t } = await build((v) => { v.track("a").add("whole.mkv").add("cut.mkv"); });
   assert.deepEqual([t.warnings.length, /^warning: cut\.mkv \(track "a", clip 2\) is not complete/.test(t.warnings[0]!)], [1, true], t.warnings.join("\n"));
+  // Transparent, so it is converted on the CPU, without a graphics card.
+  await ffmpeg(...picture("320x180", 2), "-vf", "format=rgba,colorchannelmixer=aa=0.5", "-c:v", "ffv1", "glass.mkv");
+  const glass = await readFile(join(dir, "glass.mkv"));
+  await writeFile(join(dir, "cut-glass.mkv"), glass.subarray(0, glass.length >> 1));
+  await assert.rejects(build((v) => { v.track("a").add("cut-glass.mkv"); }, "hlg"), /cut-glass\.mkv: only \d+ of 60 frames after 0 s\. If it is not complete or damaged, copy or download it again/);
 });
 
 test("a crop that leaves nothing is an error, also of a file that is shown turned", { skip }, async () => {

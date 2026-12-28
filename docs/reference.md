@@ -4,7 +4,7 @@ How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor 
 
 ## Describe a video
 
-`video(settings, build)` takes the format: `size` ("4k", "1440p", "1080p", "720p" or `[width, height]`), `fps` (60, 59.94, 30..., or a pair of whole numbers such as `[60000, 1001]`), `color` ("sdr" or "hlg") and a `title`. Without them it is 1080p, 60 fps and SDR. All times are seconds. What nothing covers is black, also behind a layer that fades or is transparent. The start and the end of a clip are rounded to whole frames, so clips of half a second at 25 fps have 12 or 13 frames, and a long row of them stays in time.
+`video(settings, build)` takes the format: `size` ("4k", "1440p", "1080p", "720p" or `[width, height]`), `fps` (60, 59.94, 30..., or a pair of whole numbers such as `[60000, 1001]`), `color` ("sdr" or "hlg") and a `title`. Without them it is 1080p, 60 fps and SDR. All times are seconds. What nothing covers is black, also behind a layer that fades or is transparent. The start and the end of a clip and `from` are rounded to whole frames, so clips of half a second at 25 fps have 12 or 13 frames, and a long row of them stays in time.
 
 | In `build(v)` | |
 |---|---|

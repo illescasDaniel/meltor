@@ -382,7 +382,7 @@ export class Clips {
     try {
       await convert(engine, path, part, { source, video, part: { from: toSeconds(from, video.fps), frames } });
       got = await countFrames(engine, part);
-      if (got < frames - 1) throw new MeltorError(`${path}: only ${Math.max(0, got)} of ${frames} frames after ${short(toSeconds(from, video.fps))} s`);
+      if (got < frames - 1) throw new MeltorError(`${path}: only ${Math.max(0, got)} of ${frames} frames after ${short(toSeconds(from, video.fps))} s. If it is not complete or damaged, copy or download it again`);
     } catch (e) { await rm(part, { force: true }); throw e; }
     await rename(part, out);
     const done: Record_ = { state: "ok", name: basename(path), inputs: {}, output: { ...video, color: video.color }, frames: got, size: (await stat(out)).size };
