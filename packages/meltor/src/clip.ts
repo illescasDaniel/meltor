@@ -1,5 +1,6 @@
 /** The plugin interface. A plugin is a function that returns a Clip: something Meltor can render to a video file. */
 import type { Engine } from "./engine.ts";
+import { MeltorError, message } from "./errors.ts";
 import type { Rate } from "./time.ts";
 
 export type Color = "sdr" | "hlg";
@@ -38,6 +39,8 @@ export interface PlanContext {
   engine: Engine;
   /** One of the clip's `sounds`: its length and words, and the finished file. Without `file` it isn't made yet, and the times are a guess. */
   sound(clip: SoundClip): SoundTiming & { file?: string };
+  /** `--stall-seconds`: a scene that gives no sign of life for this long has to end with an error; 0: never. Meltor 0.2.7 and older leave it out. */
+  stallSeconds?: number;
   log(line: string): void;
 }
 
@@ -114,7 +117,12 @@ export interface SoundMaker { make(parts: readonly SoundPart[], ctx: PlanContext
 export const isSoundClip = (x: unknown): x is SoundClip =>
   typeof x === "object" && x !== null && (x as SoundClip).kind === "sound" && typeof (x as SoundClip).maker?.make === "function";
 /** The same for two clips that say the same thing: the build function makes new ones each time it runs. */
-export const soundId = (c: SoundClip): string => JSON.stringify([c.name, c.recipe ?? c.plugin, c.file, c.options ?? null]);
+export const soundId = (c: SoundClip): string => toJson(c, [c.name, c.recipe ?? c.plugin, c.file, c.options ?? null]);
+
+/** JSON of something with the options of a clip in it. */
+export function toJson(clip: ClipSource, value: unknown): string {
+  try { return JSON.stringify(value); } catch (e) { throw new MeltorError(`clip "${clip.name}" (${clip.file}): its options and props must be JSON values: ${message(e).split("\n")[0]}`); }
+}
 
 export const isClip = (x: unknown): x is Clip =>
   typeof x === "object" && x !== null && typeof (x as Clip).render === "function" && typeof (x as Clip).name === "string";

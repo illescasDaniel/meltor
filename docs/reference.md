@@ -235,7 +235,8 @@ Final render
   --memory-max <size>      for all of them together, and for the scenes (default 70 % of the available RAM, at most 20G);
                            at least 1G
   --decoder-threads <n>    per source file (default 2; 0: one per core, faster, more memory)
-  --stall-seconds <n>      run a renderer again that makes no progress for this long (default 180, 0: never)
+  --stall-seconds <n>      run a renderer again that makes no progress for this long, and stop at a scene in the
+                           browser that gives no frame and no answer (default 180, 0: never)
   --retries <n>            how often (default 2)
   --no-look                don't look through the finished picture for black, still and flashing parts, which takes a while
 

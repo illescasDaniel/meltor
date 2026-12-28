@@ -15,6 +15,8 @@ test("the file of words: what is written is read again, and a correction keeps t
   assert.ok(fixed[6]!.start > fixed[5]!.start && Math.abs(fixed[6]!.end - words[5]!.end) < 0.011, "two words share the time of one");
   assert.throws(() => readWords('{"words": [[1, "x"]]}', "talk.words.json"), /talk\.words\.json, word 1/);
   assert.throws(() => readWords("{", "talk.words.json"), /not valid JSON/);
+  assert.deepEqual(readWords(`\uFEFF${file}`, "f"), readWords(file, "f"), "as editors on Windows save it");
+  for (const other of ["null", "[]", "3", "{}"]) assert.throws(() => readWords(other, "talk.words.json"), /talk\.words\.json has no list of "words"/);
 });
 
 test("names: one or more words, with what stands around them", () => {

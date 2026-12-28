@@ -43,6 +43,8 @@ The words of `takes/hello.mov` are in `captions/hello.words.json`, one line for 
 
 Correct a word there and render: only the captions are drawn again, nothing is heard again. A name that is wrong everywhere is shorter in `names`. To listen again, delete the file. Keep the folder in git: with it, another computer doesn't need the speech model.
 
+The file has the name of the recording, so `day1/intro.mov` and `day2/intro.mov` in one video are an error: rename one, or give its `captions()` another `folder`.
+
 `--check` never listens. It says that the captions still have to be rendered.
 
 ## Options
@@ -50,8 +52,8 @@ Correct a word there and render: only the captions are drawn again, nothing is h
 | | |
 |---|---|
 | `style` | `"pop"`: few large words, the spoken one in colour (default in a vertical video). `"box"`: calm lines on a dark plate (default in a wide one). Or an `.html` file of your own |
-| `color`, `size`, `position` | of the spoken word; 1 = the style's size; 0 = top, 1 = bottom. In a vertical video the default stays clear of the buttons and texts of Shorts |
-| `words` | most words on screen at once |
+| `color`, `size`, `position` | of the spoken word; 1 = the style's size, any number above 0; 0 = top, 1 = bottom. In a vertical video the default stays clear of the buttons and texts of Shorts |
+| `words` | most words on screen at once, from 1 |
 | `names` | heard → right |
 | `language` | `en`, `fr`, `de`, `it`, `es`, `pt`, `el`, `nl`, `pl`, `zh`, `ja`, `ko`, `vi` or `ar`. Say it if it isn't English |
 | `srt` | also write the captions to this file, for YouTube |

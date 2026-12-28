@@ -7,13 +7,23 @@ export const STAGE = String.raw`<!doctype html><meta charset="utf-8"><style>html
   const errors = [];
   const host = window.meltorHost = {
     now: 0, pages: [], stage: null, pictures: [/*pictures*/],
+    add(page) { host.pages.push(page); if (hasLeft()) leave(); },
     fail(text, at) { if (errors.length < 5) errors.push(at && !text.includes("    at ") ? text + "\n    at " + at : text); },
   };
   const check = () => { if (errors.length) throw new Error([...new Set(errors)].join("\n")); };
   const canvas = document.createElement("canvas"), frame = document.createElement("iframe");
-  let W, H, scale, pictures, at = -1;
+  let W, H, scale, pictures, at = -1, leave;
+  /** A page that goes somewhere else takes the promises with it that the drawing waits for. */
+  const left = new Promise((_, stop) => { leave = () => stop(new Error("the page went to another address or loaded itself again (a link, a form or location), and a clip is one page from start to end")); });
+  left.catch(() => {});
+  /** Not after document.open(), which keeps the document. */
+  const hasLeft = () => host.pages.length > 0 && host.pages[0].document !== frame.contentDocument;
 
-  window.meltor = {
+  const ms = (n) => (n * 1000) / host.stage.fps, pages = () => host.pages.filter((p) => p.window.document.defaultView);
+  const doing = async (n, work) => {
+    try { await work(); check(); } catch (e) { throw new Error("at second " + (ms(n) / 1000).toFixed(3) + " (frame " + n + "): " + (e?.stack ?? e)); }
+  };
+  const meltor = {
     /** Loads the page. Answers what draws, and how the pixels will arrive. */
     async start(stage, src, zoom, format) {
       [W, H, scale] = [stage.width, stage.height, zoom];
@@ -27,7 +37,7 @@ export const STAGE = String.raw`<!doctype html><meta charset="utf-8"><style>html
       frame.style.cssText = "zoom:" + scale + ";width:" + Math.ceil(W / scale - 1e-6) + "px;height:" + Math.ceil(H / scale - 1e-6) + "px;" + (stage.alpha ? "" : "background:#fff");
       frame.src = src;
       canvas.append(frame);
-      const loaded = new Promise((done) => { frame.onload = done; });
+      const loaded = new Promise((done) => { frame.onload = () => { if (hasLeft()) leave(); done(); }; });
       document.body.append(canvas);
       await loaded;
       check();
@@ -44,15 +54,17 @@ export const STAGE = String.raw`<!doctype html><meta charset="utf-8"><style>html
       return { renderer: String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)), format };
     },
 
+    /** Moves the clock to a frame, without drawing one. */
+    async go(f) {
+      while (at < f) { at++; await doing(at, async () => { for (const p of pages()) await p.step(ms(at)); }); host.now = ms(at); }
+    },
+
     /** Draws and sends these frames, in rising order. The next ones are drawn while the last ones are read and sent. */
     async draw(list) {
-      const sending = [], ms = (n) => (n * 1000) / host.stage.fps, pages = () => host.pages.filter((p) => p.window.document.defaultView);
+      const sending = [];
       for (const f of list) {
         if (f < at) throw new Error("frame " + f + " after frame " + at);
-        const doing = async (n, work) => {
-          try { await work(); check(); } catch (e) { throw new Error("at second " + (ms(n) / 1000).toFixed(3) + " (frame " + n + "): " + (e?.stack ?? e)); }
-        };
-        while (at < f) { at++; await doing(at, async () => { for (const p of pages()) await p.step(ms(at)); }); host.now = ms(at); }
+        await meltor.go(f);
         await doing(f, async () => { for (const p of pages()) await p.show(ms(f), f); });
         let read;
         await new Promise((done, stop) => {
@@ -67,6 +79,7 @@ export const STAGE = String.raw`<!doctype html><meta charset="utf-8"><style>html
       await Promise.all(sending);
     },
   };
+  window.meltor = Object.fromEntries(Object.entries(meltor).map(([name, f]) => [name, (...a) => Promise.race([f(...a), left])]));
 
   // Frames leave through a worker: fetch copies them first, and here that would hold up the next frame. Their memory comes back.
   // Most of a transparent picture is often empty. Its first and last rows then stay here, and only their number is sent.
@@ -120,11 +133,14 @@ export const STAGE = String.raw`<!doctype html><meta charset="utf-8"><style>html
       gl.disable(gl.DITHER);
       convert = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
+    // Chrome takes whole pixels from the page. Its 32-bit numbers make some sizes a hair larger than the picture, and then it takes one
+    // more, from outside the page: the last column or row would be black or half black.
+    const css = (side) => (Math.fround(Math.fround(side / scale) * Math.fround(scale)) > side ? side - 0.01 : side) / scale;
     const bytes = w * h * 4, lost = "the graphics card dropped the picture (out of graphics memory?)";
     return () => {
       if (gl.isContextLost()) throw new Error(lost);
       // In CSS pixels a size can be a fraction: the page is then a little larger, and this is the part that counts.
-      gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, frame, { sx: 0, sy: 0, swidth: W / scale, sheight: H / scale, width: W, height: H });
+      gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, frame, { sx: 0, sy: 0, swidth: css(W), sheight: css(H), width: W, height: H });
       convert();
       const buffer = packs.pop() ?? gl.createBuffer();
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
