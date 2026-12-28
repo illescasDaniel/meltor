@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { extname, resolve } from "node:path";
 import { type Clip, type ClipOutput, isSoundClip, type SoundClip, soundId } from "./clip.ts";
 import type { Clips, Dry, Job, SoundJob } from "./clips.ts";
+import { duck, type Speech, speechIn } from "./duck.ts";
 import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
 import { fade, type Filter, rect, volume } from "./filters.ts";
@@ -11,7 +12,7 @@ import { type MediaInfo, probe, videoSize } from "./media.ts";
 import { each } from "./process.ts";
 import { type Cut, type Entry, Project } from "./project.ts";
 import { roundEven, short, toFrames, toSeconds } from "./time.ts";
-import type { Placement, Video } from "./video.ts";
+import { duckOptions, type Placement, type Video } from "./video.ts";
 
 /** A clip may be this many frames longer than its source: the last frame is held, which nobody sees. */
 const SLACK = 2;
@@ -25,7 +26,10 @@ export interface Still {
   /** A file with the frame `at` of a clip that is not rendered; undefined if it can't give one. */
   picture(job: Job, output: ClipOutput, at: number): Promise<string | undefined>;
 }
-interface BuildOptions { lock: () => Promise<Lock>; dry?: Dry; still?: Still }
+/** `listen`: read the sound of voices that music goes down under; without it all of a voice's clips count as speech. */
+interface BuildOptions { lock: () => Promise<Lock>; dry?: Dry; still?: Still; listen?: boolean }
+/** A clip with sound, in frames. */
+interface Heard { path: string; start: number; from: number; frames: number }
 interface Span { start: number; from: number; frames: number }
 
 export class Timeline {
@@ -35,6 +39,7 @@ export class Timeline {
   readonly #clips: Clips;
   readonly media = new Map<string, MediaInfo>();
   readonly jobs = new Map<Clip, Job>();
+  readonly #speech = new Map<string, Promise<Speech[]>>();
 
   constructor(video: Video, dir: string, engine: Engine, clips: Clips) {
     [this.video, this.#dir, this.#engine, this.#clips] = [video, dir, engine, clips];
@@ -83,8 +88,10 @@ export class Timeline {
     project.gain = gain;
     const files = [...tracks.filter((t) => t.kind === "audio").flatMap((t) => t.items.map((p) => p.source)), ...tracks.flatMap((t) => t.voice?.cuts.map((c) => c.path) ?? [])];
     const heard = new Set(files.filter((f) => typeof f === "string").map(this.#path));
+    // What is heard on each track, and the clips that wait for it, because their volume depends on it.
+    const sounds = new Map<string, Heard[]>(tracks.map((t) => [t.name, []])), waiting: { p: Placement; start: number; frames: number; add(more: Filter[]): void }[] = [];
     for (const t of tracks.toSorted((a, b) => Number(a.kind !== "video") - Number(b.kind !== "video"))) {
-      if (t.voice) { this.#voice(project, t.voice); continue; }
+      if (t.voice) { sounds.set(t.name, this.#voice(project, t.voice)); continue; }
       if (!t.items.length) continue;
       const track = project.track(t.name, t.kind === "audio" ? "audio" : "video");
       const placed: { start: number; end: number; what: string }[] = [];
@@ -100,12 +107,34 @@ export class Timeline {
         const what = `${this.#where(p)} (${source.name})`, other = placed.find((x) => start < x.end && x.start < start + frames);
         if (other) throw new MeltorError(`${what}: it is on screen from ${short(toSeconds(start, fps))} to ${short(toSeconds(start + frames, fps))} s, but ${other.what} on the same track is there from ${short(toSeconds(other.start, fps))} to ${short(toSeconds(other.end, fps))} s. Move it, or use another track`);
         const at = await source.place({ start, from, frames }, options);
-        project.add(track, { ...at, start, frames, filters: this.#filters(p), audio: this.#sound(p, t.kind === "audio", source.audio, heard), image: source.qimage });
+        const audio = this.#sound(p, t.kind === "audio", source.audio, heard), add = (more: Filter[]) => project.add(track, { ...at, start, frames, filters: [...this.#filters(p), ...more], audio, image: source.qimage });
+        if (audio) sounds.get(t.name)!.push({ path: at.path, start, from: at.from ?? 0, frames });
+        if (o.duck === undefined) add([]);
+        else if (!audio) throw new MeltorError(`${what}: duck: the clip has no sound here`);
+        else waiting.push({ p, start, frames, add });
         end = start + frames;
         placed.push({ start, end, what });
       }
     }
+    for (const w of waiting) w.add(await this.#duck(w.p, w.start, w.frames, sounds, !!options.listen));
     return project;
+  }
+
+  async #duck(p: Placement, start: number, frames: number, sounds: ReadonlyMap<string, Heard[]>, listen: boolean): Promise<Filter[]> {
+    const o = duckOptions(p.options.duck!), { fps } = this.video.format, speech: Speech[] = [];
+    for (const name of [o.under].flat()) {
+      const clips = sounds.get(name);
+      if (!clips || name === p.track) throw new MeltorError(`${this.#where(p)}: duck: ${clips ? "it is on that track itself" : `there is no track "${name}". Tracks: ${[...sounds.keys()].join(", ")}`}`);
+      if (!clips.length) throw new MeltorError(`${this.#where(p)}: duck: nothing is heard on track "${name}"`);
+      for (const c of clips) for (const [a, b] of listen ? await this.#listen(c) : [[0, c.frames] as const]) speech.push([c.start + a, c.start + b]);
+    }
+    return [duck(speech, start, frames, fps[0] / fps[1], o)].filter((f) => f !== undefined);
+  }
+
+  #listen({ path, from, frames }: Heard): Promise<Speech[]> {
+    const key = JSON.stringify([path, from, frames]), known = this.#speech.get(key) ?? speechIn(this.#engine, path, from, frames, this.video.format.fps);
+    this.#speech.set(key, known);
+    return known;
   }
 
   #sound(p: Placement, audioTrack: boolean, has: boolean, heard: Set<string>): boolean {
@@ -174,7 +203,7 @@ export class Timeline {
     };
   }
 
-  #voice(project: Project, { name, cuts, options }: NonNullable<Video["tracks"][number]["voice"]>): void {
+  #voice(project: Project, { name, cuts, options }: NonNullable<Video["tracks"][number]["voice"]>): Heard[] {
     const { fps } = this.video.format;
     let end = 0; // seconds
     const placed = cuts.map((c, i): Cut => {
@@ -188,6 +217,7 @@ export class Timeline {
       return { path, clean: !!made, start: toFrames(start, fps), end: toFrames(end, fps), from: toFrames(from, fps) };
     });
     project.voice(name, placed, options);
+    return placed.map((c) => ({ path: c.path, start: c.start, from: c.from, frames: c.end - c.start }));
   }
 }
 

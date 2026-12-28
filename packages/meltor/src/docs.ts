@@ -23,7 +23,7 @@ interface Topic {
 }
 /** In the order they are printed. A heading that is not here becomes a topic of its own; types go to "api". */
 const TOPICS: Topic[] = [
-  { name: "video", about: "describe a video: settings, tracks, options of add(), voice", sections: ["Describe a video"], modules: ["video", "time"], types: ["VoiceOptions"] },
+  { name: "video", about: "describe a video: settings, tracks, options of add(), voice", sections: ["Describe a video"], modules: ["video", "time"], types: ["VoiceOptions", "DuckOptions"] },
   { name: "filters", about: "filters and keyframes", sections: ["Filters"], modules: ["filters"] },
   { name: "render", about: "how a render works, HDR10, finished clips, memory", sections: ["Render"], modules: ["render", "hdr10"] },
   { name: "command", about: "every option of the command", sections: ["Command"] },

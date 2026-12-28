@@ -26,6 +26,7 @@ How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor 
 | `volume` | 0 | dB |
 | `audio` | on | off by itself for a file that a voice or audio track uses |
 | `filters` | none | see [Filters](#filters) |
+| `duck` | none | lower this sound while someone speaks: see [Music under a voice](#music-under-a-voice) |
 | `hold` | false | stay on the last frame when the source is too short; without it that is an error |
 | `color` | "auto" | `"as-is"`: no colour conversion |
 
@@ -66,6 +67,17 @@ v.track("small").add("cam.mov", { start: 10, duration: 5, filters: [
 ```
 
 It is `"linear"` without one. `"hold"` jumps at the next keyframe, and `"smooth"` draws a curve through all of them. The others are a name with `In` (starts slowly), `Out` (ends slowly) or `InOut`: `sine`, `quad`, `cubic`, `quart`, `quint`, `expo` and `circ`, from soft to strong, `back` (goes a little too far), `elastic` and `bounce`. For something that arrives, `cubicOut` looks natural; for something that leaves, `cubicIn`.
+
+### Music under a voice
+
+```ts
+v.voice("me", cuts);
+v.audio("music").add("song.flac", { volume: -14, duck: "me" });
+```
+
+The music goes down by 8 dB while there is speech on the track `me`, and comes back when it is over. `duck` takes one name, a list of names, or an object with `under` (the names), `depth` (dB, -8), `attack` (seconds to go down, 0.25), `release` (seconds to come back, 0.6) and `gap` (it stays down in pauses up to this long, 1 second). Any track with sound can be the voice.
+
+Meltor listens to the voice before the render, so the music is already down at the first word. Speech is what is at most 22 dB quieter than the loud parts of its clip, so background noise doesn't count, but a noise as loud as the voice does. In the project it is a volume filter with a few keyframes, which you can move in Shotcut. `--check` doesn't listen.
 
 ### Pictures that follow a voice
 

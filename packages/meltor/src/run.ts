@@ -242,7 +242,7 @@ export class Run {
       const draws = jobs.some((j) => j.clip.gpu && !current.includes(j));
       const uncap = this.#o.capMemory && draws ? await capSelf(this.#o.render?.memoryMax ?? defaultMemoryMax()) : undefined;
       try { await clips.render(jobs, this.#gpu, (c) => this.#forced(c.name)); } finally { await uncap?.().catch(() => {}); }
-      const project = await timeline.build({ lock: this.#gpu });
+      const project = await timeline.build({ lock: this.#gpu, listen: true });
       await clips.tidy(jobs);
       const mlt = await this.#write(project, to);
       await this.#validate(mlt);
@@ -272,7 +272,7 @@ export class Run {
   async #forSound<T>(use: (mlt: string, settings: RenderSettings, picture: () => Promise<Element>) => Promise<T>): Promise<T> {
     let timeline: Timeline, project: Project;
     try { ({ timeline } = await this.#open(true, undefined, false)); } finally { await this.#free(); }
-    try { project = await timeline.build({ lock: this.#gpu, dry: true }); } catch (e) {
+    try { project = await timeline.build({ lock: this.#gpu, dry: true, listen: true }); } catch (e) {
       throw e instanceof UnknownLength ? new MeltorError(`${message(e)}. Until then the sound after it has no place: render it first, or give it a duration`) : e;
     }
     const mlt = await this.#write(project, join(this.work, `${this.name}.sound.mlt`));

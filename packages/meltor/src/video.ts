@@ -1,5 +1,6 @@
 /** The library: `video(settings, build)` describes a video. Nothing is read or rendered until the `meltor` command does it. */
 import { type Clip, type Color, isClip, isSoundClip, type SoundClip, type SoundTiming, type VideoFormat, type Word } from "./clip.ts";
+import type { DuckOptions } from "./duck.ts";
 import { MeltorError } from "./errors.ts";
 import type { Filter, Rect } from "./filters.ts";
 import type { VoiceOptions } from "./project.ts";
@@ -42,6 +43,11 @@ export interface AddOptions {
    * "auto" (default): SDR videos and images are brought to HLG in an HLG video. "as-is": use the file untouched.
    */
   color?: "auto" | "as-is";
+  /**
+   * Lower the sound of this clip while there is speech on another track: its name, such as "voice", or more than one, or
+   * DuckOptions with how much and how fast. For music.
+   */
+  duck?: string | readonly string[] | DuckOptions;
   /** Allow a clip longer than its source: it stops on the last frame. Without it that is an error. */
   hold?: boolean;
 }
@@ -136,7 +142,7 @@ export function video(settings: VideoSettings, build: Build): VideoFile {
 }
 export const isVideoFile = (x: unknown): x is VideoFile => typeof x === "object" && x !== null && typeof (x as VideoFile).load === "function";
 
-const OPTIONS = new Set<string>(["start", "duration", "from", "rect", "fade", "volume", "audio", "filters", "color", "hold"] satisfies (keyof AddOptions)[]);
+const OPTIONS = new Set<string>(["start", "duration", "from", "rect", "fade", "volume", "audio", "filters", "color", "duck", "hold"] satisfies (keyof AddOptions)[]);
 
 function builder(v: Video, known: Known): Builder {
   const { width, height, fps } = v.format;
@@ -152,6 +158,7 @@ function builder(v: Video, known: Known): Builder {
         if (isClip(source) && kind === "audio") throw new MeltorError(`${where}: clips from plugins have no sound; add "${source.name}" to a video track`);
         for (const k of Object.keys(options)) if (!OPTIONS.has(k)) throw new MeltorError(`${where}: unknown option "${k}". Options: ${[...OPTIONS].join(", ")}`);
         for (const k of ["start", "duration", "from"] as const) seconds(options[k], `${where}: ${k}`, k === "duration");
+        if (options.duck !== undefined) checkDuck(options.duck, where);
         plan.items.push({ track: name, index: plan.items.length, source, options });
         return self;
       },
@@ -199,6 +206,16 @@ export function timing(clip: Pick<SoundClip, "name">, { duration, words = [] }: 
       return found[nth - 1]!.start;
     },
   };
+}
+
+const DUCK_OPTIONS = ["under", "depth", "attack", "release", "gap"] satisfies (keyof DuckOptions)[];
+export const duckOptions = (d: NonNullable<AddOptions["duck"]>): DuckOptions => (typeof d === "string" || Array.isArray(d) ? { under: d as string | string[] } : d as DuckOptions);
+function checkDuck(duck: NonNullable<AddOptions["duck"]>, where: string): void {
+  const d = duckOptions(duck), unknown = Object.keys(d).find((k) => !(DUCK_OPTIONS as string[]).includes(k)), names = [d.under].flat();
+  if (unknown) throw new MeltorError(`${where}: duck: unknown option "${unknown}". Options: ${DUCK_OPTIONS.join(", ")}`);
+  if (!names.length || names.some((n) => typeof n !== "string")) throw new MeltorError(`${where}: duck needs the name of the track with the voice`);
+  if (d.depth !== undefined && !(d.depth <= 0 && d.depth >= -60)) throw new MeltorError(`${where}: duck: depth is ${d.depth}: expected -60 to 0 dB`);
+  for (const k of ["attack", "release", "gap"] as const) seconds(d[k], `${where}: duck: ${k}`);
 }
 
 function seconds(x: number | undefined, what: string, positive = false): void {
