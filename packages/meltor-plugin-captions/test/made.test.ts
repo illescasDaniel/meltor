@@ -1,11 +1,12 @@
 /** Captions of a voice that a plugin made, and of a recording without the speech model. */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
-import type { PlanContext } from "@danielxir96/meltor";
+import { type Engine, findBrowser, findEngine, type PlanContext, type RenderContext } from "@danielxir96/meltor";
 import { captions } from "../src/index.ts";
 
 let dir = "";
@@ -29,4 +30,37 @@ test("a recording without the speech model: the command of this plugin is named,
   await writeFile(join(dir, "talk.wav"), "");
   const ctx = { dir, resolve: (p: string) => join(dir, p), log: () => {} } as unknown as PlanContext;
   await assert.rejects(captions("talk.wav").prepare!(ctx, () => assert.fail("no graphics card is needed")), /npx meltor-plugin-captions setup \(/);
+});
+
+test("a size or a number of words that shows nothing is an error", () => {
+  for (const size of [0, -1, NaN, Infinity]) assert.throws(() => captions("talk.wav", { size }), /size is .*, not a number above 0/);
+  for (const words of [0, -3, 1.5, NaN]) assert.throws(() => captions("talk.wav", { words }), /words is .*, not a whole number from 1/);
+  captions("talk.wav", { size: 0.5, words: 1 });
+});
+
+test("two recordings with one name don't show each other's words", async () => {
+  const ctx = { dir, resolve: (p: string) => join(dir, p), log: () => {} } as unknown as PlanContext, none = (): never => assert.fail("no graphics card is needed");
+  await mkdir(join(dir, "captions"), { recursive: true });
+  for (const name of ["day", "other"]) { await mkdir(join(dir, name), { recursive: true }); await writeFile(join(dir, name, "intro.wav"), ""); }
+  await writeFile(join(dir, "captions/intro.words.json"), '{"words": [[0, 1, "Hello"]]}');
+  await captions("day/intro.wav").prepare!(ctx, none);
+  await captions([{ path: "day/intro.wav", duration: 1 }], { style: "box" }).prepare!(ctx, none);
+  await assert.rejects(captions("other/intro.wav").prepare!(ctx, none), /day\/intro\.wav and other\/intro\.wav would share a file for their words\. .*another `folder`/);
+  await assert.rejects(async () => captions("other/intro.wav").inputs(ctx), /would share a file/, "--check says it too");
+  await mkdir(join(dir, "second"), { recursive: true });
+  await writeFile(join(dir, "second/intro.words.json"), '{"words": [[0, 1, "Bye"]]}');
+  await captions("other/intro.wav", { folder: "second" }).prepare!(ctx, none);
+});
+
+let engine: Engine | undefined, browser: string | undefined;
+try { engine = findEngine(); browser = findBrowser(); } catch { /* the test is skipped */ }
+test("a word that is wider than the picture breaks, and none of it is cut off", { skip: engine && browser ? false : "needs the engine and the browser of meltor setup" }, async () => {
+  const width = 180, height = 320, video = { width, height, fps: [30, 1] as const, color: "sdr" as const }, out = join(dir, "long.png");
+  const clip = captions({ words: [{ text: "Donaudampfschifffahrtsgesellschaft", start: 0, end: 1 }], duration: 1 }, { style: "pop" });
+  const ctx = { dir, cache: join(dir, ".cache"), resolve: (p: string) => resolve(dir, p), video, browser: () => browser!, engine: engine!, output: { ...video, fps: 30, frames: 30, alpha: true }, log: () => {} } as unknown as RenderContext;
+  await clip.still!(0.6, out, ctx);
+  const alpha = spawnSync(engine!.ffmpeg, ["-v", "error", "-i", out, "-vf", "alphaextract", "-f", "rawvideo", "-pix_fmt", "gray", "-"]).stdout;
+  assert.equal(alpha.length, width * height);
+  const seen = (x: number): boolean => Array.from({ length: height }, (_, y) => alpha[y * width + x]!).some((a) => a > 0);
+  assert.ok(seen(width / 2) && !seen(0) && !seen(width - 1));
 });

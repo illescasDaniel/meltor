@@ -4,16 +4,16 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:f
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type Color, isClip, isSoundClip, type RenderContext, type SoundClip, soundId } from "./clip.ts";
-import { Clips, type Job, type SoundJob, type Unused } from "./clips.ts";
+import { Clips, fileName, type Job, named, type SoundJob, type Unused } from "./clips.ts";
 import { type Engine, findEngine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { folderLock, gpuLock, type Lock } from "./lock.ts";
-import { stillClip } from "./media.ts";
+import { probe, stillClip } from "./media.ts";
 import { keptPieces } from "./pieces.ts";
 import { capSelf, defaultMemoryMax } from "./melt.ts";
 import { must } from "./process.ts";
 import type { Project } from "./project.ts";
-import { planRender, readProject, render, type RenderSettings } from "./render.ts";
+import { planRender, readProject, render, type RenderSettings, STALL_SECONDS } from "./render.ts";
 import { canLabel, label, moments, sheets } from "./sheet.ts";
 import { checkReplacement, measureSound, replaceSound, type SoundReport } from "./sound.ts";
 import { roundEven, short, toFrames } from "./time.ts";
@@ -91,7 +91,7 @@ function soundClips(video: Video): SoundClip[] {
 /** The files a video names: its sources, the scenes of its clips, and what its filters read, such as colour tables. */
 function filesOf(video: Video, dir: string): string[] {
   const filters = video.tracks.flatMap((t) => t.items.flatMap((p) => p.options.filters ?? [])).flatMap(({ props }) => (typeof props === "function" ? [] : Object.values(props).map(String)));
-  return [...sourcesOf(video).map((s) => (typeof s === "string" ? s : s.file)), ...soundClips(video).map((c) => c.file), ...filters].map((f) => resolve(dir, f));
+  return [...sourcesOf(video).map((s) => (typeof s === "string" ? s : s.file)), ...soundClips(video).map((c) => c.file), ...filters].filter((f) => typeof f === "string").map((f) => resolve(dir, f)); // a clip without a file is refused when it is planned
 }
 
 /** Stops when a file that will be written, or its temporary one, is one of `files`, also by a link. `files` can have others that don't exist. */
@@ -228,7 +228,7 @@ export class Run {
     if (!existsSync(join(this.work, ".gitignore"))) await writeFile(join(this.work, ".gitignore"), "*\n");
     if (alone) await this.#alone();
     this.log(`${basename(this.file)}: ${width}x${height}, ${short(fps[0] / fps[1])} fps, ${color.toUpperCase()}`);
-    const clips = new Clips({ engine: this.engine, dir: dirname(this.file), work: this.work, video: video.format, log: this.log, scenes: this.#o.scenes, memoryMax: this.#o.render?.memoryMax, ...(this.#o.browser ? { browser: this.#o.browser } : {}) });
+    const clips = new Clips({ engine: this.engine, dir: dirname(this.file), work: this.work, video: video.format, log: this.log, scenes: this.#o.scenes, memoryMax: this.#o.render?.memoryMax, stallSeconds: this.#o.render?.stallSeconds ?? STALL_SECONDS, ...(this.#o.browser ? { browser: this.#o.browser } : {}) });
     video = await this.#sounds(file, video, clips, make);
     const timeline = new Timeline(video, dirname(this.file), this.engine, clips);
     await timeline.open(prepare ? this.#gpu : undefined);
@@ -462,8 +462,14 @@ export class Run {
         const frame = typeof w === "number" ? w : toFrames(w.s, fps), s = typeof w === "number" ? (w * fps[1]) / fps[0] : w.s, made: string[] = [];
         const picture: Still["picture"] = async (job, output, k) => {
           if (!job.clip.still) return undefined;
-          const png = join(dir, `.${job.clip.name}-${job.key}-${k}.png`), file = png.replace(/png$/, output.alpha ? "mov" : "mp4");
-          await job.clip.still((k * fps[1]) / fps[0], png, clips.renderContext(job, output as RenderContext["output"]));
+          const png = join(dir, `.${fileName(job.clip.name)}-${job.key}-${k}.png`), file = png.replace(/png$/, output.alpha ? "mov" : "mp4");
+          await rm(png, { force: true }); // of a try that failed
+          await named(job.clip, async () => {
+            await job.clip.still!((k * fps[1]) / fps[0], png, clips.renderContext(job, output as RenderContext["output"]));
+            if (!existsSync(png)) throw new MeltorError("still() wrote no picture");
+            const v = (await probe(this.engine, png)).video;
+            if (v?.width !== output.width || v.height !== output.height) throw new MeltorError(`still() wrote ${v?.width}x${v?.height} instead of ${output.width}x${output.height}`);
+          });
           await this.#gpu();
           await stillClip(this.engine, png, file, output, timeline.video.format);
           made.push(png, file);

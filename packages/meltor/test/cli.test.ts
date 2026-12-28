@@ -150,6 +150,32 @@ test("--stills: all moments are looked at first, and each is made once", { skip 
   assert.deepEqual(await gpu.calls(), ["0-0", "15-15"]);
 });
 
+test("--stills of a plugin's clip: any name, and mistakes of the plugin say which clip", { skip }, async () => {
+  const go = async (still: string) => {
+    await file("p.ts", `const png = (size) => async (_, out, ctx) => { ctx.log("may hang for " + ctx.stallSeconds); await must("png", ctx.engine.ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=" + size, "-frames:v", "1", out]); };
+      v.track("a").add({ name: "a/b", plugin: "p 1", file: "p.ts", gpu: false, inputs: () => [], output: { width: 320, height: 192, frames: 30, color: "sdr", alpha: true }, render: async () => {}, still: ${still} });`);
+    await writeFile(join(dir, "p.ts"), (await readFile(join(dir, "p.ts"), "utf8")).replace("{ video, filters }", "{ video, must }"));
+  };
+  for (const [still, why] of [['async () => { throw new Error("boom"); }', /^error: clip "a\/b" \(p\.ts\): boom$/m], ["async () => {}", /clip "a\/b" \(p\.ts\): still\(\) wrote no picture/], ['png("160x96")', /clip "a\/b" \(p\.ts\): still\(\) wrote 160x96 instead of 320x192/], ["async () => {}", /still\(\) wrote no picture/]] as const) {
+    await go(still);
+    await fails(why, "p.ts", "--stills", "0.5");
+  }
+  await go('png("320x192")');
+  const { code, out, stderr } = await cli("p.ts", "--stills", "0.5");
+  assert.deepEqual([code, stderr, await gpu.calls()], [0, "", ["15-15"]]);
+  assert.match(out, /a\/b: may hang for 180\n/, "the default of --stall-seconds");
+});
+
+test("a plugin that waits for nothing is an error, also with both locks", { skip, timeout: 60_000 }, async () => {
+  for (const gpuClip of [false, true]) {
+    await file("never.ts", `v.track("a").add({ name: "n", plugin: "p 1", file: "p.ts", gpu: ${gpuClip}, inputs: () => [], output: { width: 320, height: 192, frames: 30, color: "sdr" }, render: () => new Promise(() => {}) });`);
+    const { code, stderr } = await exec(process.execPath, [CLI, "never.ts", "--engine", gpu.engine.dir], { cwd: dir, env: { ...process.env, MELTOR_GPU_LOCK: join(dir, "gpu.lock") } });
+    assert.deepEqual([code, stderr], [1, 'error: clip "n" (p.ts) was not rendered: the plugin never finished, because it waits for a promise that nothing settles\n']);
+  }
+  await file("nofile.ts", 'v.track("a").add({ name: "n", plugin: "p 1", gpu: false, inputs: () => [], output: { width: 320, height: 192, frames: 30, color: "sdr" }, render: async () => {} });');
+  await fails(/^error: clip "n": its plugin has to set `file`/m, "nofile.ts");
+});
+
 test("--range: mistakes in seconds, before clips are made, and a warning when the video ends first", { skip }, async () => {
   const input = await file("r.ts");
   await new Run(input, quiet).project(join(dir, "r.mlt"));

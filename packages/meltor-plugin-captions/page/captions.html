@@ -12,7 +12,7 @@
   .pop #card { font-weight: 850; font-size: calc(84px * var(--size)); line-height: 1.08; letter-spacing: -.01em;
     paint-order: stroke fill; -webkit-text-stroke: calc(15px * var(--size)) #0b0b0f; filter: drop-shadow(0 6px 10px #0007) }
   .wide.pop #card { font-size: calc(84px * var(--size)) }
-  .pop .word { display: inline-block; white-space: pre }
+  .pop .word { display: inline-block; white-space: pre-wrap }   /* a word that is wider than the picture breaks */
   .pop .now { color: var(--color, #ffd60a) }
 
   .box #card { font-weight: 600; font-size: calc(46px * var(--size)); line-height: 1.36; padding: .28em .62em .32em; border-radius: .42em; background: #101218d9 }

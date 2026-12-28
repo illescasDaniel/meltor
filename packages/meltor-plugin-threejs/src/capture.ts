@@ -37,7 +37,7 @@ async function draw(scene: SceneFile, ctx: RenderContext, { out, second }: { out
   });
   const encoded = new Promise<number>((done) => encoder.on("close", (c) => done(c ?? 1)));
 
-  let received = 0;
+  let received = 0, browser: Browser | undefined;
   /** Frames can arrive next to each other and in any order: each waits here until it is the next one. */
   const waiting = new Map<string, Buffer[]>();
   let writing: Promise<void> = Promise.resolve();
@@ -48,6 +48,7 @@ async function draw(scene: SceneFile, ctx: RenderContext, { out, second }: { out
       let size = 0;
       for await (const chunk of req as AsyncIterable<Buffer>) { chunks.push(chunk); size += chunk.length; }
       if (size !== width * height * 4) throw new MeltorError(`${path} has ${size} bytes`);
+      browser?.progress?.(); // Meltor 0.2.7 has no such thing, and waits for ever
       waiting.set(path, chunks);
       await (writing = writing.then(async () => {
         for (let next; (next = waiting.get(`/frame/${first + received}`)); received++) {
@@ -71,7 +72,7 @@ async function draw(scene: SceneFile, ctx: RenderContext, { out, second }: { out
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, errors: string[] = [];
   let lost = false;
-  const browser = await Browser.launch(executable);
+  browser = await Browser.launch(executable, { stallSeconds: ctx.stallSeconds });
   try {
     const page = await browser.page({ width, height, log: (l, bad) => { if (l.includes("THREE.WebGLRenderer: Context Restored")) lost = true; if (bad) errors.push(l); else if (!/THREE.Clock|deprecated/.test(l)) ctx.log(`[scene] ${l}`); } });
     await page.goto(url);

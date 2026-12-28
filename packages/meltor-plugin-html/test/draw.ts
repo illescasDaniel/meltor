@@ -27,22 +27,23 @@ export interface Drawing {
   options?: SceneOptions;
   format?: string;
   scale?: number;
+  size?: [width: number, height: number];
   /** Called with each frame that arrives; the tab gets its answer when this is done. */
   arrived?(frame: number): Promise<void>;
   log?(line: string, bad: boolean): void;
 }
 
 /** `files["page.html"]` is the page. Answers its frames as RGBA (or as `format`). */
-export async function draw(files: Files, { tabs, options = {}, format = "rgba", scale = 1, log = () => {}, arrived = async () => {} }: Drawing): Promise<{ frames: Map<number, Buffer>; format: string; renderer: string }> {
+export async function draw(files: Files, { tabs, options = {}, format = "rgba", scale = 1, size: [w, h] = [width, height], log = () => {}, arrived = async () => {} }: Drawing): Promise<{ frames: Map<number, Buffer>; format: string; renderer: string }> {
   const { ctx, remove } = folder(files), scene = new SceneFile("page.html", options), frames = new Map<number, Buffer>();
   const server = await serve(scene, ctx, join(ctx.cache, "bundle"), tabs.length, async (f, pixels) => { frames.set(f, Buffer.concat(pixels)); await arrived(f); return true; }).catch((e: unknown) => { remove(); throw e; });
   const browser = await Browser.launch(executable!);
   let started = { format: "", renderer: "" };
   try {
     await Promise.all(tabs.map(async (list, tab) => {
-      const page = await browser.page({ width, height, log });
+      const page = await browser.page({ width: w, height: h, log });
       await page.goto(server.urls[tab]!);
-      const stage = { width, height, fps, frames: 90, duration: 3, props: options.props ?? {}, alpha: !!options.alpha };
+      const stage = { width: w, height: h, fps, frames: 90, duration: 3, props: options.props ?? {}, alpha: !!options.alpha };
       started = await page.evaluate(`meltor.start(${JSON.stringify(stage)}, ${JSON.stringify(FILES + scene.file(ctx))}, ${scale}, ${JSON.stringify(format)})`);
       server.check();
       await page.evaluate(`meltor.draw(${JSON.stringify(list)})`);

@@ -4,8 +4,8 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, utim
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
-import type { Clip } from "../src/clip.ts";
-import { Clips, type Job } from "../src/clips.ts";
+import { type Clip, soundId } from "../src/clip.ts";
+import { Clips, fileName, type Job } from "../src/clips.ts";
 import { type Engine, findEngine } from "../src/engine.ts";
 import { convert, fits, probe } from "../src/media.ts";
 import { exec, must } from "../src/process.ts";
@@ -304,6 +304,44 @@ test("missing files are named with their place on the timeline", { skip }, async
 test("a wrong number of frames is an error", { skip }, async (t) => {
   await fresh(t);
   await assert.rejects(run(one(pattern({ output: { width: 320, height: 180, frames: 31, color: "sdr" } }))), /wrote 30 frames instead of 31/);
+});
+
+test("a wrong size is an error, and a clip that was kept with one is not current", { skip }, async (t) => {
+  await fresh(t);
+  const small = pattern({ source: "testsrc2=s=160x90:r=30" });
+  await assert.rejects(run(one(small)), /clip "pattern" \(scene\.txt\).*wrote 160x90 instead of 320x180/);
+  // As versions before this check kept it.
+  const { file } = (await run(one())).jobs[0]!, record = file.replace(/mp4$/, "json");
+  await small.render(file, {} as Parameters<Clip["render"]>[1]);
+  await writeFile(record, JSON.stringify({ ...JSON.parse(await readFile(record, "utf8")), size: (await stat(file)).size }));
+  for (const dry of [true, false]) assert.deepEqual((await run(one(), { dry })).why, ["its rendered file has another size than its scene"]);
+  assert.deepEqual((await run(one())).why, ["current"]);
+});
+
+test("a clip's name can have any characters and any length", { skip }, async (t) => {
+  await fresh(t);
+  assert.deepEqual([fileName("intro/title 1"), fileName("x".repeat(300)).length], ["intro-title-1", 80]);
+  for (const name of ["intro/title", "x".repeat(300)]) assert.deepEqual([(await run(one(pattern({ name })))).rendered, (await run(one(pattern({ name })))).why], [[name], ["current"]]);
+});
+
+test("options that are not JSON, and a clip without a file, are errors with the clip's name", { skip }, async () => {
+  const loop: Record<string, unknown> = {}, sound = { kind: "sound", name: "said", plugin: "test 1", file: "said.txt", gpu: false, inputs: () => [], estimate: { duration: 1 }, maker: { make: async () => {} } } as const;
+  loop["loop"] = loop;
+  await assert.rejects(run(one(pattern({ options: { n: 1n } }))), /^MeltorError: clip "pattern" \(scene\.txt\): its options and props must be JSON values: .*BigInt$/);
+  await assert.rejects(run(one(pattern({ options: loop }))), /JSON values: Converting circular structure to JSON$/);
+  assert.throws(() => soundId({ ...sound, options: { n: 1n } }), /clip "said" \(said\.txt\): its options and props must be JSON values/);
+  await assert.rejects(run(one(pattern({ file: undefined as unknown as string }))), /clip "pattern": its plugin has to set `file`/);
+});
+
+test("many clips at once don't make Node warn about listeners", { skip }, async () => {
+  const clips = new Clips({ engine: engine!, dir, work: join(dir, ".meltor"), video: { width: 320, height: 180, fps: [30, 1], color: "sdr" }, log() {} }), before = process.listenerCount("beforeExit"), seen: number[] = [];
+  await Promise.all(Array.from({ length: 12 }, (_, i) => clips.plan(pattern({ name: `n${i}`, inputs: async () => { seen.push(process.listenerCount("beforeExit")); await new Promise((r) => setTimeout(r, 10)); return []; } }))));
+  assert.deepEqual([seen.length, Math.max(...seen) - before, process.listenerCount("beforeExit")], [12, 1, before]);
+});
+
+test("plugins learn how long a scene may hang", { skip }, () => {
+  const context = (stallSeconds?: number) => new Clips({ engine: engine!, dir, work: join(dir, ".meltor"), video: { width: 320, height: 180, fps: [30, 1], color: "sdr" }, stallSeconds, log() {} }).context(pattern());
+  assert.deepEqual([context(5).stallSeconds, context(0).stallSeconds, "stallSeconds" in context()], [5, 0, false]);
 });
 
 test("black blocks: one more try, then an error unless they are allowed", { skip }, async (t) => {

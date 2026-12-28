@@ -82,6 +82,16 @@ test("YUV from the graphics card is Rec.709", { skip }, async (t) => {
   }
 });
 
+test("the page fills the picture to its last column and row, whatever the scale", { skip }, async () => {
+  const page = { "page.html": "<style>body{margin:0;background:#000}div{position:fixed;inset:0;background:#fff}</style><div></div>" };
+  for (const size of [[642, 362], [362, 642], [640, 360]] as [number, number][]) {
+    const f = (await draw(page, { tabs: [[0]], size, scale: Math.min(...size) / 1080 })).frames.get(0)!, [w, h] = size;
+    const dark = (x: number, y: number): boolean => f[(y * w + x) * 4]! < 255;
+    const edge = [...Array.from({ length: w }, (_, x) => [[x, 0], [x, h - 1]]), ...Array.from({ length: h }, (_, y) => [[0, y], [w - 1, y]])].flat() as [number, number][];
+    assert.deepEqual(edge.filter(([x, y]) => dark(x, y)), [], `${size}`);
+  }
+});
+
 let engine: Engine | undefined;
 try { engine = findEngine(); } catch { /* the test is skipped */ }
 test("FFmpeg leaves the YUV as it is", { skip: engine ? false : "needs the engine of meltor setup" }, () => {
@@ -122,6 +132,7 @@ test("another plugin can fill in props while it renders, and its files count", {
   assert.ok(!late.equals(await still(base, "c.png")));
 });
 
+const LEFT = /the page went to another address or loaded itself again/;
 /** What is wrong with a page → what the message has to say. */
 const WRONG: Record<string, [Files, RegExp]> = {
   "a missing picture": [{ "page.html": "<img src=gone.png>" }, /file not found: .*gone\.png does not exist/],
@@ -137,8 +148,32 @@ const WRONG: Record<string, [Files, RegExp]> = {
   "a picture that moves by itself": [{ "page.html": "<img src=a.svg>", "a.svg": '<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9"><animate attributeName="x" to="9" dur="1s"/></rect></svg>' }, /a\.svg moves by itself.*Paste the <svg>/],
   "random() in CSS": [{ "page.html": "<style>p { width: random(1px, 9px) }</style>" }, /random\(\) of CSS/],
   "a view transition": [{ "page.html": "<script>document.startViewTransition(() => {})</script>" }, /startViewTransition\(\) is not supported/],
+  "a dialog": [{ "page.html": "<script>meltor.onFrame(() => alert('hi'))</script>" }, /opened a dialog with alert\(\)/],
+  "a page that goes to another one": [{ "page.html": "<script>setTimeout(() => { location.href = 'about:blank' }, 50)</script>" }, LEFT],
+  "a page that loads itself again": [{ "page.html": "<script>setTimeout(() => location.reload(), 50)</script>" }, LEFT],
+  "a page that loads itself again at once": [{ "page.html": "<script>location.reload()</script>" }, LEFT],
+  "a page that follows a link": [{ "page.html": "<a href=b.html>b</a><script>meltor.onFrame(() => document.querySelector('a').click())</script>", "b.html": "<p>" }, LEFT],
   "a page inside without a file": [{ "page.html": "<iframe srcdoc='<p>'></iframe>" }, /<iframe> in a page can only show another \.html file/],
 };
 for (const [name, [files, message]] of Object.entries(WRONG)) test(`wrong: ${name}`, { skip }, async () => {
   await assert.rejects(draw(files, { tabs: [[0, 3]] }), message);
+});
+
+test("a page can write itself anew and jump inside itself: it is still the same page", { skip }, async () => {
+  const box = "<body style='margin:0;background:rgb(255,0,0)'>";
+  for (const script of [`document.open(); document.write(\`${box}\`); document.close()`, `location.hash = "x"; history.pushState(null, "", "#y"); document.body.style.background = "rgb(255,0,0)"`]) {
+    const { frames } = await draw({ "page.html": `<body><script>setTimeout(() => { ${script} }, 50)</script>` }, { tabs: [[0, 6]] });
+    assert.deepEqual(at(frames.get(6), 80, 80), [255, 0, 0, 255], script);
+  }
+});
+
+test("a late still shows its own moment, and a page that hangs ends it", { skip: skip || (engine ? false : "needs the engine of meltor setup") }, async (t) => {
+  const { dir, ctx, remove } = folder({ "page.html": "<body style='margin:0'><script>let n = 0; meltor.onFrame((t) => { document.body.style.background = `rgb(${Math.round(t * 30)},0,0)` })</script>", "hang.html": "<script>meltor.onFrame(() => { for (;;); })</script>" });
+  t.after(remove);
+  const output = { width, height, frames: 90, color: "sdr" as const, fps: 30 }, out = join(dir, "a.png");
+  const still = (page: string, s: number) => html(page, { duration: 3, assets: [] }).still!(s, out, Object.assign(ctx, { output, engine: engine!, stallSeconds: 2 }) as RenderContext);
+  await still("page.html", 2.5);
+  const { stdout } = spawnSync(engine!.ffmpeg, ["-v", "error", "-i", out, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+  assert.deepEqual([...stdout.subarray(0, 3)], [75, 0, 0]);
+  await assert.rejects(still("hang.html", 0), /no frame and no answer for 2 s\. .*--stall-seconds/);
 });

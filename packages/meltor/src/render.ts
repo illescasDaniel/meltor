@@ -57,7 +57,7 @@ export interface RenderSettings {
   memoryMax?: string | undefined;
   /** Renderers at the same time. Default: as many as fit in the memory, at most 3. */
   jobs?: number | undefined;
-  /** A renderer that makes no progress for this long is run again. Default 180; 0: wait forever. */
+  /** A renderer that makes no progress for this long is run again, and a scene in the browser that gives no frame and no answer for this long ends the render. Default 180; 0: wait forever. */
   stallSeconds?: number | undefined;
   /** How often a failed or stuck piece is run again. Default 2. */
   retries?: number | undefined;
@@ -93,6 +93,8 @@ export interface Plan extends Encode, SoundPlan {
 
 /** The highest `-cq` of the encoders, and the bitrates Opus takes, in bit/s. */
 const MAX_CQ: Record<string, number> = { av1_nvenc: 63, hevc_nvenc: 51 }, OPUS = [6000, 512_000] as const;
+/** Without --stall-seconds. */
+export const STALL_SECONDS = 180;
 /** Less than the smallest cap that is chosen without --memory-max. */
 const LEAST_MEMORY = 2 ** 30;
 
@@ -132,7 +134,7 @@ export function planRender(s: RenderSettings, output: string, hlg: boolean): Pla
   return {
     pq, vcodec, cq: s.cq ?? (pq ? PQ_CODECS[vcodec]!.cq : 18), hlg: { vcodec: hlgVcodec, cq: s.hlgCq ?? 14 }, lut,
     metadata: !pq || s.hdrMetadata === "none" ? undefined : s.hdrMetadata === undefined || s.hdrMetadata === "auto" ? "auto" : parseMetadata(s.hdrMetadata),
-    ...planSound(s), jobs: s.jobs ?? 0, stallSeconds: s.stallSeconds ?? 180, retries: s.retries ?? 2, reuse: s.reuse ?? true,
+    ...planSound(s), jobs: s.jobs ?? 0, stallSeconds: s.stallSeconds ?? STALL_SECONDS, retries: s.retries ?? 2, reuse: s.reuse ?? true,
   };
 }
 

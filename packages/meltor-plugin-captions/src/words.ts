@@ -20,9 +20,9 @@ export function writeWords(words: readonly Word[], about: { source: string; mode
 }
 
 export function readWords(text: string, file: string): Word[] {
-  let data: { words?: unknown };
-  try { data = JSON.parse(text) as typeof data; } catch (e) { throw new MeltorError(`${file} is not valid JSON any more: ${(e as Error).message}`); }
-  if (!Array.isArray(data.words)) throw new MeltorError(`${file} has no list of "words"`);
+  let data: { words?: unknown } | null;
+  try { data = JSON.parse(text.replace(/^\uFEFF/, "")) as typeof data; } catch (e) { throw new MeltorError(`${file} is not valid JSON any more: ${(e as Error).message}`); }
+  if (!Array.isArray(data?.words)) throw new MeltorError(`${file} has no list of "words"`);
   return data.words.flatMap((w: unknown, i) => {
     const [start, end, said] = Array.isArray(w) ? w as unknown[] : [];
     if (typeof start !== "number" || typeof end !== "number" || typeof said !== "string" || !(end >= start)) throw new MeltorError(`${file}, word ${i + 1}: ${JSON.stringify(w)} is not [start, end, "text"]`);

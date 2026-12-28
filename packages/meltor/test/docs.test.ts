@@ -8,6 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { type Node, SyntaxKind as K } from "typescript/ast";
 import { API } from "typescript/sync";
+import type { Clip, RenderContext } from "../src/clip.ts";
 import { docs } from "../src/docs.ts";
 import { type Engine, findEngine } from "../src/engine.ts";
 import * as filters from "../src/filters.ts";
@@ -17,6 +18,15 @@ let dir = "", engine: Engine | undefined;
 try { engine = findEngine(); } catch { /* the test that needs it is skipped */ }
 before(() => { dir = mkdtempSync(join(tmpdir(), "meltor-docs-")); });
 after(() => rmSync(dir, { recursive: true, force: true }));
+
+test("the example of a plugin counts from its number to 1, a second each", { skip: engine ? false : "needs the engine of meltor setup" }, async () => {
+  const code = /```ts\n(.*?)```/s.exec(readFileSync(join(ROOT, "docs/plugins.md"), "utf8"))![1]!, file = join(dir, "countdown.ts"), out = join(dir, "countdown.mkv");
+  writeFileSync(file, code.replaceAll("@danielxir96/meltor", new URL("../dist/index.js", import.meta.url).href));
+  const { countdown } = await import(file) as { countdown(from: number): Clip };
+  await countdown(3).render(out, { engine: engine!, output: { width: 160, height: 90 } } as unknown as RenderContext);
+  const pictures = execFileSync(engine!.ffmpeg, ["-v", "error", "-i", out, "-f", "framemd5", "-"], { encoding: "utf8" }).split("\n").filter((l) => /^0,/.test(l)).map((l) => l.split(",").at(-1));
+  assert.deepEqual([pictures.length, pictures.flatMap((p, i) => (p === pictures[i - 1] ? [] : [i]))], [90, [0, 30, 60]]);
+});
 
 interface Named { name: string; members: string[]; exported: boolean }
 

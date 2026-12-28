@@ -1,5 +1,6 @@
 /** One GPU job at a time, on the whole machine: a lock file that other programs can take too (`flock <file> command`). */
 import { mkdir } from "node:fs/promises";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { MeltorError } from "./errors.ts";
@@ -46,5 +47,6 @@ async function hold(file: string, waiting: string, log: (line: string) => void, 
   } finally { clearTimeout(slow); }
   leave(p);
   p.unref();
+  for (const s of p.stdio) (s as Socket | null)?.unref(); // its pipes keep Meltor running too, and then nobody notices a plugin that waits for nothing
   return { release: async () => { p.ref(); p.stdin!.end(); await closed; } };
 }
