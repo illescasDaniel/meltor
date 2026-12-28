@@ -21,7 +21,7 @@ How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor 
 | `start` | after the clip before | second on the timeline |
 | `duration` | the whole source | an image needs one |
 | `from` | 0 | first second taken from the source |
-| `speed` | 1 | 2 is twice as fast, 0.5 half as fast; 0.1 to 20, for media files. `duration` counts on the timeline, `from` in the source |
+| `speed` | 1 | 2 is twice as fast, 0.5 half as fast; 0.1 to 20, for media files. `duration` counts on the timeline, `from` in the source. The sound keeps its pitch, and slow motion shows pictures more than once |
 | `rect` | fit the frame | `[x, y, width, height]` in pixels |
 | `fade` | none | seconds, or `{ in, out }` |
 | `volume` | 0 | dB |
@@ -54,6 +54,7 @@ They come from `import { filters } from "@danielxir96/meltor"` and go into the o
 | `dropShadow({ color, radius, x, y })` | `color` is `#AARRGGBB` |
 | `liftGammaGain({ lift, gamma, gain })` | a number or `[r, g, b]` each |
 | `saturation(value)` | 1 changes nothing |
+| `lut(path)` | a look from a 3D colour table: a `.cube` file, looked up like FFmpeg's `lut3d=interp=tetrahedral`. In an HLG video the table gets HLG |
 | `graphicsWhite()` | the white of sRGB images in an HLG video. Images get it by themselves, unless they are `"as-is"` |
 | `volume(dB)` | also with keyframes |
 | `denoise(mix)` | for a voice, 0 to 1. Its sound comes 2 frames late, which `v.voice` makes up for |
@@ -99,7 +100,7 @@ The picture is rendered by several `melt` processes at once, each encoding its p
 
 `--preset youtube` makes the HDR10 file that YouTube shows best on both kinds of screens: PQ, measured light levels, and a table for its SDR version, which YouTube otherwise makes too dark. The video must have `color: "hlg"`.
 
-The picture is encoded once, by `av1_nvenc` (`--cq`, default 24): the graphics card converts it from HLG to PQ while it renders, and the HDR metadata goes into the finished stream. Two cases need an HLG file in between (`--hlg-cq`) and a second NVENC encode, and are slower: `--vcodec hevc_nvenc`, and MLT filters or transitions outside Meltor's own that run on the processor. Meltor says so when it starts.
+The picture is encoded once, by `av1_nvenc` (`--cq`, default 24): the graphics card converts it from HLG to PQ while it renders, and the HDR metadata goes into the finished stream. Two cases need an HLG file in between (`--hlg-cq`) and a second NVENC encode, and are slower: `--vcodec hevc_nvenc`, and MLT filters or transitions outside Meltor's own that run on the processor. A colour table (`filters.lut`) is one of them with melty v0.3.1 and older; newer versions have it on the graphics card. Meltor says so when it starts.
 
 All options are under [Command](#command). Clips, logs and the project go to `.meltor` next to the video file; you can delete it at any time. `--force` renders clips again, `--force price,demo` only these.
 
@@ -128,6 +129,8 @@ meltor video.ts --replace-sound video.mkv --out new.mkv    # the finished pictur
 
 Both also take an `.mlt` project, `--range`, `--lufs` and `--peak`.
 
+A clip with another `speed` keeps its pitch. FFmpeg writes its sound first (`atempo`), with any version of melty; it is about 5 ms early for faster clips and 15 ms at half the speed. The same goes for the speed filter of Shotcut projects with pitch compensation.
+
 `meltor sound` mixes only the sound and writes no video. It prints the gain a render would apply, the peak after it, whether the limiter would act, and the loudest moments, at least a second apart. It needs no graphics card, and scenes don't have to be rendered: plugin clips with a picture have no sound. Sound clips of plugins are made if they are missing. Meltor only asks a scene that isn't rendered for its length, like `--check`. If only a render can tell that (a terminal recording without a `duration`), render it first.
 
 `--replace-sound` copies the picture of a finished render, with its HDR metadata and SDR table, and gives it new sound: seconds or minutes instead of a whole render. It writes a new file of the same kind (`.mkv` or `.mp4`), never the old one. It stops when the picture would be another one now: another scene, file, filter, place or time, also when the length is the same. A new spoken sentence does that when [pictures follow it](#pictures-that-follow-a-voice). Then render the video again; finished clips are used again. Meltor knows this from a short hash that a render writes into its file (the comment of an MP4, the tag `MELTOR_PICTURE` of an MKV). A file from Meltor 0.2.6 or older has none, so there it can only compare the number of frames, and says so. A render of a `--range` needs the same `--range` here.
@@ -147,6 +150,12 @@ Both `meltor verify` and every render look through the whole picture and warn ab
 
 The same as functions from `"@danielxir96/meltor"`: `render`, `validate`, `verify`, `soundSource` (`meltor sync`), `compare`, `measureSound` (`meltor sound`), `replaceSound`, `loudness`, `interleaving` and `look`.
 
+### For programs and AI agents
+
+`--json` prints the result of `--check`, `meltor sound` and `meltor verify` as JSON, alone on stdout; messages go to stderr. The exit code is 0 only when all is well. `--check` gives the clips (`render`: those that a render would make), and everything on the timeline with its start and end in seconds; the types are `CheckReport`, `SoundReport` and `Look`. `verify` gives `ok`, `found`, `problems`, `warnings` and `look`.
+
+`--sheet` puts one picture from every part between two cuts on one PNG, with the second and what is on screen below each. Long parts get one every 20 seconds, and there are at most 48 in all. It takes as long as that many `--stills`. [Editing advice](craft.md) says what to look for; `meltor docs craft` prints it.
+
 ## Command
 
 What `meltor --help` prints:
@@ -157,6 +166,7 @@ meltor: videos as code
   meltor <video.ts>                     render it (HLG or SDR, AV1, next to the file)
   meltor <video.ts> --preset youtube    HDR10 with an SDR look for normal screens (.mkv, needs color: "hlg")
   meltor <video.ts> --stills 2,8.5      PNGs of these seconds, no full render
+  meltor <video.ts> --sheet             one labelled picture from every part between two cuts, 24 on a PNG
   meltor <video.ts> --check             find errors and list what would run
   meltor <video.ts> --clean             list finished clips it no longer uses; with --delete, delete them
   meltor <project.mlt>                  render an MLT/Shotcut project
@@ -182,6 +192,7 @@ Output
                            with --lufs off there is none unless you give one
   --range <from>,<to>      render only this part, in seconds
   --mlt <file>             render the clips and write only the Shotcut/MLT project
+  --json                   with --check, sound and verify: the result as JSON; everything else goes to stderr
 
 Clips
   --force [name,...]       render these clips again, or all of them

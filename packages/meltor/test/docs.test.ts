@@ -94,7 +94,7 @@ test("reference.md alone has every option of a video file and of the command", (
 
 test("topics: each prints its part, together they are everything, a wrong one lists them", () => {
   const all = docs(), topics = [...all.matchAll(/^- ([\w-]+): (?!.*README)/gm)].map((m) => m[1]!);
-  assert.deepEqual(topics, ["video", "filters", "render", "command", "sound", "files", "api", "plugins", "example"]);
+  assert.deepEqual(topics, ["video", "filters", "render", "command", "sound", "files", "api", "plugins", "craft", "example"]);
   const parts = topics.map((t) => docs([t]));
   for (const line of all.slice(all.indexOf("\n## ")).split("\n")) assert.ok(parts.some((p) => p.includes(line)), line);
   assert.match(docs(["filters"]), /function rect\(/);
@@ -162,7 +162,7 @@ net.Socket.prototype.connect = no; dns.lookup = no; dns.promises.lookup = no; dg
   const installed = join(app, "node_modules/@danielxir96/meltor"), slug = (h: string) => h.toLowerCase().replace(/[^\w\- ]/g, "").replaceAll(" ", "-");
   const anchors = (file: string) => [...readFileSync(file, "utf8").matchAll(/^#+ (.+)$/gm)].map((m) => slug(m[1]!));
   let checked = 0;
-  for (const name of ["README.md", "docs/reference.md", "docs/plugins.md"]) for (const m of readFileSync(join(installed, name), "utf8").matchAll(/\]\(([^)]+)\)|(?:href|src)="([^"]+)"/g)) {
+  for (const name of ["README.md", "docs/reference.md", "docs/plugins.md", "docs/craft.md"]) for (const m of readFileSync(join(installed, name), "utf8").matchAll(/\]\(([^)]+)\)|(?:href|src)="([^"]+)"/g)) {
     const link = (m[1] ?? m[2])!, own = /^https:\/\/(?:raw\.githubusercontent\.com\/illescasDaniel\/meltor\/main|github\.com\/illescasDaniel\/meltor\/(?:blob|tree)\/main)\/([^#]*)(?:#(.*))?$/.exec(link);
     if (/^https?:/.test(link) && !own) continue;
     const [path = "", hash] = own ? [own[1], own[2]] : link.split("#"), file = own ? join(ROOT, path) : path ? join(installed, dirname(name), path) : join(installed, name);

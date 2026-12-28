@@ -2,6 +2,7 @@
  * Finds mistakes in an MLT project before it is rendered: its structure against MLT's own DTD, and every service and
  * property against the metadata MLT ships. It can't see mistakes in meaning; verify.ts checks the finished file.
  */
+import { LUT } from "./lut.ts";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -36,6 +37,7 @@ export async function validate(file: string, engine: Engine): Promise<Report> {
     for (const e of all) {
       const where = `${e.tag} ${e.attrs["id"] ?? ""} (${service})`;
       if (!known) {
+        if (service === LUT && Object.keys(properties(e)).every((k) => /^(av\.(file|interp)|mlt_service|in|out|_.*|shotcut:.*)$/.test(k))) continue; // the one Meltor writes, and looks into
         if (service.startsWith("avfilter.")) warnings.push(`${where}: avfilter service, parameters not checked`);
         else errors.push(`${where}: unknown ${kind} service`);
         continue;

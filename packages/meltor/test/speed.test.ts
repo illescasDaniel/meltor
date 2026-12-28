@@ -1,6 +1,6 @@
 /** Clips that play faster or slower: which pictures are shown, also where the render was split, and their sound. */
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -10,6 +10,8 @@ import { custom } from "../src/filters.ts";
 import { must } from "../src/process.ts";
 import { Project } from "../src/project.ts";
 import { extendHeld, renderCopy } from "../src/render.ts";
+import { soundCopy } from "../src/sound.ts";
+import { stretchSound } from "../src/speed.ts";
 import { Timeline } from "../src/timeline.ts";
 import { validate } from "../src/validate.ts";
 import { type Build, video } from "../src/video.ts";
@@ -92,4 +94,45 @@ test("a converted part has every picture that is shown, once", { skip }, async (
   near(await levels(2, 10, 30), (i) => 2 * (i + 10), 30);
   near(await levels(1.5, 0, 20), (i) => 1.5 * i, 20);
   near(await levels(0.5, 60, 20), (i) => 30 + i / 2, 20);
+});
+
+test("sound: in time with the picture, as high as before, and nothing of what was cut off", { skip }, async () => {
+  // A tone of 440 Hz for a quarter of a second, once a second, for 8 seconds; the 4th one is 880 Hz.
+  await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*t*if(between(t,4,5),880,440))*lt(mod(t,1),0.25)':s=44100:d=8", "-c:a", "pcm_s16le", join(dir, "beeps.wav")]);
+  for (const [speed, from, late] of [[2, 1.5, 25], [1.5, 0, 25], [0.5, 2.5, 60], [5, 0.5, 25]] as const) {
+    const p = new Project({ width: 64, height: 64, fps: [30, 1], hlg: false }), start = 7, frames = Math.floor((3 / speed) * 30), a = Math.round((from / speed) * 30);
+    p.add(p.track("a", "audio"), { path: join(dir, "beeps.wav"), start, from: a, frames, speed });
+    const copy = soundCopy(parseXml(p.toXml()), dir), mlt = join(dir, "s.mlt"), wav = join(dir, "s.wav");
+    await stretchSound(engine!, copy, dir, dir);
+    await writeFile(mlt, formatXml(copy));
+    await must("melt", engine!.melt, [mlt, "-consumer", `avformat:${wav}`, "video_off=1", "vn=1", "acodec=pcm_s16le", "ar=48000", "channels=2", "real_time=-1"], { env: { ...process.env, QT_QPA_PLATFORM: "offscreen" } });
+    const raw = (await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-i", wav, "-ac", "1", "-f", "f32le", "-"])).stdout, x = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + (raw.length & ~3)));
+    const level = (t: number) => Math.hypot(...x.subarray(Math.round(t * 48000), Math.round(t * 48000) + 240)) / Math.sqrt(240), t0 = start / 30 - a / 30, end = (start + frames) / 30;
+    const crossings = (t: number, d: number) => { let n = 0; for (let i = Math.round(t * 48000); i < (t + d) * 48000; i++) if (x[i]! < 0 && x[i + 1]! >= 0) n++; return n / d; };
+    for (let t = 0; t < start / 30 - 0.01; t += 0.005) assert.ok(level(t) < 0.001, `${speed}: sound at ${t} s, before the clip`);
+    for (let beep = Math.ceil(from + 0.3); beep / speed + t0 + 0.25 / speed < end; beep++) {
+      const at = t0 + beep / speed;
+      assert.ok(level(at + 0.08 / speed + 0.02) > 0.2, `${speed}: no beep ${beep} at ${at} s`);
+      assert.ok(level(at - late / 1000 - 0.01) < 0.05 && level(at + 0.25 / speed + late / 1000) < 0.05, `${speed}: beep ${beep} isn't at ${at} s`);
+      const hz = crossings(at + 0.02, Math.max(0.03, 0.2 / speed - 0.03));
+      assert.ok(Math.abs(hz - (beep === 4 ? 880 : 440)) < 45, `${speed}: beep ${beep} has ${hz} Hz`);
+    }
+  }
+});
+
+test("sound: only what is mixed is made", { skip }, async () => {
+  const p = new Project({ width: 64, height: 64, fps: [30, 1], hlg: false }), track = p.track("a", "audio"), path = join(dir, "n.mkv");
+  p.add(track, { path, start: 0, frames: 40, speed: 2 });
+  p.add(track, { path, start: 50, from: 10, frames: 100, speed: 0.5 });
+  const kept = async (window: [number, number]) => {
+    const copy = soundCopy(parseXml(p.toXml()), dir), out = await mkdtemp(join(dir, "part-"));
+    await stretchSound(engine!, copy, dir, out, window);
+    const now = elements(copy, "producer").map((e) => properties(e)["mlt_service"]).filter((s) => s !== "color"), files = await readdir(out);
+    // The first sample that isn't silence, in frames.
+    const first = await Promise.all(files.map(async (f) => { const b = await readFile(join(out, f)); return Math.floor((b.subarray(44).findIndex((x) => x !== 0) / 6 / 1600) + 0.05); }));
+    return [now, first];
+  };
+  assert.deepEqual(await kept([0, 30]), [["avformat-novalidate", "timewarp"], [0]]);
+  assert.deepEqual(await kept([70, 72]), [["timewarp", "avformat-novalidate"], [30]]);
+  assert.deepEqual(await kept([42, 45]), [["timewarp", "timewarp"], []]);
 });

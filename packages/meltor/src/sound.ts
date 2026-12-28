@@ -9,6 +9,7 @@ import { pictureId, pictureTag } from "./picture.ts";
 import { must } from "./process.ts";
 import { isMedia, type ProjectInfo, readProject, renderCopy, windowFrames } from "./render.ts";
 import { finish, loudness, partOf, traits } from "./verify.ts";
+import { stretchSound } from "./speed.ts";
 import { type Element, element, formatXml, properties, walk } from "./xml.ts";
 
 type Log = (line: string) => void;
@@ -37,7 +38,9 @@ async function withMix<T>(engine: Engine, mlt: string, settings: SoundSettings, 
   before(info, frames);
   await mkdir(work, { recursive: true });
   const dir = await mkdtemp(join(work, "sound-")), copy = join(dir, "sound.mlt"), wav = join(dir, "sound.wav");
-  await writeFile(copy, formatXml(soundCopy(root, dirname(resolve(mlt)))));
+  const sounds = soundCopy(root, dirname(resolve(mlt)));
+  await stretchSound(engine, sounds, dirname(resolve(mlt)), dir, plan.frames);
+  await writeFile(copy, formatXml(sounds));
   const mix = await startMix(engine, copy, wav, join(dir, "melt-sound.log"), plan);
   try { await mix.done(); } catch (e) { await rm(wav, { force: true }); throw e; } finally { await mix.stop(); }
   try { return await use(wav, plan, info, frames); } finally { await rm(dir, { recursive: true, force: true }); }

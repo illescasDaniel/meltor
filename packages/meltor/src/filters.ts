@@ -89,6 +89,12 @@ export function liftGammaGain({ lift = 0, gamma = 1, gain = 1 }: { lift?: Rgb; g
   return { service: "movit.lift_gamma_gain", props: { ...rgb("lift", lift), ...rgb("gamma", gamma), ...rgb("gain", gain) } };
 }
 
+/**
+ * A look from a 3D colour table, a .cube file of up to 129 points a side. It gets the colours of the video as they are: Rec.709,
+ * or HLG in an HLG video, so a table made for SDR doesn't fit one that is HLG. A relative path starts at the video file.
+ */
+export const lut = (path: string): Filter => ({ service: "avfilter.lut3d", props: { "av.file": path, "av.interp": "tetrahedral" } });
+
 /** 0 is grey, 1 changes nothing. */
 export const saturation = (value: number): Filter => ({ service: "movit.saturation", props: { saturation: value.toFixed(4) } });
 

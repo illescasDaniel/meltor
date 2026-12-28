@@ -1,9 +1,9 @@
 /** What the `meltor` command does with a video file: plan, render the clips, write the .mlt, render it, check it. */
 import { existsSync } from "node:fs";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isClip, isSoundClip, type RenderContext, type SoundClip, soundId } from "./clip.ts";
+import { type Color, isClip, isSoundClip, type RenderContext, type SoundClip, soundId } from "./clip.ts";
 import { Clips, type Job, type SoundJob, type Unused } from "./clips.ts";
 import { type Engine, findEngine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
@@ -14,6 +14,7 @@ import { capSelf, defaultMemoryMax } from "./melt.ts";
 import { must } from "./process.ts";
 import type { Project } from "./project.ts";
 import { planRender, readProject, render, type RenderSettings } from "./render.ts";
+import { label, moments, sheets } from "./sheet.ts";
 import { checkReplacement, measureSound, replaceSound, type SoundReport } from "./sound.ts";
 import { roundEven, short, toFrames } from "./time.ts";
 import { type Still, Timeline, UnknownLength } from "./timeline.ts";
@@ -107,6 +108,18 @@ export function outputFile(input: string, o: Pick<RunOptions, "out" | "overwrite
   return out;
 }
 
+/** What `--check` finds, as data. Times are in seconds. */
+export interface CheckReport {
+  /** Names of the clips that a render would make. */
+  render: string[];
+  video: { width: number; height: number; fps: number; color: Color };
+  /** Clips from plugins. `exact`: false when the length is a guess, because the clip isn't made yet. */
+  clips: { name: string; plugin: string; file: string; kind: "picture" | "sound"; current: boolean; why?: string; seconds?: number; exact: boolean }[];
+  /** Everything on the timeline, in the order of the tracks; not there when only a render can tell the length of a clip. */
+  timeline?: { seconds: number; frames: number; exact: boolean; clips: { track: string; kind: "video" | "audio" | "voice"; name: string; start: number; end: number }[] };
+  warnings: string[];
+}
+
 export class Run {
   readonly file: string;
   readonly name: string;
@@ -179,33 +192,40 @@ export class Run {
   }
 
   /** List what would run and check everything that can be checked without a render. */
-  async check(): Promise<{ render: string[] }> {
-    const { timeline, clips, jobs } = await this.#open(), render: string[] = [];
+  async check(): Promise<CheckReport> {
+    const { timeline, clips, jobs } = await this.#open(), render: string[] = [], { width, height, fps, color } = timeline.video.format;
+    const report: CheckReport = { render, video: { width, height, fps: fps[0] / fps[1], color }, clips: [], warnings: [] };
     for (const j of clips.sounds.values()) {
       const again = !j.done || this.#forced(j.clip.name);
       if (again) render.push(j.clip.name);
-      this.log(`  sound "${j.clip.name}" (${j.clip.plugin}, ${j.clip.file}): ${again ? `make, ${j.why || "forced"}` : "current"}; ${j.done ? "" : "about "}${(j.done?.timing ?? j.clip.estimate).duration.toFixed(1)} s`);
+      const { duration } = j.done?.timing ?? j.clip.estimate;
+      report.clips.push({ name: j.clip.name, plugin: j.clip.plugin, file: j.clip.file, kind: "sound", current: !again, ...(again ? { why: j.why || "forced" } : {}), seconds: duration, exact: !!j.done });
+      this.log(`  sound "${j.clip.name}" (${j.clip.plugin}, ${j.clip.file}): ${again ? `make, ${j.why || "forced"}` : "current"}; ${j.done ? "" : "about "}${duration.toFixed(1)} s`);
     }
     const guessed = [...clips.sounds.values()].filter((j) => !j.done).length;
     for (const j of jobs) {
       const again = !j.done || this.#forced(j.clip.name);
       if (again) render.push(j.clip.name);
       const o = await clips.describe(j), frames = j.done?.frames ?? o.frames;
+      report.clips.push({ name: j.clip.name, plugin: j.clip.plugin, file: j.clip.file, kind: "picture", current: !again, ...(again ? { why: j.why || "forced" } : {}), ...(frames ? { seconds: frames / (typeof o.fps === "number" ? o.fps : o.fps ? o.fps[0] / o.fps[1] : fps[0] / fps[1]) } : {}), exact: !!j.done });
       this.log(`  clip "${j.clip.name}" (${j.clip.plugin}, ${j.clip.file}): ${again ? `render, ${j.why || "forced"}` : "current"}; ${o.width}x${o.height}, ${frames ? `${frames} frames` : "length known after its render"}${o.alpha ? ", transparent" : ""}`);
     }
     try {
       const project = await timeline.build({ lock: this.#gpu, dry: true });
       const mlt = await this.#write(project, join(this.work, `${this.name}.check.mlt`));
-      await this.#validate(mlt);
-      (await svgTextWarnings((await readProject(mlt)).root, this.work)).forEach((w) => this.log(w));
+      const warn = (w: string) => { report.warnings.push(w.replace(/^warning: /, "")); this.log(w); };
+      await checkProject(this.engine, mlt, warn);
+      (await svgTextWarnings((await readProject(mlt)).root, this.work)).forEach(warn);
       await rm(mlt);
+      report.timeline = { seconds: project.toSeconds(project.length), frames: project.length, exact: !guessed, clips: timeline.shown.map(({ start, end, ...s }) => ({ ...s, start: project.toSeconds(start), end: project.toSeconds(end) })) };
       this.log(`timeline: ${project.length} frames, ${short(project.toSeconds(project.length))} s, ${project.tracks.length} tracks; no errors${guessed ? `. ${guessed} sound${guessed === 1 ? " is" : "s are"} not made yet, so times are a guess` : ""}`);
     } catch (e) {
       if (!(e instanceof UnknownLength)) throw e;
+      report.warnings.push(`timeline not checked: ${e.message}`);
       this.log(`timeline not checked: ${e.message}`);
     }
     this.log(render.length ? `to render: ${render.join(", ")}` : "every clip is current");
-    return { render };
+    return report;
   }
 
   /** List the clips in the work folder that this video doesn't use, such as older versions of its scenes, and delete them if asked. */
@@ -295,15 +315,38 @@ export class Run {
     return out;
   }
 
+  /**
+   * Contact sheets: PNGs with one labelled picture from every part between two cuts, 24 on each. Clips that are not rendered
+   * give one frame, as for stills().
+   */
+  async sheet(): Promise<string[]> {
+    const { timeline } = await this.#open(true).finally(() => this.#free()), fps = timeline.video.format.fps[0] / timeline.video.format.fps[1];
+    let project: Project;
+    try { project = await timeline.build({ lock: this.#gpu, dry: true }); } catch (e) { throw e instanceof UnknownLength ? new MeltorError(`${message(e)}. Render it first, or give it a duration`) : e; }
+    const all = moments(timeline.shown, project.length, fps), dir = await mkdtemp(join(this.work, "sheet-")), quiet = (l: string) => { if (!l.includes(dir)) this.log(l); };
+    this.log(`contact sheet: ${all.length} pictures`);
+    try {
+      const files = await this.#stills(all.map((m) => m.frame), dir, quiet);
+      await mkdir(join(this.work, "stills"), { recursive: true });
+      const made = await sheets(this.engine, all.map((m, i) => ({ file: files[i]!, label: label(m, fps) })), dir, (n) => join(this.work, "stills", `${this.name}-sheet${n > 1 ? `-${n}` : ""}.png`));
+      for (const f of made) this.log(`sheet: ${f}`);
+      return made;
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }
+
   /** PNGs of the finished picture at some seconds. Clips that are not rendered give one frame instead of a full render. */
-  async stills(seconds: readonly number[]): Promise<string[]> {
+  stills(seconds: readonly number[]): Promise<string[]> {
+    return this.#stills(seconds.map((s) => ({ s })), join(this.work, "stills"), this.log);
+  }
+
+  async #stills(wanted: readonly (number | { s: number })[], dir: string, log: Log): Promise<string[]> {
     const { timeline, clips, jobs } = await this.#open(true).catch(async (e: unknown) => { await this.#free(); throw e; }), { fps, color } = timeline.video.format;
-    const dir = join(this.work, "stills"), files: string[] = [];
+    const files: string[] = [];
     await mkdir(dir, { recursive: true });
     for (const j of jobs) if (!j.done && !j.clip.still) this.log(`  clip "${j.clip.name}" can't give single frames: it is missing from the stills until it is rendered (${j.why})`);
     try {
-      for (const s of seconds) {
-        const frame = toFrames(s, fps), made: string[] = [];
+      for (const w of wanted) {
+        const frame = typeof w === "number" ? w : toFrames(w.s, fps), s = typeof w === "number" ? (w * fps[1]) / fps[0] : w.s, made: string[] = [];
         const picture: Still["picture"] = async (job, output, k) => {
           if (!job.clip.still) return undefined;
           const png = join(dir, `.${job.clip.name}-${job.key}-${k}.png`), file = png.replace(/png$/, output.alpha ? "mov" : "mp4");
@@ -325,7 +368,7 @@ export class Run {
         const tone = color === "hlg" ? `${toneMap("arib-std-b67")},` : "";
         await must(`the still at ${s} s`, this.engine.ffmpeg, ["-v", "error", "-y", "-i", video, "-frames:v", "1", "-vf", `${tone}scale='min(1920,iw)':-2`, png]);
         for (const f of [...made, mlt, video, join(dir, `.${id}.work`)]) await rm(f, { recursive: true, force: true });
-        this.log(`${short(s)} s: ${png}`);
+        log(`${short(s)} s: ${png}`);
         files.push(png);
       }
     } catch (e) { throw e instanceof UnknownLength ? new MeltorError(`${message(e)}. Render it first, or give it a duration`) : e; } finally { await this.#free(); }

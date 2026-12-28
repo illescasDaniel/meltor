@@ -15,7 +15,7 @@ import { type Element, elements, properties, property, walk } from "./xml.ts";
 const SERVICE = "movit.rounded_shadow";
 const OPAQUE = /^(yuv4|yuvj4|nv12|nv16|nv24|p010|p016|p210|p410|rgb24|bgr24|rgb48|bgr48|gbrp(?!a)|gray)/;
 /** Filters that may come before the rectangle: they leave an opaque layer opaque. */
-const KEEP_OPAQUE = new Set(["crop", "movit.lift_gamma_gain", "movit.saturation"]);
+const KEEP_OPAQUE = new Set(["crop", "movit.lift_gamma_gain", "movit.saturation", "movit.lut3d"]);
 
 type Props = Record<string, string>;
 export interface Picture { width: number; height: number; pix_fmt?: string; sample_aspect_ratio?: string; tags?: Props; side_data_list?: { rotation?: number }[] }

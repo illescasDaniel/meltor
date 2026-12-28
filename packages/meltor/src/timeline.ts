@@ -8,6 +8,7 @@ import type { Engine } from "./engine.ts";
 import { MeltorError } from "./errors.ts";
 import { fade, type Filter, rect, volume } from "./filters.ts";
 import type { Lock } from "./lock.ts";
+import { checkLut, LUT } from "./lut.ts";
 import { type MediaInfo, probe, videoSize } from "./media.ts";
 import { each } from "./process.ts";
 import { type Cut, type Entry, Project } from "./project.ts";
@@ -30,6 +31,8 @@ export interface Still {
 interface BuildOptions { lock: () => Promise<Lock>; dry?: Dry; still?: Still; listen?: boolean }
 /** A clip with sound, in frames. */
 interface Heard { path: string; start: number; from: number; frames: number; speed?: number | undefined }
+/** A clip on the timeline, from frame `start` up to but not including `end`. */
+export interface Shown { track: string; kind: "video" | "audio" | "voice"; name: string; start: number; end: number }
 interface Span { start: number; from: number; frames: number }
 
 export class Timeline {
@@ -39,6 +42,8 @@ export class Timeline {
   readonly #clips: Clips;
   readonly media = new Map<string, MediaInfo>();
   readonly jobs = new Map<Clip, Job>();
+  /** What the last build put on the timeline. */
+  shown: Shown[] = [];
   readonly #speech = new Map<string, Promise<Speech[]>>();
 
   constructor(video: Video, dir: string, engine: Engine, clips: Clips) {
@@ -57,6 +62,7 @@ export class Timeline {
         if (typeof p.source === "string") use(p.source, this.#where(p));
         else if (!isSoundClip(p.source)) placements.set(p.source, [...(placements.get(p.source) ?? []), p]);
       }
+      for (const p of t.items) for (const f of p.options.filters ?? []) { const table = this.#table(f); if (table) await checkLut(table, this.#where(p)); }
       t.voice?.cuts.forEach((c, i) => typeof c.path === "string" && use(c.path, `voice "${t.name}", cut ${i + 1}`));
     }
     const missing = [...uses].filter(([f]) => !existsSync(f));
@@ -86,6 +92,7 @@ export class Timeline {
     const { format, title, tracks, gain } = this.video, { fps } = format;
     const project = new Project({ ...format, hlg: format.color === "hlg", ...(title === undefined ? {} : { title }) });
     project.gain = gain;
+    this.shown = [];
     const files = [...tracks.filter((t) => t.kind === "audio").flatMap((t) => t.items.map((p) => p.source)), ...tracks.flatMap((t) => t.voice?.cuts.map((c) => c.path) ?? [])];
     const heard = new Set(files.filter((f) => typeof f === "string").map(this.#path));
     // What is heard on each track, and the clips that wait for it, because their volume depends on it.
@@ -114,6 +121,7 @@ export class Timeline {
         else if (!audio) throw new MeltorError(`${what}: duck: the clip has no sound here`);
         else waiting.push({ p, start, frames, add });
         end = start + frames;
+        this.shown.push({ track: t.name, kind: t.kind, name: source.name, start, end });
         placed.push({ start, end, what });
       }
     }
@@ -144,9 +152,14 @@ export class Timeline {
     return has && (p.options.audio ?? !heard.has(this.#path(p.source as string)));
   }
 
+  /** The colour table of a filter. */
+  #table({ service, props }: Filter): string | undefined {
+    return service === LUT && typeof props !== "function" && props["av.file"] ? resolve(this.#dir, props["av.file"]) : undefined;
+  }
+
   #filters(p: Placement): Filter[] {
     const o = p.options, f = typeof o.fade === "number" ? { in: o.fade, out: o.fade } : o.fade;
-    return [...(o.rect ? [rect(o.rect)] : []), ...(o.filters ?? []),
+    return [...(o.rect ? [rect(o.rect)] : []), ...(o.filters ?? []).map((f) => { const table = this.#table(f); return table ? { ...f, props: { ...f.props, "av.file": table } } : f; }),
       ...(f ? [fade(f.in ?? 0, f.out ?? 0)] : []), ...(o.volume ? [volume(o.volume)] : [])];
   }
 
@@ -222,6 +235,7 @@ export class Timeline {
       return { path, clean: !!made, start: toFrames(start, fps), end: toFrames(end, fps), from: toFrames(from, fps) };
     });
     project.voice(name, placed, options);
+    placed.forEach((c, i) => { const p = cuts[i]!.path; this.shown.push({ track: name, kind: "voice", name: isSoundClip(p) ? p.name : p, start: c.start, end: c.end }); });
     return placed.map((c) => ({ path: c.path, start: c.start, from: c.from, frames: c.end - c.start }));
   }
 }

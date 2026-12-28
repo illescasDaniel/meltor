@@ -17,6 +17,7 @@ import type { Engine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { addMetadata, CHECK_FRAMES, checkHdr10, encodeArgs, finishAv1, type HdrMetadata, LUT_MIME, LUT_NAME, LUT_SIZE, measure, MULTIPASS, parseMetadata, PQ_CODECS, readLut } from "./hdr10.ts";
 import { countFrames, probe, MAXRATE } from "./media.ts";
+import { hasGpuLut, lutsToGpu } from "./lut.ts";
 import { autoJobs, bytes, endSlice, lowMemory, memorySlice, startMelt } from "./melt.ts";
 import { describeLevels, encodeSound, levels, mux, planSound, type SoundPlan, startMix } from "./mix.ts";
 import { pictureId, pictureTag } from "./picture.ts";
@@ -25,6 +26,7 @@ import { pqEngine, pqInOnePass } from "./pq.ts";
 import { isStopping, lastLines, must } from "./process.ts";
 import { Project } from "./project.ts";
 import { hasGpuShadows, shadowsToGpu } from "./shadows.ts";
+import { stretchSound } from "./speed.ts";
 import { svgFonts } from "./svg-text.ts";
 import { roundEven, short } from "./time.ts";
 import { type Element, element, elements, formatXml, parseXml, properties, property, setProperty, walk } from "./xml.ts";
@@ -433,9 +435,14 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   log(`rendering ${frames} frames (${short(frames / info.fps)} s), ${info.hlg ? (plan.pq ? "HLG to HDR10" : "HLG") : "SDR"}`);
   const made = pictureTag(out, await pictureId(engine, root, folder, plan.frames)); // before the render: a file may change while it runs
   const soundMlt = join(work, `${name}.sound.mlt`), pictureMlt = join(work, `${name}.picture.mlt`), wav = join(work, "sound.wav"), opus = join(work, "sound.mka"), video = join(work, "picture.mp4");
-  await writeFile(soundMlt, formatXml(renderCopy(root, folder, false)));
+  const sounds = renderCopy(root, folder, false), stretched = join(work, "speed");
+  await rm(stretched, { recursive: true, force: true });
+  await mkdir(stretched);
+  await stretchSound(engine, sounds, folder, stretched, plan.frames);
+  await writeFile(soundMlt, formatXml(sounds));
   const copy = renderCopy(root, folder, true);
   if (extendHeld(copy, engine.holdsFrames) && !engine.holdsFrames) log("warning: this engine is older than melty v0.2.1: keyframes stop where a clip's source ends, also in stills of clips that are not rendered");
+  await lutsToGpu(copy, folder, hasGpuLut(engine), log);
   if (hasGpuShadows(engine)) await shadowsToGpu(copy, engine, log);
   const fonts = await svgFonts(copy, folder, join(work, "svg"), log);
   let twice: string | undefined, melty = engine;
@@ -469,6 +476,7 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   }
   await mux(engine, finished, opus, out, frames, [...made, ...await attachLut(plan, work, log)]);
   for (const f of [finished, wav, opus]) await rm(f); // as big as the video; the logs stay
+  await rm(stretched, { recursive: true, force: true });
   await rm(join(work, "pq-engine"), { recursive: true, force: true });
   return { ...plan, total: frames, info };
 }

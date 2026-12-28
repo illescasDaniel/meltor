@@ -31,6 +31,7 @@ const TOPICS: Topic[] = [
   { name: "files", about: ".mlt projects, checking and comparing finished files", sections: ["Projects and finished files"], modules: ["verify", "validate", "look"] },
   { name: "api", about: "the other functions and classes, for scripts and plugins" },
   { name: "plugins", about: "write a plugin: guide, the Clip interface, helpers for browser scenes and for models in Python", modules: ["clip", "browser/", "python"] },
+  { name: "craft", about: "editing advice: reading times, movement, cuts, sound, and how to look at a video you can't watch" },
   { name: "example", about: "one complete video file" },
 ];
 
@@ -182,6 +183,7 @@ export function docs(wanted: readonly string[] = [], cwd = process.cwd()): strin
   const print = (t: Topic): string => {
     const blocks = text.filter((s) => t.sections?.includes(s.heading)).map((s) => s.text.trim()), code: string[] = [];
     if (t.name === "plugins") blocks.push(file("plugins.md").replace(/^# /, "## "));
+    if (t.name === "craft") blocks.push(file("craft.md").replace(/^# /, "## "));
     if (t.name === "example") blocks.push(`## A complete video file\n\n\`\`\`ts\n${file("example.ts")}\n\`\`\``);
     const mine = all.filter((p) => topicOf(p.declaration) === t.name), inner = parts.filter((d) => topicOf(d) === t.name);
     for (const [first, ...more] of Map.groupBy(mine, (p) => `${p.path} ${p.inside}`).values()) {
