@@ -41,7 +41,11 @@ test("what a table has to be", async () => {
     ["", /no LUT_3D_SIZE/], [table("LUT_3D_SIZE 2", 7), /7 table lines, expected 2\^3 = 8/], [table("LUT_1D_SIZE 8"), /line 1: LUT_1D_SIZE is not supported, only 3D tables are/],
     [table("LUT_3D_SIZE 2\nDOMAIN_MAX 2 2 2"), /line 2: only a table from 0 to 1/], [table("LUT_3D_SIZE 1", 1), /LUT_3D_SIZE is 1: expected 2 to 129/], [table("LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0 1"), /line 2: LUT_3D_INPUT_RANGE is not supported/],
     [table("LUT_3D_SIZE 2", 7, "1 1\n"), /bad table line "1 1"/],
+    // What FFmpeg can't read: melt would go on without the table.
+    [`\ufeff${table("LUT_3D_SIZE 2")}`, /byte order mark/], [table(" LUT_3D_SIZE 2"), /line 1: remove the space before LUT_3D_SIZE/], [table("LUT_3D_SIZE 2").replace(/^(.*)\n(.*)/, "$2\n$1"), /line 1: colours before LUT_3D_SIZE/], [table(`LUT_3D_SIZE 2\n#${"x".repeat(600)}`), /a line is too long/],
   ] as const) await assert.rejects(check(text), error);
+  await writeFile(join(dir, "look.txt"), table("LUT_3D_SIZE 2"));
+  await assert.rejects(checkLut(join(dir, "look.txt"), "a"), /its name has to end in \.cube/);
   await assert.rejects(checkLut(join(dir, "none.cube"), 'track "a", clip 1'), /track "a", clip 1: colour table .*none\.cube: /);
 });
 

@@ -1,6 +1,6 @@
 /** Finished pieces of the picture are used again, but only where nothing changed. */
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -56,6 +56,15 @@ test("a piece is another one only when something in it is", { skip }, async () =
   // What fonts or other files can change is never known to be the same.
   await writeFile(join(dir, "sign.svg"), "<svg/>");
   for (const scene of [{ filters: [custom("qtext", { argument: "Hello" })] }, { path: "sign.svg", image: true }, { path: "frames-%04d.png", image: true }, { path: "gone.mp4" }]) assert.deepEqual((await ids(project(scene), ...parts)).map((x) => x === undefined), [false, true, true]);
+  // In a project from elsewhere: links, filters of an entry, and what isn't known, such as times that aren't frames.
+  const [other] = [parts[2]], xml = project({}).toXml(), at = xml.lastIndexOf("</producer>"), entries = [...xml.matchAll(/<entry [^>]*producer="[^"]*"[^>]*\/>/g)], last = entries.at(-1)!;
+  const from = async (x: string) => (await pieceIds(engine!, renderCopy(parseXml(x), dir, true), dir))(other);
+  const link = (map: string) => from(`${xml.slice(0, at)}<link><property name="mlt_service">timeremap</property><property name="time_map">${map}</property></link>${xml.slice(at)}`);
+  const entry = (inside: string, x = last[0]) => from(xml.slice(0, last.index) + x.replace("/>", `>${inside}</entry>`) + xml.slice(last.index + last[0].length)), bright = (n: number) => entry(`<filter><property name="mlt_service">brightness</property><property name="level">${n}</property></filter>`);
+  const seen = [await from(xml), await link("0=0"), await link("0=1"), await bright(1), await bright(2)];
+  assert.ok(seen.every(Boolean), String(seen));
+  assert.equal(new Set(seen).size, 5);
+  assert.deepEqual([await entry("<other/>"), await entry("", last[0].replace(/out="\d+"/, 'out="00:00:03.000"'))], [undefined, undefined]);
   // A clip that is made again under its name, with the same size: for a large file its time counts too.
   await writeFile(join(dir, "clip-0123456789abcdef.mov"), Buffer.alloc(4 << 20));
   const [big] = await ids(project({ path: "clip-0123456789abcdef.mov" }), [100, 199]);
@@ -101,6 +110,25 @@ test("a render makes the pieces that changed or are missing, and the file is the
   assert.deepEqual(await go(400), all);
   assert.match(lines.join("\n"), /may be damaged, so they are made again/);
   assert.equal(new Set(md5).size, 1);
+  // Parts that start elsewhere have other key frames. The pieces they take the place of go.
+  const kept = async () => (await readdir(join(work, "pieces"))).filter((f) => f.endsWith(".mp4")).length;
+  const before = await kept();
+  for (const first of [30, 60, 90]) assert.equal((await go(400, { frames: [first, first + 479] })).length, 4);
+  assert.ok(await kept() <= before + 5, `${await kept()} pieces`);
+});
+
+test("when joining fails for good, pieces are made again only once", { skip }, async () => {
+  const gpu = await fakeGpu(engine!, join(dir, "gpu2")), work = join(dir, "work2"), p = new Project({ width: 320, height: 192, fps: [30, 1], hlg: false }), mlt = join(dir, "y.mlt");
+  p.add(p.track("back", "video"), { path: "back.mp4", start: 0, frames: 360 });
+  await writeFile(mlt, p.toXml());
+  const go = (name: string) => render(gpu.engine, mlt, join(dir, name), { jobs: 2, retries: 0, lufs: null }, work, () => {});
+  await go("y1.mp4");
+  await gpu.calls();
+  for (const f of await readdir(join(work, "pieces"))) if (f.startsWith("120-239-")) await rm(join(work, "pieces", f));
+  await rm(join(work, "picture.mp4"), { recursive: true, force: true });
+  await mkdir(join(work, "picture.mp4/x"), { recursive: true }); // a file can't be written there
+  await assert.rejects(go("y2.mp4"), /joining the pieces/);
+  assert.deepEqual((await gpu.calls()).sort(), ["0-119", "120-239", "240-359"]);
 });
 
 test("the settings and the engine belong to a piece", { skip }, async () => {

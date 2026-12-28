@@ -17,7 +17,7 @@ const LEFT_OUT = /^(shotcut:|_|set\.test_audio$|audio_index$|astream$|xml_retain
 const MADE = /^(.+-[0-9a-f]{16})(-\d+)?\.(mp4|mov)$/;
 
 /** Pictures that can change without a change here: they depend on fonts, on other files, or on a whole folder. */
-const OPEN_FILE = /\.(svgz?|mlt|xml|kdenlive|html?|json|txt|ass|srt)$/i, OPEN_SERVICE = /text|title|pango|subtitle|\.ass$|timer|webvfx|glaxnimate|typewriter|xml|consumer|count$/;
+const OPEN_FILE = /\.(svgz?|mlt|xml|kdenlive|html?|json|txt|ass|srt)$/i, OPEN_SERVICE = /text|title|pango|subtitle|\.ass$|^timer$|webvfx|glaxnimate|typewriter|xml|consumer|count$/;
 const IN_FILE = / ?file [0-9a-f]{32}( [\d.]+)?$/;
 
 type Span = readonly [first: number, last: number];
@@ -48,23 +48,34 @@ async function reader(engine: Engine, root: Element, folder: string, exact: bool
     return [source ? "producer" : e.tag, name, props, ...(exact ? [e.attrs["in"], e.attrs["out"]] : [])];
   };
   const isSound = (e: Element) => sound.has(`${e.tag} ${properties(e)["mlt_service"]}`);
+  /** What a project can also have, but no one here knows how to describe. */
+  const unknown = (e: Element, seen: { open: boolean }, ...known: string[]) => { if (elements(e).some((c) => c.tag !== "property" && c.tag !== "filter" && !known.includes(c.tag))) seen.open = true; };
   const filters = async (e: Element, seen: { open: boolean }): Promise<unknown[]> => { const out = []; for (const f of elements(e, "filter")) if (!isSound(f)) out.push([await service(f, seen), f.attrs["in"], f.attrs["out"]]); return out; };
   /** `span`: the part of the timeline that counts, only for the timeline itself and its tracks. Undefined: nothing of this track is in it. */
   const describe = async (e: Element | undefined, seen: { open: boolean }, span?: Span): Promise<unknown> => {
-    if (!e) return null;
+    if (!e) { seen.open = true; return null; }
     if (e.tag === "playlist") {
       const list: unknown[] = [];
       let at = 0;
       for (const c of elements(e)) {
         if (c.tag === "blank") at += Number(c.attrs["length"]);
         if (c.tag !== "entry") continue;
+        unknown(c, seen);
         const { in: a = "0", out: b = "0" } = c.attrs, end = at + Number(b) - Number(a);
-        if (!span || (at <= span[1] && end >= span[0])) list.push([at, a, b, await describe(byId.get(c.attrs["producer"]), seen)]);
+        if (!Number.isFinite(end) || c.attrs["out"] === undefined) seen.open = true; // times that aren't frames
+        if (!span || !(at > span[1] || end < span[0])) { const own = await filters(c, seen); list.push([at, a, b, await describe(byId.get(c.attrs["producer"]), seen), ...(own.length ? [own] : [])]); }
         at = end + 1;
       }
+      unknown(e, seen, "entry", "blank");
       return span && !list.length ? undefined : [list, await filters(e, seen)];
     }
-    if (e.tag !== "tractor") return [await service(e, seen), await filters(e, seen)];
+    if (e.tag !== "tractor") {
+      unknown(e, seen, "link");
+      const links = [];
+      for (const l of elements(e, "link")) links.push([await service(l, seen), l.attrs["in"], l.attrs["out"]]);
+      return [await service(e, seen), await filters(e, seen), ...(links.length ? [links] : [])];
+    }
+    unknown(e, seen, "track", "transition");
     // Tracks that are only heard, or have nothing in the span, are left out, and the others are counted again.
     const shown: { i: number; track: unknown }[] = [];
     for (const [i, t] of elements(e, "track").entries()) {

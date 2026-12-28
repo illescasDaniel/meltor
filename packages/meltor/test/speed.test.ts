@@ -1,6 +1,6 @@
 /** Clips that play faster or slower: which pictures are shown, also where the render was split, and their sound. */
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -12,6 +12,7 @@ import { Project } from "../src/project.ts";
 import { extendHeld, renderCopy } from "../src/render.ts";
 import { soundCopy } from "../src/sound.ts";
 import { stretchSound } from "../src/speed.ts";
+import { rateAt } from "../src/time.ts";
 import { Timeline } from "../src/timeline.ts";
 import { validate } from "../src/validate.ts";
 import { type Build, video } from "../src/video.ts";
@@ -94,6 +95,26 @@ test("a converted part has every picture that is shown, once", { skip }, async (
   near(await levels(2, 10, 30), (i) => 2 * (i + 10), 30);
   near(await levels(1.5, 0, 20), (i) => 1.5 * i, 20);
   near(await levels(0.5, 60, 20), (i) => 30 + i / 2, 20);
+  near(await levels(1 / 3, 150, 20), (i) => (150 + i) / 3, 20);
+  // The rate of the file says where a part starts, also after half an hour.
+  assert.deepEqual([rateAt([60, 1], 2), rateAt([60000, 1001], 1), rateAt([60, 1], 1 / 3), rateAt([60, 1], 25 / 24)], [[30, 1], [60000, 1001], [180, 1], [288, 5]]);
+  for (const speed of [0.123, 1.234567, Math.PI, 0.7, 19.99]) { const [n, d] = rateAt([60000, 1001], speed); assert.ok(Math.abs((108000 * d) / n - (108000 * speed * 1001) / 60000) < 1e-4 && n < 2 ** 31, `${speed}: ${n}/${d}`); }
+});
+
+test("slow motion from late in a long recording: the file is larger than 4 GB, but takes no space", { skip }, async () => {
+  const beep = join(dir, "long.mka"); // silence for half an hour and more, then a tone from 1602 s on
+  await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*t*440)*gte(t,1602)':s=8000:d=1610", "-c:a", "flac", beep]);
+  const p = new Project({ width: 64, height: 64, fps: [30, 1], hlg: false });
+  p.add(p.track("a", "audio"), { path: beep, start: 0, from: 16010 * 30, frames: 20 * 30, speed: 0.1 }); // it begins 10 s in
+  const copy = soundCopy(parseXml(p.toXml()), dir), mlt = join(dir, "l.mlt"), wav = join(dir, "l.wav"), out = join(dir, "long");
+  await mkdir(out);
+  await stretchSound(engine!, copy, dir, out);
+  const [file] = await readdir(out), size = await stat(join(out, file!));
+  assert.ok(size.size > 4.5e9 && size.blocks * 512 < 1e7, `${size.size} bytes, ${size.blocks * 512} on the disk`);
+  await writeFile(mlt, formatXml(copy));
+  await must("melt", engine!.melt, [mlt, "-consumer", `avformat:${wav}`, "video_off=1", "vn=1", "acodec=pcm_s16le", "ar=8000", "channels=1", "real_time=-1"], { env: { ...process.env, QT_QPA_PLATFORM: "offscreen" } });
+  const { stdout } = await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-i", wav, "-ac", "1", "-f", "f32le", "-"]), x = new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + (stdout.length & ~3))), first = x.findIndex((v) => Math.abs(v) > 0.05) / 8000;
+  assert.ok(Math.abs(first - 10) < 0.5 && Math.abs(x.length / 8000 - 20) < 0.1, `the tone starts at ${first} s of ${x.length / 8000}`);
 });
 
 test("sound: in time with the picture, as high as before, and nothing of what was cut off", { skip }, async () => {
@@ -129,7 +150,7 @@ test("sound: only what is mixed is made", { skip }, async () => {
     await stretchSound(engine!, copy, dir, out, window);
     const now = elements(copy, "producer").map((e) => properties(e)["mlt_service"]).filter((s) => s !== "color"), files = await readdir(out);
     // The first sample that isn't silence, in frames.
-    const first = await Promise.all(files.map(async (f) => { const b = await readFile(join(out, f)); return Math.floor((b.subarray(44).findIndex((x) => x !== 0) / 6 / 1600) + 0.05); }));
+    const first = await Promise.all(files.map(async (f) => { const b = await readFile(join(out, f)); return Math.floor((b.subarray(80).findIndex((x) => x !== 0) / 6 / 1600) + 0.05); }));
     return [now, first];
   };
   assert.deepEqual(await kept([0, 30]), [["avformat-novalidate", "timewarp"], [0]]);

@@ -9,7 +9,7 @@ import { type Engine, findEngine } from "../src/engine.ts";
 import { fakeGpu } from "./fake-gpu.ts";
 import { Run } from "../src/run.ts";
 import { exec, must } from "../src/process.ts";
-import { label, moments, sheets } from "../src/sheet.ts";
+import { canLabel, label, moments, sheets } from "../src/sheet.ts";
 import type { Shown } from "../src/timeline.ts";
 
 let engine: Engine | undefined, dir = "";
@@ -76,4 +76,15 @@ export default video({ size: [320, 192], fps: 30 }, (v) => { v.track("a").add("b
     assert.deepEqual((await readdir(work)).filter((f) => f.startsWith("sheet-")), []);
     assert.deepEqual(log.filter((l) => !l.startsWith("w.ts")), ["contact sheet: 2 pictures", `sheet: ${files[0]}`]);
   } finally { if (old === undefined) delete process.env["MELTOR_GPU_LOCK"]; else process.env["MELTOR_GPU_LOCK"] = old; }
+});
+
+test("without fonts there are no labels, but a sheet", { skip }, async () => {
+  const conf = join(dir, "fonts.conf"), old = process.env["FONTCONFIG_FILE"], file = join(dir, "red.png");
+  await writeFile(conf, "<fontconfig></fontconfig>");
+  await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=red:s=320x192:d=0.04", "-frames:v", "1", file]);
+  process.env["FONTCONFIG_FILE"] = conf;
+  try {
+    assert.equal(await canLabel(engine!), false);
+    assert.deepEqual(await sheets(engine!, [{ file, label: "a" }], dir, () => join(dir, "plain.png"), false), [join(dir, "plain.png")]);
+  } finally { if (old === undefined) delete process.env["FONTCONFIG_FILE"]; else process.env["FONTCONFIG_FILE"] = old; }
 });

@@ -30,6 +30,8 @@ export type Speech = readonly [from: number, to: number];
 const RATE = 8000;
 /** Speech is louder than this below the loud parts of its clip, in dB, and louder than -50 dBFS. A shorter sound than this, in seconds, is a click. */
 const BELOW = 22, FLOOR = -50, CLICK = 0.08;
+/** How many frames in clicks the loudest moments of a clip have at least: this many times the length of one click. */
+const SURE = 4;
 
 /** In which frames of a file, counted from frame `from`, there is speech. Any sound that is as loud counts. */
 export async function speechIn(engine: Engine, path: string, from: number, frames: number, [num, den]: Rate, speed = 1): Promise<Speech[]> {
@@ -45,7 +47,9 @@ export function speechOf(samples: Float32Array, frames: number, size: number, sh
     const part = samples.subarray(Math.round(k * size), Math.round((k + 1) * size));
     return part.length ? 10 * Math.log10(part.reduce((s, x) => s + x * x, 0) / part.length + 1e-12) : -120;
   });
-  const loud = db.toSorted((a, b) => a - b)[Math.floor(frames * 0.95)] ?? -120, least = Math.max(loud - BELOW, FLOOR), out: Speech[] = [];
+  // The loud level is that of the frames near the loudest ones, so a few words in a long and quiet clip count, and its noise doesn't.
+  const level = db.toSorted((a, b) => b - a), top = level[Math.min(shortest * SURE, Math.floor(frames * 0.05))] ?? -120, near = level.filter((x) => x > top - BELOW);
+  const loud = near[Math.floor(near.length * 0.05)] ?? -120, least = Math.max(loud - BELOW, FLOOR), out: Speech[] = [];
   let from = -1;
   for (let k = 0; k <= frames; k++) {
     if (k < frames && db[k]! > least) { if (from < 0) from = k; continue; }

@@ -14,7 +14,7 @@ import { capSelf, defaultMemoryMax } from "./melt.ts";
 import { must } from "./process.ts";
 import type { Project } from "./project.ts";
 import { planRender, readProject, render, type RenderSettings } from "./render.ts";
-import { label, moments, sheets } from "./sheet.ts";
+import { canLabel, label, moments, sheets } from "./sheet.ts";
 import { checkReplacement, measureSound, replaceSound, type SoundReport } from "./sound.ts";
 import { roundEven, short, toFrames } from "./time.ts";
 import { type Still, Timeline, UnknownLength } from "./timeline.ts";
@@ -206,8 +206,8 @@ export class Run {
     for (const j of jobs) {
       const again = !j.done || this.#forced(j.clip.name);
       if (again) render.push(j.clip.name);
-      const o = await clips.describe(j), frames = j.done?.frames ?? o.frames;
-      report.clips.push({ name: j.clip.name, plugin: j.clip.plugin, file: j.clip.file, kind: "picture", current: !again, ...(again ? { why: j.why || "forced" } : {}), ...(frames ? { seconds: frames / (typeof o.fps === "number" ? o.fps : o.fps ? o.fps[0] / o.fps[1] : fps[0] / fps[1]) } : {}), exact: !!j.done });
+      const o = await clips.describe(j), frames = j.done?.frames ?? o.frames, own = j.done ? fps : o.fps ?? fps; // a finished clip has the video's rate
+      report.clips.push({ name: j.clip.name, plugin: j.clip.plugin, file: j.clip.file, kind: "picture", current: !again, ...(again ? { why: j.why || "forced" } : {}), ...(frames ? { seconds: frames / (typeof own === "number" ? own : own[0] / own[1]) } : {}), exact: !!j.done });
       this.log(`  clip "${j.clip.name}" (${j.clip.plugin}, ${j.clip.file}): ${again ? `render, ${j.why || "forced"}` : "current"}; ${o.width}x${o.height}, ${frames ? `${frames} frames` : "length known after its render"}${o.alpha ? ", transparent" : ""}`);
     }
     try {
@@ -325,10 +325,12 @@ export class Run {
     try { project = await timeline.build({ lock: this.#gpu, dry: true }); } catch (e) { throw e instanceof UnknownLength ? new MeltorError(`${message(e)}. Render it first, or give it a duration`) : e; }
     const all = moments(timeline.shown, project.length, fps), dir = await mkdtemp(join(this.work, "sheet-")), quiet = (l: string) => { if (!l.includes(dir)) this.log(l); };
     this.log(`contact sheet: ${all.length} pictures`);
+    const labels = await canLabel(this.engine);
+    if (!labels) { this.log("warning: the system has no fonts, so the pictures have no labels. They show, row by row:"); for (const m of all) this.log(`  ${label(m, fps)}`); }
     try {
       const files = await this.#stills(all.map((m) => m.frame), dir, quiet);
       await mkdir(join(this.work, "stills"), { recursive: true });
-      const made = await sheets(this.engine, all.map((m, i) => ({ file: files[i]!, label: label(m, fps) })), dir, (n) => join(this.work, "stills", `${this.name}-sheet${n > 1 ? `-${n}` : ""}.png`));
+      const made = await sheets(this.engine, all.map((m, i) => ({ file: files[i]!, label: label(m, fps) })), dir, (n) => join(this.work, "stills", `${this.name}-sheet${n > 1 ? `-${n}` : ""}.png`), labels);
       for (const f of made) this.log(`sheet: ${f}`);
       return made;
     } finally { await rm(dir, { recursive: true, force: true }); }

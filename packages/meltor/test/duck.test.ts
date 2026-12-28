@@ -40,6 +40,14 @@ test("the keyframes: down before the voice, up after it, and down through short 
   assert.equal(level(duck([[80, 100], [60, 90]], 0, 200, 30, o)), "0=0;54=0;60=-8;100=-8;115=0;199=0");
 });
 
+test("a few words in a long recording with a noisy room", () => {
+  const x = Float32Array.from({ length: 60 * 8000 }, (_, i) => (i >= 240000 && i < 256000 ? 0.3 : 0.01) * Math.sin(i * 1.3));
+  assert.deepEqual(speechOf(x, 1800, 8000 / 30, 2), [[900, 960]]);
+  // Two clicks don't hide words that are quieter.
+  for (const at of [1000, 90000]) x.fill(1, at, at + 300);
+  assert.deepEqual(speechOf(x, 1800, 8000 / 30, 2).filter(([a, b]) => b - a > 5), [[900, 960]]);
+});
+
 test("silence and quiet noise are no speech", () => {
   assert.deepEqual([speechOf(new Float32Array(8000), 30, 8000 / 30, 2), speechOf(new Float32Array(8000).fill(0.001), 30, 8000 / 30, 2), speechOf(new Float32Array(0), 30, 8000 / 30, 2)], [[], [], []]);
 });

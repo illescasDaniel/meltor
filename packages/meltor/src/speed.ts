@@ -14,7 +14,7 @@ import { probe, soundFrom } from "./media.ts";
 import { each, lastLines, start } from "./process.ts";
 import { type Element, elements, properties, setProperty, walk } from "./xml.ts";
 
-const RATE = 48000, FRAME = 6, HEADER = 44, LARGEST = 0xffffffff - HEADER; // 24 bits, stereo
+const RATE = 48000, FRAME = 6, HEADER = 80; // 24 bits, stereo
 
 /** FFmpeg's filters for a speed: one atempo leaves samples out above 2, and takes nothing below 0.5. */
 export function tempo(speed: number): string {
@@ -22,10 +22,12 @@ export function tempo(speed: number): string {
   return Array.from({ length: steps }, () => `atempo=${speed ** (1 / steps)}`).join(",");
 }
 
+/** Of an RF64 file: a WAV that can be larger than 4 GB, because its sizes are in a part of their own. */
 function header(bytes: number): Buffer {
-  const h = Buffer.alloc(HEADER);
-  h.write("RIFF", 0); h.writeUInt32LE(bytes + HEADER - 8, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(2, 22);
-  h.writeUInt32LE(RATE, 24); h.writeUInt32LE(RATE * FRAME, 28); h.writeUInt16LE(FRAME, 32); h.writeUInt16LE(24, 34); h.write("data", 36); h.writeUInt32LE(bytes, 40);
+  const h = Buffer.alloc(HEADER), big = (n: number, at: number) => h.writeBigUInt64LE(BigInt(n), at);
+  h.write("RF64", 0); h.writeUInt32LE(0xffffffff, 4); h.write("WAVEds64", 8); h.writeUInt32LE(28, 16); big(bytes + HEADER - 8, 20); big(bytes, 28); big(bytes / FRAME, 36);
+  h.write("fmt ", 48); h.writeUInt32LE(16, 52); h.writeUInt16LE(1, 56); h.writeUInt16LE(2, 58); h.writeUInt32LE(RATE, 60); h.writeUInt32LE(RATE * FRAME, 64); h.writeUInt16LE(FRAME, 68); h.writeUInt16LE(24, 70);
+  h.write("data", 72); h.writeUInt32LE(0xffffffff, 76);
   return h;
 }
 
@@ -61,9 +63,8 @@ export async function stretchSound(engine: Engine, copy: Element, folder: string
     if (!(speed > 0) || !(to > from)) return; // backwards, not heard, or with times that aren't frames: that stays with MLT
     const index = Number(p["audio_index"] ?? NaN), map = index >= 0 ? `0:${index}` : "0:a:0";
     if (!(await probe(engine, path)).audio) return;
-    // What is before `from` is never heard, so it is a hole in the file, which takes no space. So no time in the project changes.
+    // What is before `from` is never heard, so it is a hole in the file, which takes no space. So no time in the project changes, and the file can be larger than 4 GB.
     const file = join(dir, `${e.attrs["id"]!.replace(/\W/g, "_")}-${warped.indexOf(e)}.wav`), hole = Math.round((from / fps) * RATE) * FRAME, bytes = Math.round((to / fps) * RATE) * FRAME;
-    if (bytes > LARGEST) throw new MeltorError(`${path}: more than four hours of sound at another speed. Cut the file first`);
     const { seek, filter } = soundFrom((from / fps) * speed), h = await open(file, "w");
     try { await h.write(header(bytes)); await h.truncate(HEADER + bytes); } finally { await h.close(); }
     const ffmpeg = start(engine.ffmpeg, ["-v", "error", "-nostdin", ...seek, "-t", String(((to - from) / fps) * speed + 2), "-i", path, "-map", map, "-af", `${filter},aresample=${RATE},${tempo(speed)},atrim=end_sample=${(bytes - hole) / FRAME}`,

@@ -27,15 +27,19 @@ export function moments(shown: readonly Shown[], length: number, fps: number): M
   return all.length <= MOST ? all : Array.from({ length: MOST }, (_, i) => all[Math.floor((i * all.length) / MOST)]!);
 }
 
-/** Puts pictures of one size together, with a line of text below each. `out`: the name of a sheet, by its number. Returns the files. */
-export async function sheets(engine: Engine, pictures: readonly { file: string; label: string }[], dir: string, out: (n: number) => string): Promise<string[]> {
+/** Whether there is a font for the labels. A small container often has none. */
+export const canLabel = (engine: Engine): Promise<boolean> =>
+  must("the font", engine.ffmpeg, ["-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=s=64x64:d=0.04", "-vf", "drawtext=text=a", "-frames:v", "1", "-f", "null", "-"]).then(() => true, () => false);
+
+/** Puts pictures of one size together, with a line of text below each if `labels`. `out`: the name of a sheet, by its number. Returns the files. */
+export async function sheets(engine: Engine, pictures: readonly { file: string; label: string }[], dir: string, out: (n: number) => string, labels = true): Promise<string[]> {
   const files: string[] = [];
   for (let at = 0; at < pictures.length; at += PER_SHEET) {
     const part = pictures.slice(at, at + PER_SHEET), to = out(files.length + 1);
     // The text comes from files, so nothing in a name can be read as a part of the filter.
     const cells = await Promise.all(part.map(async ({ label }, i) => {
       await writeFile(join(dir, `label-${at + i}.txt`), label.length > 52 ? `${label.slice(0, 51)}…` : label);
-      return `[${i}:v]scale=${WIDTH}:-2,setsar=1,pad=iw+8:ih+36:4:4:color=0x202020,drawtext=textfile=label-${at + i}.txt:expansion=none:fontcolor=white:fontsize=17:x=8:y=h-25[c${i}]`;
+      return `[${i}:v]scale=${WIDTH}:-2,setsar=1,pad=iw+8:ih+36:4:4:color=0x202020${labels ? `,drawtext=textfile=label-${at + i}.txt:expansion=none:fontcolor=white:fontsize=17:x=8:y=h-25` : ""}[c${i}]`;
     }));
     const place = part.map((_, i) => `${Array.from({ length: i % COLUMNS }, () => "w0").join("+") || "0"}_${Array.from({ length: Math.floor(i / COLUMNS) }, () => "h0").join("+") || "0"}`).join("|");
     await must("the contact sheet", engine.ffmpeg, ["-v", "error", "-nostdin", "-y", ...part.flatMap((p) => ["-i", p.file]), "-filter_complex",

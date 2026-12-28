@@ -17,9 +17,16 @@ const GPU = "movit.lut3d", LARGEST = 129; // points on a side that movit.lut3d t
 /** Stops when FFmpeg or movit.lut3d would not read the table, or not the same way. */
 export async function checkLut(path: string, where: string): Promise<void> {
   try {
+    if (!/\.cube$/i.test(path)) throw new MeltorError("its name has to end in .cube");
     const text = await readFile(path, "utf8");
+    if (text.startsWith("\ufeff")) throw new MeltorError("it starts with a byte order mark. Save it as plain UTF-8, without one");
+    let sized = false;
+    if (/^.{500}/m.test(text)) throw new MeltorError("a line is too long");
     for (const [i, line] of text.split(/\r?\n/).entries()) {
       const [key = "", ...v] = line.trim().split(/\s+/);
+      if (/^[-+.\d]/.test(key) && !sized) throw new MeltorError(`line ${i + 1}: colours before LUT_3D_SIZE`);
+      if (/^[A-Za-z]/.test(key) && /^\s/.test(line)) throw new MeltorError(`line ${i + 1}: remove the space before ${key}`);
+      sized ||= key === "LUT_3D_SIZE";
       if (!/^[A-Za-z]/.test(key) || key === "TITLE" || key === "LUT_3D_SIZE") continue;
       const wanted = { DOMAIN_MIN: 0, DOMAIN_MAX: 1 }[key];
       if (wanted === undefined) throw new MeltorError(`line ${i + 1}: ${key} is not supported${key === "LUT_1D_SIZE" ? ", only 3D tables are" : ""}`);

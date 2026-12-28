@@ -344,10 +344,10 @@ export async function runPieces(pieces: readonly Piece[], jobs: number, run: (pi
 
 // ---- the render
 
-interface PictureJob { mlt: string; out: string; frames: number; info: ProjectInfo; encode: Encode; plan: Plan; work: string; fonts: string | undefined; store: PieceStore }
+interface PictureJob { mlt: string; out: string; frames: number; info: ProjectInfo; encode: Encode; plan: Plan; work: string; fonts: string | undefined; store: PieceStore; again?: boolean }
 
 async function picture(engine: Engine, job: PictureJob, log: Log): Promise<void> {
-  const { mlt, out, frames, info, encode, plan, work, fonts, store } = job;
+  const { mlt, out, frames, info, encode, plan, work, fonts, store, again } = job;
   const low = lowMemory(plan.memoryMax);
   if (low) log(low);
   const jobs = plan.jobs || await autoJobs(plan.memoryMax, log), first = plan.frames?.[0] ?? 0;
@@ -383,12 +383,12 @@ async function picture(engine: Engine, job: PictureJob, log: Log): Promise<void>
     const got = await countFrames(engine, out);
     if (got !== frames) throw new MeltorError(`the joined picture has ${got} frames instead of ${frames}`);
   } catch (e) {
-    if (!used.length || isStopping()) throw e;
+    if (!used.length || again || isStopping()) throw e; // once: this time every piece is new or was just made
     log(`${message(e)}; a piece from an earlier render may be damaged, so they are made again`);
     for (const u of used) await rm(u.path, { force: true });
-    return picture(engine, job, log);
+    return picture(engine, { ...job, again: true }, log);
   }
-  await store.tidy();
+  await store.tidy(all.map((p) => p.span));
 }
 
 /** HDR10 from the HLG file `src`, which changes: for what melt can't write as PQ. */

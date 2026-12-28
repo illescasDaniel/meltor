@@ -84,9 +84,13 @@ export class PieceStore {
     return path;
   }
 
-  /** After a render: delete the pieces that can't be used again, because their picture is another one now, and after two weeks those of other settings. */
-  async tidy(): Promise<void> {
-    const old = Date.now() - 14 * 864e5;
+  /**
+   * After a render of `spans`: delete the pieces that can't be used again, because their picture is another one now, those
+   * whose frames are all in this render's pieces, and after two weeks those of other settings.
+   */
+  async tidy(spans: readonly Span[]): Promise<void> {
+    const old = Date.now() - 14 * 864e5, mine = new Set(spans.map(String)), covered = ([a, b]: Span) => spans.reduce((at, [x, y]) => (x <= at && y >= at ? y + 1 : at), a) > b; // `spans` in their order
+    for (const k of await this.#list()) if (k.encode === this.#encode && !mine.has(String(k.span)) && covered(k.span)) await rm(k.path, { force: true });
     for (const k of await this.#list()) if (k.id !== await this.#known!(k.span) || (k.encode !== this.#encode && await stat(k.path).then((s) => s.mtimeMs < old, () => false))) await rm(k.path, { force: true });
     for (const f of await readdir(this.dir)) if (f.endsWith(".mp4") && !NAME.test(f)) await rm(join(this.dir, f), { force: true });
   }
