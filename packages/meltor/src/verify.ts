@@ -59,17 +59,17 @@ export const partOf = (out: string): string => { const ext = extname(out); retur
 
 /**
  * Has `make` write a file under a temporary name next to `out`, and checks it. It gets its name only when it is finished and
- * right. `make` returns what to expect of it, and the limit for its peak: going over that is only a warning.
+ * right; `place` gives it. `make` returns what to expect of it, and the limit for its peak: going over that is only a warning.
  */
-export async function finish(engine: Engine, out: string, make: (part: string) => Promise<Expected & { limit: number | null }>, log: (line: string) => void): Promise<void> {
+export async function finish(engine: Engine, out: string, make: (part: string) => Promise<Expected & { limit: number | null }>, log: (line: string) => void, place: (part: string, out: string) => Promise<void> = rename): Promise<void> {
   const part = partOf(out);
   await rm(part, { force: true });
-  const { limit, ...expected } = await make(part), { found, problems, peak, warnings } = await verify(engine, part, expected);
+  const { limit, ...expected } = await make(part).catch(async (e: unknown) => { await rm(part, { force: true }); throw e; }), { found, problems, peak, warnings } = await verify(engine, part, expected);
   log(`checked: ${found.join("; ")}`);
   if (problems.length) throw new MeltorError(`the finished file is not right, so it was left as ${part}:\n${problems.map((p) => `  ${p}`).join("\n")}`);
   if (limit !== null && peak !== undefined && peak > limit) log(`warning: the finished sound peaks at ${peak.toFixed(1)} dBFS, above --peak ${limit}: encoding it as Opus raised it`);
   for (const w of warnings) log(`warning: ${w}`);
-  await rename(part, out);
+  await place(part, out);
 }
 
 /**

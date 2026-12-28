@@ -8,7 +8,7 @@
  */
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { type Clip, type ClipOutput, type ClipSource, type PlanContext, type RenderContext, type SoundClip, soundId, type SoundTiming, type VideoFormat, type Word } from "./clip.ts";
@@ -26,6 +26,8 @@ const RECIPE = 3;
 /** The same for clips that are only sound. */
 const SOUND_RECIPE = 1;
 const KEEP_DAYS = 14;
+/** How Meltor names its files: the name of the clip and its key, then what they are. The groups after the first are for files that are being made. */
+const FILE = /^(.+-[0-9a-f]{16}(?:-\d+)?)(?:(\.(?:raw|part))?\.(?:mp4|mov|wav)|\.json(\.tmp)?)$/;
 /** Left out of folders that are listed as inputs. */
 const SKIP = new Set(["node_modules", ".git", ".meltor"]);
 
@@ -392,33 +394,40 @@ export class Clips {
   }
 
   /**
+   * The files Meltor made in its folder, each group with the path they share. Their names say so, and for finished clips the
+   * record beside them (`recorded`). Everything else there may be the user's, who can choose any folder with --work.
+   */
+  async #files(): Promise<{ base: string; recorded: boolean; files: { path: string; rest: boolean; size: number; time: number }[] }[]> {
+    const named = (await readdir(this.#dir).catch(() => [] as string[])).flatMap((f) => { const m = FILE.exec(f); return m ? [{ path: join(this.#dir, f), base: join(this.#dir, m[1]!), rest: !!(m[2] ?? m[3]) }] : []; });
+    return Promise.all([...Map.groupBy(named, (f) => f.base)].map(async ([base, all]) => {
+      const record = await readRecord(`${base}.json`), files = await Promise.all(all.map(async ({ path, rest }) => { const s = await lstat(path).catch(() => undefined); return s?.isFile() ? [{ path, rest, size: s.size, time: s.mtimeMs }] : []; }));
+      return { base, recorded: (record?.state === "ok" || record?.state === "black") && typeof record.name === "string" && typeof record.size === "number", files: files.flat() };
+    }));
+  }
+
+  /**
    * Finished clips that neither these jobs nor the timeline that was built use, and what stopped renders left. Largest first.
    * Of a clip that isn't rendered as it is now, the newest version is not in the list: it may be the one in a finished video.
+   * `elsewhere`: the text of other projects; a clip whose key is in it is used too.
    */
-  async unused(pictures: readonly Job[]): Promise<Unused[]> {
-    const jobs = [...pictures, ...this.sounds.values()], used = new Set([...jobs.map((j) => this.#base(j)), ...this.#media]), found = new Map<string, Unused>(), hour = Date.now() - 36e5;
+  async unused(pictures: readonly Job[], elsewhere = ""): Promise<Unused[]> {
+    const jobs = [...pictures, ...this.sounds.values()], used = new Set([...jobs.map((j) => this.#base(j)), ...this.#media]), found: Unused[] = [], hour = Date.now() - 36e5;
     for (const j of jobs) if (!j.done) { const last = await this.#newest(j.clip); if (last) used.add(last.file.replace(/\.json$/, "")); }
-    for (const f of await readdir(this.#dir).catch(() => [] as string[])) {
-      const path = join(this.#dir, f), base = path.replace(/(\.(raw|part|json))?\.\w+$/, ""), rest = /\.((raw|part)\.\w+|tmp)$/.test(f);
-      if (!/-[0-9a-f]{16}(-\d+)?$/.test(base) || (used.has(base) && !rest)) continue;
-      const s = await stat(path).catch(() => undefined);
-      if (!s?.isFile() || (rest && s.mtimeMs > hour)) continue; // another run may be writing it
-      const u = found.get(base) ?? { name: basename(base).replace(/-[0-9a-f]{16}(-\d+)?$/, ""), files: [], bytes: 0, used: 0 };
-      u.files.push(path); u.bytes += s.size; u.used = Math.max(u.used, s.mtimeMs);
-      found.set(base, u);
+    for (const { base, recorded, files } of await this.#files()) {
+      const keep = !recorded || used.has(base) || elsewhere.includes(/[0-9a-f]{16}(?:-\d+)?$/.exec(base)![0]);
+      const old = files.filter((f) => (f.rest ? f.time <= hour : !keep)); // another run may be writing the rest
+      if (old.length) found.push({ name: basename(base).replace(/-[0-9a-f]{16}(-\d+)?$/, ""), files: old.map((f) => f.path), bytes: old.reduce((n, f) => n + f.size, 0), used: Math.max(...old.map((f) => f.time)) });
     }
-    return [...found.values()].sort((a, b) => b.bytes - a.bytes);
+    return found.sort((a, b) => b.bytes - a.bytes);
   }
 
   /** Mark the clips as used now, and drop the ones no run has used for two weeks. */
   async tidy(jobs: readonly Job[]): Promise<void> {
     for (const j of [...jobs, ...this.sounds.values()]) if (j.file) await touch(j.file.replace(/\.\w+$/, ".json"));
-    const old = Date.now() - KEEP_DAYS * 864e5, all = await readdir(this.#dir).catch(() => [] as string[]);
-    for (const f of all) {
-      const p = join(this.#dir, f), s = await stat(p).catch(() => undefined);
-      if (!s) continue;
-      const record = f.endsWith(".json") ? s : await stat(p.replace(/(\.raw|\.part)?\.\w+$/, ".json")).catch(() => s);
-      if (Math.max(record.mtimeMs, s.mtimeMs) < old) await rm(p, { force: true });
+    const old = Date.now() - KEEP_DAYS * 864e5;
+    for (const { recorded, files } of await this.#files()) {
+      const unused = recorded && files.every((f) => f.time < old);
+      for (const f of files) if (unused || (f.rest && f.time < old)) await rm(f.path, { force: true });
     }
     await this.#saveHashes();
   }
@@ -437,7 +446,7 @@ export class Clips {
 
   /** Content hash of a file, remembered by size and times, so that large footage is read once. */
   async #hash(path: string): Promise<string> {
-    this.#hashes ??= JSON.parse(await readFile(join(this.#o.work, "hashes.json"), "utf8").catch(() => "{}"));
+    this.#hashes ??= await readRecord(join(this.#o.work, "hashes.json")) ?? {};
     const s = await stat(path), stamp = `${s.size} ${s.mtimeMs} ${s.ctimeMs} ${s.ino}`, known = this.#hashes![path];
     if (known?.[0] === stamp) return known[1];
     const h = createHash("sha256");

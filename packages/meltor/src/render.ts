@@ -41,15 +41,15 @@ export interface RenderSettings {
   transfer?: "hlg" | "pq" | undefined;
   /** Default: av1_nvenc. Or hevc_nvenc. */
   vcodec?: string | undefined;
-  /** Quality, lower is better. Default 18; PQ: 24, or 16 with hevc_nvenc. */
+  /** Quality, lower is better: 0 to 63, with hevc_nvenc to 51. Default 18; PQ: 24, or 16 with hevc_nvenc. */
   cq?: number | undefined;
-  /** Default "320k". */
+  /** "6k" to "512k". Default "320k". */
   abitrate?: string | undefined;
-  /** Loudness of the sound; null: leave it alone. Default -14. */
+  /** Loudness of the sound, -70 to 0 LUFS; null: leave it alone. Default -14. */
   lufs?: number | null | undefined;
   /** The highest true peak of the sound, -24 to 0 dBFS; null: no limit. Sound that stays below it is not touched. Default -1, or null when `lufs` is null. */
   peak?: number | null | undefined;
-  /** Memory all renderers may use together. Default: 70 % of the RAM available when the render starts, at most "20G". */
+  /** Memory all renderers may use together. Default: 70 % of the RAM available when the render starts, at most "20G". At least "1G". */
   memoryMax?: string | undefined;
   /** Renderers at the same time. Default: as many as fit in the memory, at most 3. */
   jobs?: number | undefined;
@@ -87,8 +87,32 @@ export interface Plan extends Encode, SoundPlan {
   reuse: boolean;
 }
 
+/** The highest `-cq` of the encoders, and the bitrates Opus takes, in bit/s. */
+const MAX_CQ: Record<string, number> = { av1_nvenc: 63, hevc_nvenc: 51 }, OPUS = [6000, 512_000] as const;
+/** Less than the smallest cap that is chosen without --memory-max. */
+const LEAST_MEMORY = 2 ** 30;
+
+/** Stops on numbers that are out of their range, whatever the video is. */
+export function checkSettings(s: RenderSettings): void {
+  const vcodec = s.vcodec ?? "av1_nvenc", whole = (from: number) => (n: number) => Number.isInteger(n) && n >= from, within = (from: number, to: number) => (n: number) => n >= from && n <= to;
+  const cq = MAX_CQ[vcodec] ?? 63, hlgCq = MAX_CQ[s.hlgVcodec ?? vcodec] ?? 63;
+  for (const [name, n, fits, expected] of [
+    ["cq", s.cq, within(0, cq), `0 to ${cq}`], ["hlg-cq", s.hlgCq, within(0, hlgCq), `0 to ${hlgCq}`],
+    ["lufs", s.lufs, within(-70, 0), `-70 to 0, or off${s.lufs && s.lufs > 0 && s.lufs <= 70 ? `. Did you mean -${s.lufs}?` : ""}`],
+    ["jobs", s.jobs, whole(1), "a whole number from 1"], ["decoder-threads", s.decoderThreads, whole(0), "a whole number from 0"],
+    ["stall-seconds", s.stallSeconds, within(0, Infinity), "0 or more"], ["retries", s.retries, whole(0), "a whole number from 0"],
+  ] as const) if (n != null && !fits(n)) throw new MeltorError(`--${name} ${n}: expected ${expected}`);
+  if (s.abitrate !== undefined) {
+    const [, n, unit = ""] = /^(\d+(?:\.\d+)?)([kKM]?)$/.exec(s.abitrate) ?? [], rate = Number(n) * (unit === "M" ? 1e6 : unit ? 1000 : 1);
+    if (!within(...OPUS)(rate)) throw new MeltorError(`--abitrate ${s.abitrate}: expected ${OPUS[0] / 1000}k to ${OPUS[1] / 1000}k, such as 320k`);
+  }
+  const memory = bytes(planSound(s).memoryMax);
+  if (memory !== undefined && memory < LEAST_MEMORY) throw new MeltorError(`--memory-max ${s.memoryMax}: expected 1G or more; one renderer of a 4K video can need 4G`);
+}
+
 /** Fill in the defaults and stop on settings that can't work, before anything is rendered. */
 export function planRender(s: RenderSettings, output: string, hlg: boolean): Plan {
+  checkSettings(s);
   const pq = s.transfer === "pq", ext = extname(output).toLowerCase(), vcodec = s.vcodec ?? "av1_nvenc", lut = s.sdrLut === "none" ? undefined : s.sdrLut;
   if (s.transfer !== undefined && s.transfer !== "hlg" && !pq) throw new MeltorError(`transfer "${String(s.transfer)}": expected hlg or pq`);
   if (ext !== ".mkv" && ext !== ".mp4") throw new MeltorError(`${basename(output)}: the output is a .mp4 or .mkv file`);
@@ -101,11 +125,10 @@ export function planRender(s: RenderSettings, output: string, hlg: boolean): Pla
   }
   const hlgVcodec = s.hlgVcodec ?? vcodec;
   for (const c of [vcodec, hlgVcodec]) if (c !== "av1_nvenc" && c !== "hevc_nvenc") throw new MeltorError(`${c}: the picture is encoded with av1_nvenc or hevc_nvenc`);
-  for (const [name, v] of Object.entries({ cq: s.cq, jobs: s.jobs, "stall-seconds": s.stallSeconds, retries: s.retries })) if (v !== undefined && !(v >= 0)) throw new MeltorError(`${name} ${v}: expected 0 or more`);
   return {
     pq, vcodec, cq: s.cq ?? (pq ? PQ_CODECS[vcodec]!.cq : 18), hlg: { vcodec: hlgVcodec, cq: s.hlgCq ?? 14 }, lut,
     metadata: !pq || s.hdrMetadata === "none" ? undefined : s.hdrMetadata === undefined || s.hdrMetadata === "auto" ? "auto" : parseMetadata(s.hdrMetadata),
-    ...planSound(s), jobs: Math.floor(s.jobs ?? 0), stallSeconds: s.stallSeconds ?? 180, retries: s.retries ?? 2, reuse: s.reuse ?? true,
+    ...planSound(s), jobs: s.jobs ?? 0, stallSeconds: s.stallSeconds ?? 180, retries: s.retries ?? 2, reuse: s.reuse ?? true,
   };
 }
 

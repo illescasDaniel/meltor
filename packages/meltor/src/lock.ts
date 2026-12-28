@@ -9,18 +9,34 @@ export const lockFile = (): string => process.env["MELTOR_GPU_LOCK"] || join(pro
 
 export interface Lock { release(): Promise<void> }
 
+const NONE: Lock = { release: async () => {} };
+
+/** Waits for the lock in $MELTOR_GPU_LOCK ("none": no lock). */
+export async function gpuLock(log: (line: string) => void): Promise<Lock> {
+  const file = lockFile();
+  if (file === "none") return NONE;
+  await mkdir(dirname(file), { recursive: true });
+  return hold(file, `waiting for the GPU: another program holds ${file} (MELTOR_GPU_LOCK=none if it is the one that started Meltor)`, log);
+}
+
 /**
- * Waits for the lock in $MELTOR_GPU_LOCK ("none": no lock). It is also freed if Meltor dies.
+ * One render at a time in a work folder, also without the GPU lock: two would delete each other's pieces. Take it before the
+ * GPU lock. The folder itself is locked, so no file is left; where the file system can't do that, it goes without.
+ */
+export async function folderLock(dir: string, log: (line: string) => void): Promise<Lock> {
+  await mkdir(dir, { recursive: true });
+  return hold(dir, `waiting: another Meltor works in ${dir} (--work <folder> gives this one its own)`, log, "ignore").catch((e: unknown) => { if (isStopping()) throw e; return NONE; });
+}
+
+/**
+ * Waits until `flock` has the lock on `file`. It is also freed if Meltor dies.
  * stopAll() ends the wait, but not a lock that Meltor has: that one stays until release(), when all else has ended.
  * `setpriv` makes `flock` end with a Meltor that is killed, also while it still waits.
  */
-export async function gpuLock(log: (line: string) => void): Promise<Lock> {
-  const file = lockFile();
-  if (file === "none") return { release: async () => {} };
-  await mkdir(dirname(file), { recursive: true });
-  const p = start("setpriv", ["--pdeathsig", "KILL", "flock", file, "sh", "-c", "echo locked; read _"], { stdio: ["pipe", "pipe", "inherit"], detached: true });
+async function hold(file: string, waiting: string, log: (line: string) => void, errors: "inherit" | "ignore" = "inherit"): Promise<Lock> {
+  const p = start("setpriv", ["--pdeathsig", "KILL", "flock", file, "sh", "-c", "echo locked; read _"], { stdio: ["pipe", "pipe", errors], detached: true });
   const closed = new Promise<void>((done) => p.on("close", () => done()));
-  const slow = setTimeout(() => log(`waiting for the GPU: another program holds ${file} (MELTOR_GPU_LOCK=none if it is the one that started Meltor)`), 1000);
+  const slow = setTimeout(() => log(waiting), 1000);
   try {
     await new Promise<void>((done, fail) => {
       p.stdout!.once("data", () => done());
