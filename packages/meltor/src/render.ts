@@ -133,6 +133,9 @@ export function windowFrames(window: readonly [number, number] | undefined, info
   return window[1] - window[0] + 1;
 }
 
+/** Services that play a media file, also at another speed. */
+export const isMedia = (service: string | undefined): boolean => !!service?.startsWith("avformat") || service === "timewarp";
+
 /**
  * The copy of the project that melt renders. Every playlist gets `autoclose`: without it melt keeps the decoder of every
  * clip it has passed, and a long 4K video runs out of memory. (Shotcut must not get it: it breaks going back.)
@@ -153,7 +156,7 @@ export function renderCopy(root: Element, folder: string, picture: boolean): Ele
       list.children = list.children.filter((e) => typeof e === "string" || (e.tag !== "blank" && e.tag !== "entry"));
       if (length) list.children.push(element("blank", { length: String(length) }));
     }
-    for (const p of all) if ((p.tag === "producer" || p.tag === "chain") && properties(p)["mlt_service"]?.startsWith("avformat")) {
+    for (const p of all) if ((p.tag === "producer" || p.tag === "chain") && isMedia(properties(p)["mlt_service"])) {
       const old = elements(p, "property").find((x) => x.attrs["name"] === "audio_index");
       if (old) old.children = ["-1"];
       else { const at = p.children.findLastIndex((c) => typeof c !== "string" && c.tag === "property"); p.children.splice(at + 1, 0, property("audio_index", "-1")); }
@@ -176,7 +179,7 @@ export function extendHeld(copy: Element, apply = true): number {
     const end = ends.get(p.attrs["id"]);
     if (p.tag !== "producer" || end === undefined || !(end > Number(p.attrs["out"])) || !elements(p, "filter").length) continue;
     const { mlt_service: service, eof, length } = properties(p);
-    if (!service?.startsWith("avformat") || eof !== "pause" || !(Number(length) > end)) continue;
+    if (!isMedia(service) || eof !== "pause" || !(Number(length) > end)) continue;
     if (apply) p.attrs["out"] = String(end);
     held++;
   }

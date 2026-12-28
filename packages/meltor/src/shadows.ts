@@ -45,8 +45,8 @@ async function reason(producer: Props, before: Props[], crop: Props, shadow: Pro
   if (!rect) return "an animated, relative or translucent rectangle";
   if (last?.["mlt_service"] !== "movit.rect" || String(fixedRect(last["rect"])) !== String(rect)) return "no movit.rect with the same rectangle right before it";
   if (before.slice(0, -1).some((f) => !KEEP_OPAQUE.has(f["mlt_service"] ?? ""))) return "another filter before the rectangle";
-  if (!/^(avformat.*|qimage|pixbuf)$/.test(producer["mlt_service"] ?? "")) return "a source that is not a media file";
-  const path = producer["resource"] ?? "", info = await probe(isAbsolute(path) ? path : join(root, path));
+  if (!/^(avformat.*|timewarp|qimage|pixbuf)$/.test(producer["mlt_service"] ?? "")) return "a source that is not a media file";
+  const path = producer["warp_resource"] ?? producer["resource"] ?? "", info = await probe(isAbsolute(path) ? path : join(root, path));
   if (!info) return "a source ffprobe can't read";
   if (!OPAQUE.test(info.pix_fmt ?? "") || on(info.tags?.["alpha_mode"])) return "a source with transparency";
   if (!["1:1", "0:1", "N/A"].includes(info.sample_aspect_ratio ?? "1:1") || info.tags?.["rotate"] || info.side_data_list?.some((s) => s.rotation)) return "a rotated source or non-square pixels";

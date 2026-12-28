@@ -7,7 +7,7 @@ import { MeltorError } from "./errors.ts";
 import { describeLevels, encodeSound, type Levels, levels, mux, planSound, type SoundPlan, type SoundSettings, startMix } from "./mix.ts";
 import { pictureId, pictureTag } from "./picture.ts";
 import { must } from "./process.ts";
-import { type ProjectInfo, readProject, renderCopy, windowFrames } from "./render.ts";
+import { isMedia, type ProjectInfo, readProject, renderCopy, windowFrames } from "./render.ts";
 import { finish, loudness, partOf, traits } from "./verify.ts";
 import { type Element, element, formatXml, properties, walk } from "./xml.ts";
 
@@ -23,7 +23,7 @@ export interface SoundReport extends Levels {
 /** The copy melt mixes: clips without sound, such as all plugin clips, become blanks, so their files are not needed. */
 export function soundCopy(root: Element, folder: string): Element {
   const copy = renderCopy(root, folder, false), all = [...walk(copy)], tracks = new Set(all.filter((e) => e.tag === "track").map((e) => e.attrs["producer"]));
-  const silent = new Set(all.filter((e) => (e.tag === "producer" || e.tag === "chain") && !tracks.has(e.attrs["id"]) && properties(e)["mlt_service"]?.startsWith("avformat") && properties(e)["audio_index"] === "-1").map((e) => e.attrs["id"]));
+  const silent = new Set(all.filter((e) => (e.tag === "producer" || e.tag === "chain") && !tracks.has(e.attrs["id"]) && isMedia(properties(e)["mlt_service"]) && properties(e)["audio_index"] === "-1").map((e) => e.attrs["id"]));
   for (const list of all) if (list.tag === "playlist") list.children = list.children.map((e) => (typeof e !== "string" && e.tag === "entry" && silent.has(e.attrs["producer"])
     ? element("blank", { length: String(Number(e.attrs["out"]) - Number(e.attrs["in"]) + 1) }) : e));
   copy.children = copy.children.filter((e) => typeof e === "string" || !silent.has(e.attrs["id"]));

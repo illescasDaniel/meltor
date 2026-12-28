@@ -26,6 +26,11 @@ export interface AddOptions {
   duration?: number;
   /** First second read from the source. Default 0. */
   from?: number;
+  /**
+   * 2: twice as fast, 0.5: half as fast; 0.1 to 20. For media files. The pitch of the sound stays. `from` is a second of the
+   * source, `duration` counts on the timeline.
+   */
+  speed?: number;
   /** Position and size in the frame, [x, y, width, height] in pixels; the aspect ratio is kept. Default: fit the frame. */
   rect?: Rect;
   /** Fade in and out through transparency, in seconds: a number for both, or one of them. */
@@ -142,7 +147,7 @@ export function video(settings: VideoSettings, build: Build): VideoFile {
 }
 export const isVideoFile = (x: unknown): x is VideoFile => typeof x === "object" && x !== null && typeof (x as VideoFile).load === "function";
 
-const OPTIONS = new Set<string>(["start", "duration", "from", "rect", "fade", "volume", "audio", "filters", "color", "duck", "hold"] satisfies (keyof AddOptions)[]);
+const OPTIONS = new Set<string>(["start", "duration", "from", "speed", "rect", "fade", "volume", "audio", "filters", "color", "duck", "hold"] satisfies (keyof AddOptions)[]);
 
 function builder(v: Video, known: Known): Builder {
   const { width, height, fps } = v.format;
@@ -158,6 +163,8 @@ function builder(v: Video, known: Known): Builder {
         if (isClip(source) && kind === "audio") throw new MeltorError(`${where}: clips from plugins have no sound; add "${source.name}" to a video track`);
         for (const k of Object.keys(options)) if (!OPTIONS.has(k)) throw new MeltorError(`${where}: unknown option "${k}". Options: ${[...OPTIONS].join(", ")}`);
         for (const k of ["start", "duration", "from"] as const) seconds(options[k], `${where}: ${k}`, k === "duration");
+        if (options.speed !== undefined && !(options.speed >= 0.1 && options.speed <= 20)) throw new MeltorError(`${where}: speed is ${options.speed}: expected 0.1 to 20`);
+        if (options.speed !== undefined && typeof source !== "string") throw new MeltorError(`${where}: speed is for media files. Change the speed of "${source.name}" where it is made`);
         if (options.duck !== undefined) checkDuck(options.duck, where);
         plan.items.push({ track: name, index: plan.items.length, source, options });
         return self;

@@ -21,6 +21,7 @@ How to [install Meltor](../README.md#quick-start) is in the README. `npx meltor 
 | `start` | after the clip before | second on the timeline |
 | `duration` | the whole source | an image needs one |
 | `from` | 0 | first second taken from the source |
+| `speed` | 1 | 2 is twice as fast, 0.5 half as fast; 0.1 to 20, for media files. `duration` counts on the timeline, `from` in the source |
 | `rect` | fit the frame | `[x, y, width, height]` in pixels |
 | `fade` | none | seconds, or `{ in, out }` |
 | `volume` | 0 | dB |

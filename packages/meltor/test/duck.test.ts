@@ -78,6 +78,13 @@ test("speech is found in a file and moves the music", { skip }, async () => {
   assert.ok(Math.abs(up - down - 20) < 1.5 && Math.abs(up - again) < 0.5, JSON.stringify([up, down, again]));
 });
 
+test("a voice at another speed", { skip }, async () => {
+  const [moving] = levels(await build((v) => { v.audio("me").add("voice.wav", { speed: 1.5, from: 0.75 }); v.audio("music").add("music.wav", { duration: 6, duck: { under: "me", attack: 0.1, release: 0.1, gap: 0 } }); }));
+  // Speech from 1 to 2 s of the file: (1 - 0.75) / 1.5 to (2 - 0.75) / 1.5 s here.
+  const at = moving!.split(";").map((k) => parseInt(k)), want = [0, 2, 5, 25, 28, 32, 35, 45, 48, 102, 105, 125, 128, 179];
+  assert.ok(at.length === want.length && at.every((f, i) => Math.abs(f - want[i]!) <= 1), moving);
+});
+
 test("mistakes in duck name the clip", { skip }, async () => {
   const music = (duckUnder: unknown, more: Build = () => {}): Promise<string> => build((v) => { void more(v); v.audio("music").add("music.wav", { duck: duckUnder as string }); });
   await assert.rejects(music("me"), /track "music", clip 1: duck: there is no track "me"\. Tracks: music/);

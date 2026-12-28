@@ -29,7 +29,7 @@ export interface Still {
 /** `listen`: read the sound of voices that music goes down under; without it all of a voice's clips count as speech. */
 interface BuildOptions { lock: () => Promise<Lock>; dry?: Dry; still?: Still; listen?: boolean }
 /** A clip with sound, in frames. */
-interface Heard { path: string; start: number; from: number; frames: number }
+interface Heard { path: string; start: number; from: number; frames: number; speed?: number | undefined }
 interface Span { start: number; from: number; frames: number }
 
 export class Timeline {
@@ -97,18 +97,19 @@ export class Timeline {
       const placed: { start: number; end: number; what: string }[] = [];
       let end = 0;
       for (const p of t.items) {
-        const o = p.options, start = o.start === undefined ? end : toFrames(o.start, fps), from = toFrames(o.from ?? 0, fps);
+        const o = p.options, start = o.start === undefined ? end : toFrames(o.start, fps), from = toFrames((o.from ?? 0) / (o.speed ?? 1), fps);
         const source = await this.#source(p, t.kind === "audio");
+        const fast = o.speed === undefined || o.speed === 1 ? "" : ` at ${short(o.speed)} times its speed`;
         let frames = o.duration === undefined ? source.frames - from : this.#frames(o.start ?? toSeconds(start, fps), o.duration);
         if (source.image && o.duration === undefined) throw new MeltorError(`${this.#where(p)} (${source.name}): an image needs a duration`);
-        if (frames < 1) throw new MeltorError(`${this.#where(p)} (${source.name}): nothing is left after ${short(o.from ?? 0)} s; the source is ${short(toSeconds(source.frames, fps))} s long`);
+        if (frames < 1) throw new MeltorError(`${this.#where(p)} (${source.name}): nothing is left after ${short(o.from ?? 0)} s; the source is ${short(toSeconds(source.frames, fps))} s long${fast}`);
         if (!source.image && !o.hold && from + frames > source.frames + SLACK)
-          throw new MeltorError(`${this.#where(p)} (${source.name}): it needs ${short(toSeconds(from + frames, fps))} s of source, which is ${short(toSeconds(source.frames, fps))} s long. Shorten it, or set hold: true to stay on the last frame`);
+          throw new MeltorError(`${this.#where(p)} (${source.name}): it needs ${short(toSeconds(from + frames, fps))} s of source, which is ${short(toSeconds(source.frames, fps))} s long${fast}. Shorten it, or set hold: true to stay on the last frame`);
         const what = `${this.#where(p)} (${source.name})`, other = placed.find((x) => start < x.end && x.start < start + frames);
         if (other) throw new MeltorError(`${what}: it is on screen from ${short(toSeconds(start, fps))} to ${short(toSeconds(start + frames, fps))} s, but ${other.what} on the same track is there from ${short(toSeconds(other.start, fps))} to ${short(toSeconds(other.end, fps))} s. Move it, or use another track`);
         const at = await source.place({ start, from, frames }, options);
         const audio = this.#sound(p, t.kind === "audio", source.audio, heard), add = (more: Filter[]) => project.add(track, { ...at, start, frames, filters: [...this.#filters(p), ...more], audio, image: source.qimage });
-        if (audio) sounds.get(t.name)!.push({ path: at.path, start, from: at.from ?? 0, frames });
+        if (audio) sounds.get(t.name)!.push({ path: at.path, start, from: at.from ?? 0, frames, speed: at.speed });
         if (o.duck === undefined) add([]);
         else if (!audio) throw new MeltorError(`${what}: duck: the clip has no sound here`);
         else waiting.push({ p, start, frames, add });
@@ -131,8 +132,8 @@ export class Timeline {
     return [duck(speech, start, frames, fps[0] / fps[1], o)].filter((f) => f !== undefined);
   }
 
-  #listen({ path, from, frames }: Heard): Promise<Speech[]> {
-    const key = JSON.stringify([path, from, frames]), known = this.#speech.get(key) ?? speechIn(this.#engine, path, from, frames, this.video.format.fps);
+  #listen({ path, from, frames, speed = 1 }: Heard): Promise<Speech[]> {
+    const key = JSON.stringify([path, from, frames, speed]), known = this.#speech.get(key) ?? speechIn(this.#engine, path, from, frames, this.video.format.fps, speed);
     this.#speech.set(key, known);
     return known;
   }
@@ -153,7 +154,7 @@ export class Timeline {
     name: string; frames: number; audio: boolean;
     /** Any length will do; `qimage`: MLT reads the image file itself. */
     image: boolean; qimage: boolean;
-    place(at: Span, options: BuildOptions): Promise<Pick<Entry, "path" | "from" | "sourceFrames">>;
+    place(at: Span, options: BuildOptions): Promise<Pick<Entry, "path" | "from" | "sourceFrames" | "speed">>;
   }> {
     const { format } = this.video, { fps } = format;
     if (isSoundClip(p.source)) {
@@ -177,11 +178,14 @@ export class Timeline {
     const path = this.#path(p.source), info = this.media.get(path)!, v = info.video, name = p.source;
     if (!audioTrack && !v) throw new MeltorError(`${this.#where(p)} (${name}): it has only sound. Use v.audio("...") for it`);
     if (audioTrack && !info.audio) throw new MeltorError(`${this.#where(p)} (${name}): it has no sound`);
-    const length = roundEven((info.duration * fps[0]) / fps[1]), hlg = format.color === "hlg";
+    // At another speed, all frames are those of the clip on the timeline.
+    const speed = p.options.speed ?? 1, length = roundEven((info.duration * fps[0]) / fps[1] / speed), hlg = format.color === "hlg";
     // movit takes images as Rec.709 pictures and changes the colours of everything above one at the bottom, so in an HLG
     // video they become one-frame clips.
+    if (speed !== 1 && v?.image && !audioTrack) throw new MeltorError(`${this.#where(p)} (${name}): an image has no speed`);
+    const warp = speed === 1 ? {} : { speed };
     const qimage = !audioTrack && v!.image && (p.options.color === "as-is" || !hlg);
-    if (audioTrack || p.options.color === "as-is" || qimage) return { name, image: qimage, qimage, audio: info.audio, frames: length, place: async ({ from }) => ({ path, from, ...(qimage ? {} : { sourceFrames: length }) }) };
+    if (audioTrack || p.options.color === "as-is" || qimage) return { name, image: qimage, qimage, audio: info.audio, frames: length, place: async ({ from }) => ({ path, from, ...warp, ...(qimage ? {} : { sourceFrames: length }) }) };
     if (v!.transfer === "smpte2084") throw new MeltorError(`${this.#where(p)} (${name}): it is HDR10 (PQ). Convert it to HLG first, or set color: "as-is" to use it without any conversion`);
     if (v!.codec === "svg") return { name, image: true, qimage, audio: false, frames: Infinity, place: async (_, { lock, dry, still }) => ({ path: dry === true && !still ? path : await this.#clips.svg(path, lock, still ? false : dry), from: 0, sourceFrames: 1 }) };
     if (v!.image) {
@@ -194,11 +198,12 @@ export class Timeline {
     return {
       name, image: false, qimage: false, audio: info.audio, frames: length,
       place: async (at, { lock, dry, still }) => {
-        if (!convert) return { path, from: at.from, sourceFrames: length };
+        if (!convert) return { path, from: at.from, ...warp, sourceFrames: length };
         const k = still && frameOf(still, at), [from, frames] = k === undefined ? [at.from, Math.min(at.frames, Math.max(1, length - at.from))] : [Math.min(k, length - 1), 1];
-        const converted = await this.#clips.media(path, source, from, frames, lock, k === undefined && dry, info.audio);
+        const converted = await this.#clips.media(path, source, from, frames, lock, k === undefined && dry, info.audio, path, speed);
         // Not converted yet: the file itself, from the same second, so that its sound is right.
-        return converted ? { path: converted, from: 0, sourceFrames: frames } : { path, from: at.from, sourceFrames: length };
+        if (!converted) return { path, from: at.from, ...warp, sourceFrames: length };
+        return k === undefined ? { path: converted, from: 0, ...warp, sourceFrames: frames } : { path: converted, from: 0, sourceFrames: 1 };
       },
     };
   }
