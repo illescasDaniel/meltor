@@ -223,14 +223,16 @@ async function main(argv: string[]): Promise<number> {
 }
 
 // Stopping Meltor stops what it started; it then ends by itself, with the GPU lock freed last.
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {
+let stopped = 0;
+for (const [signal, n] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) process.on(signal, () => {
+  stopped ||= n;
   void import("./process.ts").then(({ isStopping, stopAll }) => {
-    if (isStopping()) process.exit(130);
+    if (isStopping()) process.exit(stopped);
     console.error("stopping (once more to stop at once)");
     stopAll();
-    setTimeout(() => process.exit(130), 15_000).unref();
+    setTimeout(() => process.exit(stopped), 15_000).unref();
   });
 });
 const code = await main(process.argv.slice(2));
 await new Promise((done) => { setImmediate(done); }); // the last write may still have an error
-process.exit(code || Number(unwritten));
+process.exit(code ? stopped || code : Number(unwritten));

@@ -87,6 +87,16 @@ test("two renders in one work folder take turns, also without the GPU lock", { s
   await gpu.calls();
 });
 
+test("Ctrl+C ends with the exit code of the signal", { skip }, async () => {
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
+    const input = await file("stop.ts");
+    await writeFile(input, `${await readFile(input, "utf8")}process.kill(process.pid, "${signal}"); await new Promise((done) => setTimeout(done, 200));\n`);
+    const r = await cli("stop.ts");
+    assert.deepEqual([r.code, await gpu.calls()], [code, []]);
+    assert.match(r.stderr, /stopping .*error: stopped/s);
+  }
+});
+
 test("--json: what the video file prints goes to stderr", { skip }, async () => {
   await file("talk.ts", 'console.log("hello"); process.stdout.write("raw\\n"); v.track("a").add("cam.mp4");');
   for (const args of [["talk.ts", "--check"], ["sound", "talk.ts"]]) {
