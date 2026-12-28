@@ -66,8 +66,8 @@ async function readMetadata(engine: Engine, wanted: ReadonlySet<string>): Promis
   return found;
 }
 
-/** The values of a property: one, or one per keyframe ("0=1;30|=0.5"). */
-const values = (v: string): string[] => (/^[-\d:.]+[~|!$<>]?=/.test(v) ? v.split(";").filter((k) => k.includes("=")).map((k) => k.slice(k.indexOf("=") + 1)) : [v]);
+/** The values of a property: one, or one per keyframe ("0=1;30|=0.5"; the sign or letter is its easing). */
+const values = (v: string): string[] => (/^[-\d:.]+[-~|!$<>a-zA-D]?=/.test(v) ? v.split(";").filter((k) => k.includes("=")).map((k) => k.slice(k.indexOf("=") + 1)) : [v]);
 const NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
 
 export function checkValue(p: Omit<Parameter, "identifier">, value: string): Report {

@@ -93,7 +93,7 @@ export async function verify(engine: Engine, file: string, expected: Expected = 
     const picture = await length(engine, file, "v:0");
     if (sound && picture && Math.abs(sound - picture) > 0.25) problems.push(`the sound is ${sound.toFixed(2)} s long, the picture ${picture.toFixed(2)} s`);
     const { gap, at } = await interleaving(engine, file);
-    if (gap > MAX_GAP) problems.push(`picture and sound are ${gap.toFixed(1)} s apart in the file (at ${at.toFixed(1)} s), so players go silent: put them together again`);
+    if (gap > MAX_GAP) problems.push(`picture and sound are ${gap.toFixed(1)} s apart in the file (at ${Math.max(0, at).toFixed(1)} s), so players go silent: put them together again`);
     else found.push(`picture and sound at most ${gap.toFixed(2)} s apart in the file`);
     const { lufs, peak } = await loudness(engine, file);
     found.push(`loudness ${lufs.toFixed(1)} LUFS, peak ${peak.toFixed(1)} dBFS`);

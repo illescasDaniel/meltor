@@ -1,7 +1,7 @@
 export { video } from "./video.ts";
 export type { AddOptions, Build, Builder, Timing, Track, VideoFile, VideoSettings, VoiceCut } from "./video.ts";
 export * as filters from "./filters.ts";
-export type { Filter, Keys, Rect } from "./filters.ts";
+export type { Easing, Filter, Keys, Rect } from "./filters.ts";
 export type { VoiceOptions } from "./project.ts";
 export { isClip, isSoundClip } from "./clip.ts";
 export type { Clip, ClipOutput, ClipSource, Color, PlanContext, RenderContext, SoundClip, SoundMaker, SoundPart, SoundTiming, VideoFormat, Word } from "./clip.ts";

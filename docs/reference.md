@@ -57,13 +57,15 @@ They come from `import { filters } from "@danielxir96/meltor"` and go into the o
 | `denoise(mix)` | for a voice, 0 to 1. Its sound comes 2 frames late, which `v.voice` makes up for |
 | `custom(service, properties)` | any other MLT filter |
 
-Keyframes are `[second, value]` pairs, counted from the start of the clip:
+Keyframes are `[second, value]` pairs, counted from the start of the clip. A third entry says how the value moves to the next one:
 
 ```ts
 v.track("small").add("cam.mov", { start: 10, duration: 5, filters: [
-  filters.rect([[0, [0, 0, 3840, 2160]], [0.6, [2600, 1400, 1120, 630]]]),
+  filters.rect([[0, [0, 0, 3840, 2160], "cubicInOut"], [0.6, [2600, 1400, 1120, 630]]]),
 ] });
 ```
+
+It is `"linear"` without one. `"hold"` jumps at the next keyframe, and `"smooth"` draws a curve through all of them. The others are a name with `In` (starts slowly), `Out` (ends slowly) or `InOut`: `sine`, `quad`, `cubic`, `quart`, `quint`, `expo` and `circ`, from soft to strong, `back` (goes a little too far), `elastic` and `bounce`. For something that arrives, `cubicOut` looks natural; for something that leaves, `cubicIn`.
 
 ### Pictures that follow a voice
 
