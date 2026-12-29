@@ -70,6 +70,9 @@ test("the length of a project is the one that melt plays", async () => {
   assert.equal(await frames(one(RED, ["p"], "", ' out="44"')), 30); // its tracks are shorter
   assert.equal(await frames(one(RED, ["p", "p"], "", ' out="29"')), 30); // Shotcut's `out` counts where the tracks are longer
   assert.equal(await frames(`${RED}<playlist id="a"><entry producer="p" in="10" out="59"/><blank length="5"/></playlist><tractor id="t" in="0" out="54"><track producer="a"/></tractor>`), 25); // a clip can't go past its source
+  // An entry without `in` and `out` plays what its producer shows, with only one of them the rest of the source.
+  const entry = (cut: string, length = '<property name="length">1000</property>') => frames(`<producer id="p" in="10" out="99">${length}<property name="resource">red</property><property name="mlt_service">color</property></producer><playlist id="a"><entry producer="p"${cut}/></playlist><tractor id="t"><track producer="a"/></tractor>`);
+  assert.deepEqual([await entry(""), await entry("", ""), await entry(' in="5"'), await entry(' out="50"')], [90, 90, 995, 51]);
   const { info } = await readProject(await write(one(RED, ["p"], "", ""), { head: "" }));
   assert.deepEqual([info.width, info.height, info.fps, info.frames], [720, 576, 25, 30]); // no <profile>: PAL
   await assert.rejects(readProject(await write(one('<producer id="p"><property name="resource">a.mp4</property></producer>', [], "", "") .replace("</playlist>", '<entry producer="p"/></playlist>'))), /length of the timeline is not known/);

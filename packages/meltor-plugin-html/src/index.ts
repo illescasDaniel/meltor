@@ -40,7 +40,7 @@ export function html(path: string, options: HtmlOptions = {}): Clip {
   if (scale !== undefined && !(scale > 0)) throw new MeltorError(`html("${path}"): scale is ${scale}, not a number above 0`);
   if (tabs !== undefined && !(Number.isInteger(tabs) && tabs > 0)) throw new MeltorError(`html("${path}"): tabs is ${tabs}, not a whole number above 0`);
   return {
-    ...scene.clip({ name: "meltor-plugin-html", recipe: "0.1.0", url: import.meta.url }),
+    ...scene.clip({ name: "meltor-plugin-html", recipe: "0.1.1", url: import.meta.url }),
     tiles: false, // the page is painted in one go, not in the browser's tiles
     parallel: true,
     inputs: async (ctx) => [...(await readPage(scene, ctx)).files, ...scene.assets(ctx).map(([, f]) => f), ctx.browser()],

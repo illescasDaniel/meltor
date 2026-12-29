@@ -185,16 +185,17 @@ export function playtimes(root: Element): Map<Element, number | undefined> {
     const out = position(e.attrs["out"]), last = length === undefined ? out : out === undefined || out < 0 || out >= length ? Math.max(0, length - 1) : out;
     return last === undefined ? undefined : Math.abs(last - Math.min(position(e.attrs["in"]) ?? 0, length === undefined ? Infinity : Math.max(0, length - 1))) + 1;
   };
-  const refer = (e: Element, whole: boolean): number | undefined => {
+  /** Without `in` and `out` of its own, an entry or a track is as long as what it plays. */
+  const refer = (e: Element): number | undefined => {
     const of = byId.get(e.attrs["producer"]);
-    return of && (whole ? found.get(of) : cut(e, lengths.get(of)));
+    return of && (e.attrs["in"] === undefined && e.attrs["out"] === undefined ? found.get(of) : cut(e, lengths.get(of)));
   };
   for (const e of elements(root)) {
     const kids = elements(e).filter((c) => c.tag !== "property" && c.tag !== "properties" && c.tag !== "filter" && c.tag !== "transition");
     let length: number | undefined;
     if (e.tag === "producer" || e.tag === "chain") length = position(properties(e)["length"]);
-    else if (e.tag === "playlist") length = kids.reduce<number | undefined>((n, c) => { const m = c.tag === "blank" ? position(c.attrs["length"]) : c.tag === "entry" ? refer(c, false) : undefined; return n === undefined || m === undefined ? undefined : n + m; }, 0);
-    else if (e.tag === "tractor") length = kids.reduce<number | undefined>((n, c) => { const m = c.tag === "track" ? refer(c, c.attrs["in"] === undefined && c.attrs["out"] === undefined) : undefined; return n === undefined || m === undefined ? undefined : Math.max(n, m); }, 0);
+    else if (e.tag === "playlist") length = kids.reduce<number | undefined>((n, c) => { const m = c.tag === "blank" ? position(c.attrs["length"]) : c.tag === "entry" ? refer(c) : undefined; return n === undefined || m === undefined ? undefined : n + m; }, 0);
+    else if (e.tag === "tractor") length = kids.reduce<number | undefined>((n, c) => { const m = c.tag === "track" ? refer(c) : undefined; return n === undefined || m === undefined ? undefined : Math.max(n, m); }, 0);
     byId.set(e.attrs["id"], e);
     lengths.set(e, length);
     found.set(e, e.tag === "producer" || e.tag === "chain" ? cut(e, length) : length);
@@ -538,6 +539,7 @@ async function attachLut(plan: Plan, work: string, log: Log): Promise<string[]> 
 
 /** Render `mlt` to `out`, which must not exist. `work` holds the logs and the files in between. */
 export async function render(engine: Engine, mlt: string, out: string, settings: RenderSettings, work: string, log: Log): Promise<Plan & { total: number; info: ProjectInfo; fades: Stretch[] }> {
+  work = resolve(work); // melt runs in it, and finds its own program and its fonts there
   if (existsSync(out)) throw new MeltorError(`${out} exists already`);
   const { root, info } = await readProject(mlt), plan = planRender(settings, out, info.hlg), frames = windowFrames(plan.frames, info);
   if (plan.lut) await readLut(plan.lut);

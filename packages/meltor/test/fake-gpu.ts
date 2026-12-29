@@ -13,6 +13,7 @@ const MELT = (real: string, calls: string) => `#!/usr/bin/env bash
 out= a= b=
 for x in "$@"; do case "$x" in 0=avformat:*) out="\${x#0=avformat:}";; in=*) a="\${x#in=}";; out=*) b="\${x#out=}";; esac; done
 [ "$out" ] || exec ${JSON.stringify(real)}/bin/melt "$@"
+[ -z "$QT_QPA_FONTDIR" ] || [ -d "$QT_QPA_FONTDIR" ] || exit 1 # the fonts of SVG text have to be there from melt's folder too
 echo "\${a:-all}-\${b:-}" >> ${JSON.stringify(calls)}
 [ -e ${JSON.stringify(calls)}.fail-"$a" ] && exit 1
 b="\${b:-$(( $(grep -o 'out="[0-9]*"' "$1" | tail -1 | tr -dc 0-9) ))}"; a="\${a:-0}"
