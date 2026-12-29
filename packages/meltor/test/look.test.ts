@@ -52,6 +52,9 @@ test("in a file, by its own frames", { skip }, async () => {
   assert.ok(Math.abs(r!.gaps[0]!.from - 1.001) < 0.01 && Math.abs(r!.gaps[0]!.to - 1.068) < 0.01, JSON.stringify(r));
   assert.ok(r!.flashing.length === 1 && Math.abs(r!.flashing[0]!.from - 2) < 0.2 && Math.abs(r!.flashing[0]!.to - 4) < 0.2, JSON.stringify(r));
   assert.ok(r!.still.length === 1 && Math.abs(r!.still[0]!.from - 5) < 0.1, JSON.stringify(r));
+  // Where the video itself fades out and in it is meant to be black, with a frame of room; the rest is still named.
+  const gaps = async (...fades: [number, number][]) => (await verify(engine!, file, { look: true, fades: fades.map(([from, to]) => ({ from, to })) })).look!.gaps.length;
+  assert.deepEqual([await gaps([0.8, 1.04], [1.04, 1.3]), await gaps([0.8, 1.02]), await gaps([1.06, 1.3])], [0, 1, 1]);
   assert.equal((await verify(engine!, clean)).look, undefined);
   // When the look fails, the file is still right.
   const ffmpeg = join(dir, "ffmpeg");

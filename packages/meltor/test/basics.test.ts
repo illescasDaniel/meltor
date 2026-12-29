@@ -10,6 +10,10 @@ test("frame rates are exact fractions", () => {
   assert.deepEqual(rate(59.94), [60000, 1001]);
   assert.deepEqual(rate(25), [25, 1]);
   assert.throws(() => rate(59.9), /59\.94/);
+  // What v.fps gives, and what people write.
+  for (const [n, d] of [[24000, 1001], [30000, 1001], [60000, 1001], [120000, 1001]] as const) assert.deepEqual(rate(n / d), [n, d]);
+  assert.deepEqual([rate(23.98), rate([60000, 1001]), rate(23.97602)], [[24000, 1001], [60000, 1001], [24000, 1001]]);
+  for (const wrong of [[59.94, 1], [30, 0], [30], ["30", "1"], "30"]) assert.throws(() => rate(wrong as unknown as number), /expected two whole numbers above 0/);
   assert.equal(toFrames(10, [60000, 1001]), 599);
   assert.equal(toFrames(toSeconds(12345, [60000, 1001]), [60000, 1001]), 12345);
 });
@@ -17,6 +21,8 @@ test("frame rates are exact fractions", () => {
 test("halves round to the even number", () => {
   assert.deepEqual([0.5, 1.5, 2.5, 2.4, 2.6].map(roundEven), [0, 2, 2, 2, 3]);
   assert.equal(short(0.1 + 0.2), "0.3");
+  // 0.1 + 0.2 is a little more than 0.3, but the same frame.
+  assert.deepEqual([0.3, 0.1 + 0.2, 0.1, 0.7 - 0.6].map((s) => toFrames(s, [25, 1])), [8, 8, 2, 2]);
 });
 
 test("XML survives a round trip", () => {
@@ -49,6 +55,8 @@ test("filters turn seconds into frames", () => {
   // The easing belongs to the keyframe it starts from, as in MLT's mlt_animation.c.
   assert.equal(props(f.opacity([[0, 0, "sineIn"], [0.5, 1, "hold"], [1, 0, "linear"], [1.5, 1, "bounceInOut"], [2, 0]]))["opacity"], "0a=0;30|=1;60=0;90D=1;120=0");
   assert.equal(props(f.rect([[0, [0, 0, 10, 20], "cubicOut"], [1, [5, 0, 10, 20]]]))["rect"], "0h=0 0 10 20 1;60=5 0 10 20 1");
+  for (const wrong of [NaN, "-6", [], [[0, "a"]], [0, 1], null]) assert.throws(() => f.volume(wrong as unknown as number), /volume is .*: expected a number of dB, or keyframes/);
+  for (const wrong of [NaN, "x", 2, -1]) assert.throws(() => f.denoise(wrong as number), /denoise is .*: expected 0 to 1/);
   assert.throws(() => props(f.volume([[0, 0, "easeIn" as f.Easing], [1, 1]])), /unknown easing "easeIn" of the keyframe at 0 s.*cubicOut/);
 });
 

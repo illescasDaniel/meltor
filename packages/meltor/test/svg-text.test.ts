@@ -4,11 +4,16 @@ import { mkdir, mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { findEngine } from "../src/engine.ts";
+import { type Engine, findEngine } from "../src/engine.ts";
 import { startMelt } from "../src/melt.ts";
 import { exec, which } from "../src/process.ts";
+import { render } from "../src/render.ts";
 import { changeFamilies, drawSvg, svgFonts, svgTextWarnings } from "../src/svg-text.ts";
 import { type Element, element, elements, escapeXml, properties, property, unescapeXml } from "../src/xml.ts";
+import { fakeGpu } from "./fake-gpu.ts";
+
+let engine: Engine | undefined;
+try { engine = findEngine(); } catch { /* the tests that need it are skipped */ }
 
 const svg = (inside: string, attributes = "") => `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"${attributes}>${inside}</svg>`;
 const project = (...files: string[]): Element => element("mlt", {}, files.map((f) => element("producer", {}, [property("resource", f), property("mlt_service", "qimage")])));
@@ -66,6 +71,15 @@ test("without fontconfig there is a warning, only for SVG files with text", asyn
 
 const noFonts = !which("fc-match") || !which("fc-list") || !(await exec("fc-match", ["-f", "%{file}", "sans-serif:scalable=true"])).stdout.length ? "needs fontconfig and a font" : false;
 
+test("a render with a relative work folder finds the fonts too", { skip: engine ? noFonts : "the engine is not installed (meltor setup)" }, async (t) => {
+  const dir = await folder(t, { "text.svg": svg("<text>a</text>") }), gpu = await fakeGpu(engine!, join(dir, "gpu")), mlt = join(dir, "v.mlt");
+  await writeFile(mlt, `<mlt><profile width="320" height="192" progressive="1" sample_aspect_num="1" sample_aspect_den="1" display_aspect_num="5" display_aspect_den="3" frame_rate_num="30" frame_rate_den="1" colorspace="709"/><producer id="p" in="0" out="29"><property name="length">30</property><property name="resource">text.svg</property><property name="mlt_service">qimage</property></producer><playlist id="a"><entry producer="p" in="0" out="29"/></playlist><tractor id="t" in="0" out="29"><track producer="a"/></tractor></mlt>`);
+  const before = process.cwd();
+  process.chdir(dir);
+  try { await render(gpu.engine, mlt, join(dir, "v.mp4"), { jobs: 1, retries: 0, lufs: null }, "work", () => {}); } finally { process.chdir(before); }
+  assert.equal((await gpu.calls()).length, 1);
+});
+
 test("a render gets copies of the SVG files with text, and their fonts", { skip: noFonts }, async (t) => {
   const dir = await folder(t, { "text.svg": svg(`<image href="a.png"/><image href="data:x"/><text font-family="No Such Font, sans-serif">a</text>`), "shape.svg": svg("<rect/>") });
   const root = project("text.svg", "shape.svg", join(dir, "text.svg")), fonts = await svgFonts(root, dir, join(dir, "work"), assert.fail);
@@ -85,7 +99,7 @@ test("the engine draws letters, not boxes", { skip: noFonts }, async (t) => {
   const width = async (file: string, name: string, use: string | undefined): Promise<number> => {
     const png = join(dir, "out", `${name}.png`), log = await open(join(dir, "out", `${name}.log`), "w");
     try {
-      const melt = startMelt(engine, ["-profile", "atsc_720p_25", `qimage:${file}`, "out=0", "-consumer", `avformat:${png}`, "f=image2", "vcodec=png", "update=1", "an=1", "real_time=-1"], { log: log.fd, decoderThreads: 1, fonts: use });
+      const melt = startMelt(engine, ["-profile", "atsc_720p_25", `qimage:${file}`, "out=0", "-consumer", `avformat:${png}`, "f=image2", "vcodec=png", "update=1", "an=1", "real_time=-1"], { log: log.fd, cwd: dir, decoderThreads: 1, fonts: use });
       await new Promise((done, fail) => { melt.on("close", done); melt.on("error", fail); });
     } finally { await log.close(); }
     const { stdout } = await exec(engine.ffmpeg, ["-v", "error", "-i", png, "-vf", "format=gray", "-f", "rawvideo", "-"]);

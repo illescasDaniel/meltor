@@ -277,5 +277,5 @@ export const CLOCK = String.raw`(() => {
     onFrame(f) { if (typeof f !== "function") throw new TypeError("meltor.onFrame() takes a function: meltor.onFrame((t) => { ... })"); draws.push(f); },
     wait(p) { return track("a promise given to meltor.wait() (timers with a delay stand still meanwhile)", Promise.resolve(p)); },
   };
-  host.pages.push({ window, ...page });
+  host.add({ window, document: root, ...page });
 })()`;

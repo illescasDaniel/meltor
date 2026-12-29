@@ -30,7 +30,7 @@ import { threejs } from "meltor-plugin-threejs";
 v.track("main").add(threejs("./scenes/cube.ts"), { start: 4 });
 ```
 
-The default export builds the scene once (it may be `async`, to load models) and returns the function that draws second `t`. Meltor calls it for every frame, so the speed of the machine doesn't matter. `Date`, `performance.now()` and `requestAnimationFrame` follow the video's clock and `Math.random()` gives the same numbers in every render.
+The default export builds the scene once (it may be `async`, to load models) and returns the function that draws second `t`. Meltor calls it for every frame, so the speed of the machine doesn't matter. `Date`, `performance.now()` and `requestAnimationFrame` follow the video's clock and `Math.random()` gives the same numbers in every render. A scene that hangs, such as in an endless loop, stops the render after 3 minutes without a frame or an answer (`--stall-seconds`).
 
 The stage has `canvas`, `width`, `height`, `fps`, `duration`, `frames`, `props` and `asset(path)`, the URL of a file in `public`.
 

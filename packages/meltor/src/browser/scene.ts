@@ -119,7 +119,7 @@ export class SceneFile {
         return [...files, ...self.assets(ctx).map(([, f]) => f), ...(plugin.files?.(ctx) ?? []), ctx.browser()];
       },
       output: async (ctx) => {
-        const meta = { ...await readMeta(self.file(ctx), self.alias(ctx), modules(ctx), ctx.browser()), ...definedOnly({ duration: options.duration, width: options.width, height: options.height, alpha: options.alpha }) };
+        const meta = { ...await readMeta(self.file(ctx), self.alias(ctx), modules(ctx), ctx.browser(), ctx.stallSeconds), ...definedOnly({ duration: options.duration, width: options.width, height: options.height, alpha: options.alpha }) };
         const [n, d] = ctx.video.fps, frames = meta.duration === undefined ? ctx.frames : Math.round((meta.duration * n) / d);
         if (!frames) throw new MeltorError(`the scene ${self.path} has no length. Give add() a duration, or export const meta = { duration: 5 } from the scene`);
         const out: ClipOutput = { width: meta.width ?? ctx.video.width, height: meta.height ?? ctx.video.height, frames, color: "sdr" };
@@ -132,10 +132,10 @@ export class SceneFile {
 const definedOnly = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 
 /** The scene's `meta`, read by running the module in the browser: it may be computed from anything the scene imports. */
-async function readMeta(scene: string, alias: Record<string, string>, modules: string[], browser: string): Promise<SceneMeta> {
+async function readMeta(scene: string, alias: Record<string, string>, modules: string[], browser: string, stallSeconds: number | undefined): Promise<SceneMeta> {
   const { exports, code } = await bundleScene({ scene, alias, modules, code: true });
   if (!exports.includes("meta")) return {};
-  const b = await Browser.launch(browser);
+  const b = await Browser.launch(browser, { stallSeconds });
   try {
     const page = await b.page({ width: 320, height: 180, log: () => {} });
     const url = `data:text/javascript;base64,${Buffer.from(code!).toString("base64")}`;

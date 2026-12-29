@@ -26,13 +26,13 @@ const NODE = [22, 18] as const, HELP = `meltor: videos as code
 
 Output
   -o, --out <file>         default: the video file's name with .mp4, or .mkv with --preset youtube
-  --overwrite              replace the output file
-  --cq <n>                 quality, lower is better (default 18, HDR10 24)
-  --lufs <n>               loudness (default -14), "off" to leave it alone
+  --overwrite              replace the output file, also the one of --mlt
+  --cq <n>                 quality from 0 to 63 (hevc_nvenc: 51), lower is better (default 18, HDR10 24)
+  --lufs <n>               loudness, -70 to 0 (default -14), "off" to leave it alone
   --peak <dBFS>            limit the sound's peaks where they would go higher (default -1), "off" for no limit;
                            with --lufs off there is none unless you give one
-  --range <from>,<to>      render only this part, in seconds
-  --mlt <file>             render the clips and write only the Shotcut/MLT project
+  --range <from>,<to>      render only this part, in seconds; not with --stills, --sheet and --mlt
+  --mlt <file>             render the clips and write only the Shotcut/MLT project, under this name; not with --out
   --json                   with --check, sound and verify: the result as JSON; everything else goes to stderr
 
 Clips
@@ -46,12 +46,14 @@ Final render
   --hdr-metadata <what>    HDR10: "auto" (measured), "none" or PEAK,MAXCLL,MAXFALL in nits
   --vcodec <name>          av1_nvenc (default) or hevc_nvenc
   --hlg-vcodec, --hlg-cq   HDR10: encoder and quality (14) of the HLG file in between, where one is needed
-  --abitrate <rate>        Opus (default 320k)
+  --abitrate <rate>        Opus, 6k to 512k (default 320k)
   --fresh                  render all of the picture again, also the pieces that didn't change since the last time
   --jobs <n>               renderers at the same time (default: as many as fit in the memory, at most 3)
-  --memory-max <size>      for all of them together, and for the scenes (default 70 % of the available RAM, at most 20G)
+  --memory-max <size>      for all of them together, and for the scenes (default 70 % of the available RAM, at most 20G);
+                           at least 1G
   --decoder-threads <n>    per source file (default 2; 0: one per core, faster, more memory)
-  --stall-seconds <n>      run a renderer again that makes no progress for this long (default 180, 0: never)
+  --stall-seconds <n>      run a renderer again that makes no progress for this long, and stop at a scene in the
+                           browser that gives no frame and no answer (default 180, 0: never)
   --retries <n>            how often (default 2)
   --no-look                don't look through the finished picture for black, still and flashing parts, which takes a while
 
@@ -66,17 +68,34 @@ Programs
 /** Options that go with `meltor sound`, and the ones --replace-sound takes besides. The others are about the picture. */
 const SOUND_OPTIONS = new Set(["json", "lufs", "peak", "range", "work", "engine", "memory-max", "decoder-threads"]), REPLACE_OPTIONS = new Set(["replace-sound", "out", "overwrite", "abitrate"]);
 
+/** Something Meltor was asked to print could not be written, so the exit code is not 0. */
+let unwritten = false;
+const write = process.stdout.write.bind(process.stdout) as (text: string, done: (e?: NodeJS.ErrnoException | null) => void) => boolean;
+/** Prints what the command is for, and waits until it is written. A reader that stops early, like head, is no error. */
+const show = (text: string): Promise<void> => new Promise((done) => { write(text, (e) => { if (e && e.code !== "EPIPE") unwritten = true; done(); }); });
+
+// A render goes on without its messages when nobody can read them any more: the terminal is closed, the pipe has ended, the disk is full.
+let warned = false;
+process.stdout.on("error", (e: NodeJS.ErrnoException) => {
+  if (!warned && e.code === "ENOSPC") console.error("warning: the disk is full, so what Meltor prints is lost");
+  warned = true;
+});
+process.stderr.on("error", () => {});
+
 async function main(argv: string[]): Promise<number> {
   const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
   if (major < NODE[0] || (major === NODE[0] && minor < NODE[1])) {
     console.error(`meltor needs Node ${NODE.join(".")} or newer, which runs .ts files by itself; this is ${process.versions.node}`);
     return 1;
   }
-  const { MeltorError, message } = await import("./errors.ts");
+  const { isSystemError, MeltorError, message } = await import("./errors.ts");
+  // What a video file or a plugin prints doesn't belong to the result.
+  if (argv.includes("--json")) process.stdout.write = process.stderr.write.bind(process.stderr) as typeof process.stdout.write;
   try {
     // --force takes an optional value, which parseArgs doesn't know.
     // Nor does it take a negative number (--peak -1) without "=".
-    const joined = argv.flatMap((a, i) => ((a === "--lufs" || a === "--peak") && /^-[\d.]/.test(argv[i + 1] ?? "") ? [`${a}=${argv[i + 1]}`] : (argv[i - 1] === "--lufs" || argv[i - 1] === "--peak") && /^-[\d.]/.test(a) ? [] : [a]));
+    const joined: string[] = [];
+    for (const a of argv) if (/^-[\d.]/.test(a) && /^--[a-z-]+$/.test(joined.at(-1) ?? "")) joined.push(`${joined.pop()}=${a}`); else joined.push(a);
     const args = joined.map((a, i) => (a === "--force" && (joined[i + 1] === undefined || joined[i + 1]!.startsWith("-") || /\.[cm]?[jt]s$/.test(joined[i + 1]!)) ? "--force="
       : a === "--sdr-lut" && joined[0] === "verify" ? "--sdr-lut=default" : a)); // for `verify` it has no value
     const { values: o, positionals } = parseArgs({
@@ -89,17 +108,15 @@ async function main(argv: string[]): Promise<number> {
         fresh: { type: "boolean" }, "no-look": { type: "boolean" }, force: { type: "string" }, work: { type: "string" }, engine: { type: "string" }, browser: { type: "string" },
       },
     });
-    if (o.help || (!positionals.length && !o.version)) { console.log(HELP); return o.help ? 0 : 2; }
+    if (o.help || (!positionals.length && !o.version)) { await show(`${HELP}\n`); return o.help ? 0 : 2; }
     if (o.version) { console.log((await import("./version.ts")).VERSION); return 0; }
-    const [first, ...rest] = positionals as [string, ...string[]], log = (l: string) => (o.json ? console.error(l) : console.log(l)), result = (x: object) => console.log(JSON.stringify(x, undefined, 2));
+    const [first, ...rest] = positionals as [string, ...string[]], log = (l: string) => (o.json ? console.error(l) : console.log(l)), result = (x: object) => void show(`${JSON.stringify(x, undefined, 2)}\n`);
     if (o.json && !(first === "sound" || first === "verify" || (o.check && !o.stills && !o.sheet))) throw new MeltorError("--json goes with --check, meltor sound and meltor verify");
     const number = (name: string, v: string): number => { if (!v.trim() || !Number.isFinite(Number(v))) throw new MeltorError(`--${name} ${v}: expected a number`); return Number(v); };
     const optional = (name: "cq" | "hlg-cq" | "jobs" | "scenes" | "decoder-threads" | "stall-seconds" | "retries" | "expect"): number | undefined => (o[name] === undefined ? undefined : number(name, o[name]));
     const orOff = (name: "lufs" | "peak"): number | null | undefined => (o[name] === undefined ? undefined : o[name] === "off" ? null : number(name, o[name]));
     if (first === "docs") {
-      const text = (await import("./docs.ts")).docs(rest);
-      // The process ends right after this, so wait until all of it is written. A reader that stops early, like head, is no error.
-      await new Promise<void>((done) => { process.stdout.once("error", () => done()).write(text, () => done()); });
+      await show((await import("./docs.ts")).docs(rest));
       return 0;
     }
     if (first === "verify" || first === "sync" || first === "compare") {
@@ -108,7 +125,7 @@ async function main(argv: string[]): Promise<number> {
         if (rest.length !== 1) throw new MeltorError("meltor verify <file>");
         const transfer = o.transfer as "hlg" | "pq" | "sdr" | undefined, info = o.project ? (await (await import("./render.ts")).readProject(o.project)).info : undefined;
         if (transfer !== undefined && !["hlg", "pq", "sdr"].includes(transfer)) throw new MeltorError(`--transfer ${transfer}: expected hlg, pq or sdr`);
-        const { found, problems, warnings, look } = await verify(engine, rest[0]!, { look: !o["no-look"], transfer: transfer ?? (info && !info.hlg ? "sdr" : undefined), frames: info?.frames, lut: o["sdr-lut"] !== undefined, metadata: o["hdr-metadata"] !== "none" });
+        const { found, problems, warnings, look } = await verify(engine, rest[0]!, { look: !o["no-look"], transfer, project: info, lut: o["sdr-lut"] !== undefined, metadata: o["hdr-metadata"] !== "none" });
         if (o.json) { result({ ok: !problems.length, found, problems, warnings, ...(look ? { look } : {}) }); return problems.length ? 1 : 0; }
         for (const f of found) log(f);
         for (const w of warnings) log(`warning: ${w}`);
@@ -118,8 +135,9 @@ async function main(argv: string[]): Promise<number> {
       }
       if (first === "sync") {
         if (rest.length !== 3) throw new MeltorError("meltor sync <source> <file> <seconds> [--expect <seconds>]");
-        const at = number("seconds", rest[2]!), { time, likeness } = await soundSource(engine, rest[0]!, rest[1]!, at), expect = optional("expect"), off = expect === undefined ? 0 : (time - expect) * 1000;
+        const at = number("seconds", rest[2]!), expect = optional("expect"), { time, likeness, others } = await soundSource(engine, rest[0]!, rest[1]!, at, undefined, expect), off = expect === undefined ? 0 : (time - expect) * 1000;
         log(`${at} s in the file is ${time.toFixed(4)} s in the source (likeness ${likeness.toFixed(3)})${expect === undefined ? "" : `, ${off >= 0 ? "+" : ""}${off.toFixed(1)} ms: ${Math.abs(off) < 5 ? "OK" : "OUT OF SYNC"}`}`);
+        if (others.length) log(`warning: it is as much like ${others.length} other place${others.length > 1 ? "s" : ""}, such as ${others[0]!.toFixed(4)} s${expect === undefined ? ". --expect chooses the closest one" : "; this is the closest one to --expect"}`);
         return Math.abs(off) < 5 ? 0 : 1;
       }
       if (rest.length < 3) throw new MeltorError("meltor compare <seconds> <out.png> <file...>");
@@ -141,7 +159,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     if (o.preset !== undefined && o.preset !== "youtube") throw new MeltorError(`--preset ${o.preset}: the only preset is youtube`);
-    const { checkProject, outputFile, renderProject, replacementFile, Run, withRange } = await import("./run.ts"), { describeReport, measureSound, replaceSound } = await import("./sound.ts"), { YOUTUBE } = await import("./render.ts");
+    const { checkInput, checkProject, outputFile, renderProject, replacementFile, Run, spareProject, withRange } = await import("./run.ts"), { describeReport, measureSound, replaceSound } = await import("./sound.ts"), { checkSettings, YOUTUBE } = await import("./render.ts");
     const range = o.range?.split(",").map((s) => number("range", s));
     if (range && !(range.length === 2 && range[0]! >= 0 && range[1]! > range[0]!)) throw new MeltorError(`--range ${o.range}: expected two moments in seconds, such as 10,20`);
     const scenes = optional("scenes");
@@ -155,27 +173,36 @@ async function main(argv: string[]): Promise<number> {
         memoryMax: o["memory-max"], decoderThreads: optional("decoder-threads"), stallSeconds: optional("stall-seconds"), retries: optional("retries"), reuse: !o.fresh,
       },
     };
+    checkSettings(options.render);
+    if (range && (o.stills !== undefined || o.sheet)) throw new MeltorError(o.sheet ? "--sheet shows the whole video, so it takes no --range" : "--stills has its own moments, so it takes no --range");
+    if (o.mlt !== undefined && o.out !== undefined) throw new MeltorError("--mlt writes only the project, under the name after it. Leave out --out, or leave out --mlt to render the video");
+    if (o.mlt !== undefined && range) throw new MeltorError("--mlt writes the project of the whole video, so it takes no --range");
+    if (o.mlt === "") throw new MeltorError("--mlt: give the project a name, such as video.mlt");
     if (o.delete && !o.clean) throw new MeltorError("--delete goes with --clean");
     if (o.clean && (o.check || o.stills !== undefined || o.sheet || o.mlt || o.force !== undefined)) throw new MeltorError("--clean goes with --delete and --work only");
     const old = o["replace-sound"], print = (r: SoundReport) => { if (o.json) result(r); else for (const l of describeReport(r)) log(l); };
     if (/\.mlt$/i.test(input)) {
       if (o.clean) throw new MeltorError("--clean is for video files, not for an .mlt project");
-      const [{ findEngine }, { gpuLock }, path] = [await import("./engine.ts"), await import("./lock.ts"), await import("node:path")], engine = findEngine(o.engine);
+      const [{ findEngine }, { folderLock, gpuLock }, path] = [await import("./engine.ts"), await import("./lock.ts"), await import("node:path")], engine = findEngine(o.engine);
       if (o.stills !== undefined || o.sheet || o.mlt || o.force !== undefined) throw new MeltorError("--stills, --sheet, --mlt and --force are for video files, not for an .mlt project");
       const file = path.resolve(input), work = o.work ? path.resolve(o.work) : path.join(path.dirname(file), ".meltor");
-      const warnings: string[] = [];
-      await checkProject(engine, file, (w) => { warnings.push(w.replace(/^warning: /, "")); log(w); });
+      checkInput(file);
+      const warnings: string[] = [], warn = (w: string) => { warnings.push(w.replace(/^warning: /, "")); log(w); };
+      await checkProject(engine, file, warn, sound || old !== undefined ? { files: "heard" } : {});
+      if (o.check) await withRange(file, options.render, options.range, warn);
       if (o.check) { if (o.json) result({ warnings }); else log("no errors"); return 0; }
-      if (sound) { print(await measureSound(engine, file, await withRange(file, options.render, options.range), work)); return 0; }
+      if (sound) { print(await measureSound(engine, file, await withRange(file, options.render, options.range, log), work)); return 0; }
       if (old !== undefined) {
         const from = path.resolve(old), out = await replacementFile(file, from, options);
-        await replaceSound(engine, file, from, out, await withRange(file, options.render, options.range), work, log);
+        await spareProject(file, out);
+        await replaceSound(engine, file, from, out, await withRange(file, options.render, options.range, log), work, log);
         log(`done: ${out}`);
         return 0;
       }
-      const out = outputFile(file, options), lock = await gpuLock(log);
-      try { await renderProject(engine, file, out, path.join(work, "render", path.basename(file, ".mlt")), options.render, options.range, log, options.look); } finally { await lock.release(); }
-      log(`done: ${out}`);
+      const out = outputFile(file, options);
+      await spareProject(file, out);
+      const folder = await folderLock(work, log), lock = await gpuLock(log);
+      try { log(`done: ${await renderProject(engine, file, out, path.join(work, "render", path.basename(file, ".mlt")), options.render, options.range, log, options.look, options.overwrite)}`); } finally { await lock.release(); await folder.release(); }
       return 0;
     }
     const run = new Run(input, { ...options, log });
@@ -189,20 +216,24 @@ async function main(argv: string[]): Promise<number> {
     else await run.render();
     return 0;
   } catch (e) {
-    const known = e instanceof MeltorError || (e as { code?: string })?.code?.startsWith("ERR_PARSE_ARGS");
-    if (argv.includes("--json")) console.log(JSON.stringify({ error: message(e) }, undefined, 2));
+    const known = (e as Error)?.name === "MeltorError" || isSystemError(e) || (e as { code?: string })?.code?.startsWith("ERR_PARSE_ARGS");
+    if (argv.includes("--json")) await show(`${JSON.stringify({ error: message(e) }, undefined, 2)}\n`);
     console.error(`error: ${known ? message(e) : e instanceof Error ? e.stack : String(e)}`);
     return 1;
   }
 }
 
 // Stopping Meltor stops what it started; it then ends by itself, with the GPU lock freed last.
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {
+let stopped = 0;
+for (const [signal, n] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) process.on(signal, () => {
+  stopped ||= n;
   void import("./process.ts").then(({ isStopping, stopAll }) => {
-    if (isStopping()) process.exit(130);
+    if (isStopping()) process.exit(stopped);
     console.error("stopping (once more to stop at once)");
     stopAll();
-    setTimeout(() => process.exit(130), 15_000).unref();
+    setTimeout(() => process.exit(stopped), 15_000).unref();
   });
 });
-process.exit(await main(process.argv.slice(2)));
+const code = await main(process.argv.slice(2));
+await new Promise((done) => { setImmediate(done); }); // the last write may still have an error
+process.exit(code ? stopped || code : Number(unwritten));

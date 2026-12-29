@@ -4,7 +4,7 @@
  * Shotcut shows and changes like any others.
  */
 import type { Engine } from "./engine.ts";
-import type { Filter } from "./filters.ts";
+import type { ClipSpan, Filter } from "./filters.ts";
 import { soundFrom } from "./media.ts";
 import { must } from "./process.ts";
 import type { Rate } from "./time.ts";
@@ -55,6 +55,27 @@ export function speechOf(samples: Float32Array, frames: number, size: number, sh
     if (k < frames && db[k]! > least) { if (from < 0) from = k; continue; }
     if (from >= 0 && k - from >= shortest) out.push([from, k]);
     from = -1;
+  }
+  return out;
+}
+
+/** A clip that is turned down this far, in dB, is not heard. */
+const MUTE = -60;
+
+/** The parts of a clip that its volume filters leave to hear. Between two keyframes, the louder one counts. */
+export function audible(filters: readonly Filter[], clip: ClipSpan): Speech[] {
+  const levels = filters.filter((f) => f.service === "volume").map((f) => (typeof f.props === "function" ? f.props(clip) : f.props)["level"] ?? "0").map((text) => {
+    const keys = [...text.matchAll(/(?:^|;)(\d+)([^=;]*)=([^;]*)/g)].map(([, at, mark, db]) => ({ at: Number(at), hold: mark === "|", db: Number(db) }));
+    if (!keys.length) return () => (text.includes("=") ? 0 : Number(text)); // times that aren't frames: it counts as heard
+    return (frame: number) => {
+      const i = keys.findIndex((k) => k.at > frame), before = keys.at(i < 0 ? -1 : i - 1)!;
+      return i < 0 || before.at === frame || (i && before.hold) ? before.db : i ? Math.max(before.db, keys[i]!.db) : keys[0]!.db;
+    };
+  });
+  const out: [number, number][] = [];
+  for (let k = 0; k < clip.frames; k++) {
+    if (levels.reduce((sum, level) => sum + level(k), 0) <= MUTE) continue;
+    if (out.at(-1)?.[1] === k) out.at(-1)![1]++; else out.push([k, k + 1]);
   }
   return out;
 }

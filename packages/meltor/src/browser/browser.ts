@@ -43,9 +43,15 @@ export class Browser {
   readonly #profile: string;
   readonly #waiting = new Map<number, { done: (r: Json) => void; fail: (e: Error) => void }>();
   readonly #listeners = new Map<string, (method: string, params: Json) => void>();
+  /** Ends what waits in each page. */
+  readonly #pages = new Map<string, (e: Error) => void>();
   #id = 0;
   #stderr = "";
   #gone: Error | undefined;
+  /** Calls that wait for a page now, and how long nothing has come from any page meanwhile, in ticks of the watch. */
+  #asked = 0;
+  #quiet = 0;
+  #watch: NodeJS.Timeout | undefined;
 
   private constructor(child: ChildProcess, profile: string) {
     [this.#child, this.#profile] = [child, profile];
@@ -59,16 +65,13 @@ export class Browser {
     });
     (child.stdio[3] as Writable).on("error", () => {});
     child.stderr!.on("data", (d) => { this.#stderr = (this.#stderr + d).slice(-4000); });
-    const end = (why: string) => {
-      this.#gone ??= new MeltorError(`the browser ${why}${this.#stderr ? `:\n${lastLines(this.#stderr, 5)}` : ""}`);
-      for (const w of this.#waiting.values()) w.fail(this.#gone);
-      this.#waiting.clear();
-    };
+    const end = (why: string) => this.#end(new MeltorError(`the browser ${why}${this.#stderr ? `:\n${lastLines(this.#stderr, 5)}` : ""}`));
     child.on("error", (e) => end(`could not start (${e.message})`));
     child.on("close", (code, signal) => end(`stopped (${signal ?? `exit code ${code}`})`));
   }
 
-  static async launch(executable: string, { gpu = true }: { gpu?: boolean } = {}): Promise<Browser> {
+  /** `stallSeconds`: see PlanContext. All pages count together, because one may wait for the frames of another. */
+  static async launch(executable: string, { gpu = true, stallSeconds = 0 }: { gpu?: boolean; stallSeconds?: number | undefined } = {}): Promise<Browser> {
     const profile = mkdtempSync(join(tmpdir(), "meltor-browser-"));
     const args = [...ARGS, ...(gpu ? GPU_ARGS : []), `--user-data-dir=${profile}`, ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), "about:blank"];
     let child: ChildProcess;
@@ -76,8 +79,37 @@ export class Browser {
     try { child = start(executable, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: { ...process.env, TMPDIR: profile } }); } catch (e) { rmSync(profile, { recursive: true }); throw e; }
     open.set(profile, child);
     const b = new Browser(child, profile);
+    b.#watchFor(stallSeconds);
     try { await b.#send("Browser.getVersion"); } catch (e) { await b.close(); throw e; }
     return b;
+  }
+
+  /** Everything that waits for the browser fails, now and later. */
+  #end(e: Error): void {
+    clearInterval(this.#watch);
+    this.#gone ??= e;
+    for (const w of this.#waiting.values()) w.fail(this.#gone);
+    this.#waiting.clear();
+    for (const fail of this.#pages.values()) fail(this.#gone);
+  }
+
+  /** Counts ticks instead of reading a clock: a computer that slept, or a Meltor that was stopped with Ctrl+Z, is no stall. */
+  #watchFor(seconds: number): void {
+    if (!(seconds > 0)) return;
+    const tick = Math.min(1000, seconds * 100);
+    this.#watch = setInterval(() => {
+      if (!this.#asked) this.#quiet = 0;
+      else if (++this.#quiet * tick >= seconds * 1000) this.#end(new MeltorError(`the page gave no frame and no answer for ${seconds} s. If it is only slow, give it more time: --stall-seconds (0: no limit)`));
+    }, tick).unref();
+  }
+
+  /** A sign of life that the browser itself doesn't see, such as a frame that arrived: no page hangs. */
+  progress(): void { this.#quiet = 0; }
+
+  async #asking<T>(work: () => Promise<T>): Promise<T> {
+    this.#asked++;
+    this.#quiet = 0;
+    try { return await work(); } finally { this.#asked--; this.#quiet = 0; }
   }
 
   #receive(m: Reply): void {
@@ -103,11 +135,13 @@ export class Browser {
     const { sessionId } = await this.#send("Target.attachToTarget", { targetId, flatten: true }) as { sessionId: string };
     const send = (m: string, p?: Json) => this.#send(m, p, sessionId);
     let loaded: (() => void) | undefined, crashed: ((e: Error) => void) | undefined;
-    const dead = new Promise<never>((_, fail) => { crashed = fail; });
+    const dead = new Promise<never>((_, fail) => { crashed = fail; this.#pages.set(sessionId, fail); });
     dead.catch(() => {});
     this.#listeners.set(sessionId, (method, p) => {
       if (method === "Page.loadEventFired") loaded?.();
       else if (method === "Inspector.targetCrashed") crashed?.(new MeltorError("the browser tab crashed (out of graphics memory?)"));
+      // It would wait for an answer for ever, and the page with it.
+      else if (method === "Page.javascriptDialogOpening") crashed?.(new MeltorError(`the page opened a dialog with ${String(p["type"])}(), and nobody can answer it in a render. Remove it, or use console.log()`));
       else if (method === "Runtime.exceptionThrown") log(describe((p["exceptionDetails"] ?? {}) as Exception), true);
       else if (method === "Runtime.consoleAPICalled") log(((p["args"] ?? []) as { value?: unknown; description?: string }[]).map((a) => String(a.value ?? a.description ?? "")).join(" "), p["type"] === "error");
     });
@@ -116,18 +150,18 @@ export class Browser {
     await send("Inspector.enable");
     await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     return {
-      goto: async (url) => {
+      goto: (url) => this.#asking(async () => {
         const ready = new Promise<void>((done) => { loaded = done; });
         const r = await send("Page.navigate", { url });
         if (r["errorText"]) throw new MeltorError(`${url}: ${String(r["errorText"])}`);
         await Promise.race([ready, dead]);
-      },
-      evaluate: async <T>(expression: string) => {
+      }),
+      evaluate: <T>(expression: string) => this.#asking(async () => {
         const r = await Promise.race([send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }), dead]) as { result?: { value?: T }; exceptionDetails?: Exception };
         if (r.exceptionDetails) throw new MeltorError(describe(r.exceptionDetails));
         return r.result?.value as T;
-      },
-      close: async () => { this.#listeners.delete(sessionId); await this.#send("Target.closeTarget", { targetId }); },
+      }),
+      close: async () => { this.#listeners.delete(sessionId); this.#pages.delete(sessionId); await this.#send("Target.closeTarget", { targetId }); },
     };
   }
 

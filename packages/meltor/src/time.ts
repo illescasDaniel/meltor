@@ -7,10 +7,11 @@ const NTSC: Record<string, Rate> = {
 
 export function rate(fps: number | Rate): Rate {
   if (typeof fps !== "number") {
-    if (!(fps[0] > 0 && fps[1] > 0)) throw new RangeError(`fps [${fps}]: expected two positive integers`);
+    if (!Array.isArray(fps) || fps.length !== 2 || fps.some((x) => !Number.isInteger(x) || x < 1)) throw new RangeError(`fps ${JSON.stringify(fps)}: expected two whole numbers above 0, such as [60000, 1001]`);
     return fps;
   }
-  const known = NTSC[String(fps)];
+  // Also when it is written with more digits, as v.fps and 24000 / 1001 are.
+  const known = NTSC[String(fps)] ?? Object.values(NTSC).find(([n, d]) => Math.abs(n / d - fps) < 5e-4);
   if (known) return known;
   if (Number.isInteger(fps) && fps > 0) return [fps, 1];
   throw new RangeError(`fps ${fps}: use a whole number, 23.976, 29.97, 59.94 or a fraction such as [60000, 1001]`);
@@ -24,15 +25,23 @@ export function rateAt([n, d]: Rate, speed: number): Rate {
   return [c, e];
 }
 
-/** Round to the nearest integer, halves to the even one. Another rule would move clips of existing videos by a frame. */
+/**
+ * Round to the nearest integer, halves to the even one. Another rule would move clips of existing videos by a frame. What is a
+ * half up to the last digits is one too: seconds that are added up have to give the frame of the same second written down.
+ */
 export function roundEven(x: number): number {
   const f = Math.floor(x), d = x - f;
-  if (d !== 0.5) return Math.round(x);
+  if (Math.abs(d - 0.5) > 1e-6) return Math.round(x);
   return f % 2 === 0 ? f : f + 1;
 }
 
 export const toFrames = (seconds: number, [n, d]: Rate): number => roundEven((seconds * n) / d);
 export const toSeconds = (frames: number, [n, d]: Rate): number => (frames * d) / n;
 
-/** At most six significant digits, no trailing zeros (C's %g for the sizes a project uses). */
-export const short = (x: number): string => String(Number(x.toPrecision(6)));
+/** A number as text, always without an exponent: MLT's rectangles have none. */
+export function decimal(x: number): string {
+  const s = String(x);
+  return /e-/.test(s) ? x.toFixed(12).replace(/\.?0+$/, "").replace(/^-0$/, "0") : s;
+}
+/** At most six significant digits, no trailing zeros. */
+export const short = (x: number): string => decimal(Number(x.toPrecision(6)));

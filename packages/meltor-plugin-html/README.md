@@ -46,9 +46,10 @@ A frame waits for images, fonts, style sheets and `fetch()`.
 | GIF, WebP, PNG and SVG files that move (message) | a `<video>`, or the `<svg>` in the page |
 | `random()` in CSS, view transitions, an `<iframe>` with anything but a local `.html` file (message) | `Math.random()`, CSS animations |
 | Smooth scrolling | it jumps; animate a `transform` |
+| `alert()`, `confirm()`, `prompt()`; going to another page or loading this one again (message) | an `<iframe>`, or change what is in the page |
 | Drawing in a `Worker`; `import()` in a script that isn't a module | they have the real clock: give `meltor.wait()` a promise |
 
-An error in a script, a promise that nobody catches and a file that is missing stop the render, with the place in your file.
+An error in a script, a promise that nobody catches and a file that is missing stop the render, with the place in your file. So does a page that hangs, such as in an endless loop: after 3 minutes without a frame or an answer (`--stall-seconds`).
 
 ## In the page
 

@@ -8,10 +8,10 @@
  */
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { type Clip, type ClipOutput, type ClipSource, type PlanContext, type RenderContext, type SoundClip, soundId, type SoundTiming, type VideoFormat, type Word } from "./clip.ts";
+import { type Clip, type ClipOutput, type ClipSource, type PlanContext, type RenderContext, type SoundClip, soundId, type SoundTiming, toJson, type VideoFormat, type Word } from "./clip.ts";
 import { type Engine, findBrowser } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import type { Lock } from "./lock.ts";
@@ -23,9 +23,13 @@ import { type Rate, rate, rateAt, short, toSeconds } from "./time.ts";
 
 /** Raise it when Meltor changes how finished clips look (codec, colour): every clip is then rendered again. */
 const RECIPE = 3;
+/** The same for clips of HLG videos: since 4, the transparent ones have their right colours. */
+const HLG_RECIPE = 4;
 /** The same for clips that are only sound. */
 const SOUND_RECIPE = 1;
 const KEEP_DAYS = 14;
+/** How Meltor names its files: the name of the clip and its key, then what they are. The groups after the first are for files that are being made. */
+const FILE = /^(.+-[0-9a-f]{16}(?:-\d+)?)(?:(\.(?:raw|part))?\.(?:mp4|mov|wav)|\.json(\.tmp)?)$/;
 /** Left out of folders that are listed as inputs. */
 const SKIP = new Set(["node_modules", ".git", ".meltor"]);
 
@@ -74,6 +78,8 @@ export interface ClipsOptions {
   /** Scenes drawn at the same time. Default: as many as fit in the memory. */
   scenes?: number | undefined;
   memoryMax?: string | undefined;
+  /** For PlanContext. */
+  stallSeconds?: number | undefined;
   log(line: string): void;
 }
 
@@ -106,9 +112,9 @@ export class Clips {
 
   /** `asked` is called when the clip looks at `frames`: only then does the length on the timeline decide its picture. */
   context(clip: ClipSource, frames?: number, asked = () => {}): PlanContext {
-    const { dir, video, engine, browser, log, work } = this.#o, said = new Set<string>();
+    const { dir, video, engine, browser, log, work, stallSeconds } = this.#o, said = new Set<string>();
     return {
-      dir, video, engine, resolve: (p) => resolve(dir, p), browser: () => findBrowser(browser), cache: join(work, "cache"),
+      dir, video, engine, resolve: (p) => resolve(dir, p), browser: () => findBrowser(browser), cache: join(work, "cache"), ...(stallSeconds === undefined ? {} : { stallSeconds }),
       sound: (c) => { const { done, file } = this.sounds.get(soundId(c)) ?? {}; return done ? { ...done.timing, file: file! } : c.estimate; },
       log: (l) => { if (!said.has(l)) log(`  ${clip.name}: ${l}`); said.add(l); }, // every tab prints the same warnings
       get frames() { asked(); return frames; },
@@ -121,9 +127,10 @@ export class Clips {
 
   /** Hash the clip's inputs and look for a finished file. */
   async plan(clip: Clip, frames?: number): Promise<Job> {
+    checkFile(clip);
     const { video, dir } = this.#o, ctx = this.context(clip, frames);
     const files = await named(clip, () => clip.inputs(ctx)), inputs = await this.#hashAll(clip, files.map((f) => resolve(dir, f)));
-    const key = sha(JSON.stringify([RECIPE, clip.recipe ?? clip.plugin, clip.options ?? null, video, Object.entries(inputs).sort()])).slice(0, 16);
+    const key = sha(toJson(clip, [video.color === "hlg" ? HLG_RECIPE : RECIPE, clip.recipe ?? clip.plugin, clip.options ?? null, video, Object.entries(inputs).sort()])).slice(0, 16);
     const job: Job = { clip, frames, key, inputs, file: "", why: "" };
     let done: Record_ | undefined;
     for (const byLength of [false, true]) {
@@ -134,6 +141,7 @@ export class Clips {
       job.file = this.#base(job) + extension(done.output);
       const size = await stat(job.file).then((s) => s.size, () => -1);
       if (size !== done.size) job.why = size < 0 ? "its rendered file is gone" : "its rendered file is not the one Meltor wrote";
+      else if (!(await this.#hasSize(job.file, done.output))) job.why = "its rendered file has another size than its scene";
       else if (done.state === "black" && !clip.allowBlack) [job.why, job.black] = [`it had black blocks at ${seconds(done.black!)}`, true];
       else job.done = done;
     } else job.why = await this.#reason(clip, inputs);
@@ -142,8 +150,9 @@ export class Clips {
 
   /** Like plan(), for a clip that is only sound. It doesn't depend on the video's format. */
   async planSound(clip: SoundClip): Promise<SoundJob> {
+    checkFile(clip);
     const { dir } = this.#o, ctx = this.context(clip), files = await named(clip, () => clip.inputs(ctx)), inputs = await this.#hashAll(clip, files.map((f) => resolve(dir, f)));
-    const key = sha(JSON.stringify(["sound", SOUND_RECIPE, clip.recipe ?? clip.plugin, clip.options ?? null, Object.entries(inputs).sort()])).slice(0, 16);
+    const key = sha(toJson(clip, ["sound", SOUND_RECIPE, clip.recipe ?? clip.plugin, clip.options ?? null, Object.entries(inputs).sort()])).slice(0, 16);
     const job: SoundJob = { clip, key, inputs, file: "", why: "" }, base = this.#base(job), done = await readRecord<SoundRecord>(`${base}.json`);
     job.file = `${base}.wav`;
     if (done && (await stat(job.file).then((s) => s.size, () => -1)) === done.size) job.done = done;
@@ -180,7 +189,7 @@ export class Clips {
   }
 
   #base({ clip, key, frames, byLength }: Pick<Job, "key" | "byLength"> & { clip: ClipSource; frames?: number | undefined }): string {
-    return join(this.#dir, `${clip.name.replace(/[^\w.-]+/g, "-")}-${key}${byLength ? `-${frames}` : ""}`);
+    return join(this.#dir, `${fileName(clip.name)}-${key}${byLength ? `-${frames}` : ""}`);
   }
 
   async #newest(clip: ClipSource): Promise<{ record: Record_; file: string } | undefined> {
@@ -306,16 +315,18 @@ export class Clips {
         if (clip.gpu) await lock();
         if (attempt === 1) log(`rendering clip "${clip.name}" (${job.why || "forced"})${output.frames ? `, ${output.frames} frames` : ""}`);
         const t0 = performance.now();
-        holds = (await clip.render(raw, this.renderContext(job, output)) ?? undefined)?.holds;
+        holds = (await settled(() => clip.render(raw, this.renderContext(job, output))) ?? undefined)?.holds;
         took = (performance.now() - t0) / 1000;
       });
       const pictures = await countFrames(engine, raw), got = holds ? holds.reduce((a, b) => a + b, 0) : pictures;
       if (pictures < 1) throw new MeltorError("the plugin wrote no readable video");
+      const { width, height, matrix: tagged } = (await probe(engine, raw)).video!;
+      if (width !== output.width || height !== output.height) throw new MeltorError(`the plugin wrote ${width}x${height} instead of ${output.width}x${output.height}`);
       if (holds && (!output.alpha || Math.abs(rateOf(output.fps) / rateOf(video.fps) - 1) >= 0.002 || holds.length !== pictures || holds.some((h) => !(Number.isInteger(h) && h > 0)))) throw new MeltorError(`holds: ${holds.length} numbers for ${pictures} pictures; it takes a clip with alpha in the video's frame rate, and one whole number above 0 for each`);
       if (output.frames !== undefined && got !== output.frames) throw new MeltorError(`the plugin wrote ${got} frames instead of ${output.frames}`);
       const seen = `${got} frames in ${took.toFixed(0)} s (${holds ? `${pictures} different pictures` : `${(got / took).toFixed(1)} fps`})`;
       // A file that doesn't say its YUV matrix was most likely made by an ffmpeg command from RGB, which uses BT.601.
-      const matrix = output.color === "sdr" && (await probe(engine, raw)).video?.matrix === "unknown" ? { matrix: "smpte170m" as const } : {};
+      const matrix = output.color === "sdr" && tagged === "unknown" ? { matrix: "smpte170m" as const } : {};
       const c = { source: { ...output, ...matrix }, video };
       if (fits(c)) await rename(raw, part);
       else {
@@ -357,8 +368,8 @@ export class Clips {
   async media(path: string, source: Conversion["source"], from: number, frames: number, lock: () => Promise<Lock>, dry: Dry = false, sound = false, shown = path, speed = 1): Promise<string | undefined> {
     const { engine, log } = this.#o, video = speed === 1 ? this.#o.video : { ...this.#o.video, fps: rateAt(this.#o.video.fps, speed) };
     // The last one: files with sound that were converted before Meltor cut it by its timestamps are converted again.
-    const key = sha(JSON.stringify([RECIPE, await this.#hash(path), source, video, from, frames, ...(sound ? ["sound 2"] : [])])).slice(0, 16);
-    const base = join(this.#dir, `${basename(path).replace(/[^\w.-]+/g, "-")}-${key}`), out = `${base}.mov`, record = `${base}.json`;
+    const key = sha(JSON.stringify([source.alpha && video.color === "hlg" ? HLG_RECIPE : RECIPE, await this.#hash(path), source, video, from, frames, ...(sound ? ["sound 2"] : [])])).slice(0, 16);
+    const base = join(this.#dir, `${fileName(basename(path))}-${key}`), out = `${base}.mov`, record = `${base}.json`;
     this.#media.add(base);
     const old = await readRecord(record);
     if (old && (await stat(out).then((s) => s.size, () => -1)) === old.size) { await touch(record); return out; }
@@ -367,9 +378,12 @@ export class Clips {
     await lock();
     log(`converting ${relative(this.#o.dir, shown)} (${source.color.toUpperCase()}, ${frames === 1 ? "one frame" : `${short(toSeconds(frames, video.fps))} s`}) for the ${video.color.toUpperCase()} video`);
     const part = `${base}.part.mov`;
-    await convert(engine, path, part, { source, video, part: { from: toSeconds(from, video.fps), frames } });
-    const got = await countFrames(engine, part);
-    if (got < frames - 1) throw new MeltorError(`${path}: only ${got} of ${frames} frames after ${short(toSeconds(from, video.fps))} s`);
+    let got: number;
+    try {
+      await convert(engine, path, part, { source, video, part: { from: toSeconds(from, video.fps), frames } });
+      got = await countFrames(engine, part);
+      if (got < frames - 1) throw new MeltorError(`${path}: only ${Math.max(0, got)} of ${frames} frames after ${short(toSeconds(from, video.fps))} s. If it is not complete or damaged, copy or download it again`);
+    } catch (e) { await rm(part, { force: true }); throw e; }
     await rename(part, out);
     const done: Record_ = { state: "ok", name: basename(path), inputs: {}, output: { ...video, color: video.color }, frames: got, size: (await stat(out)).size };
     await writeFile(record, JSON.stringify(done, null, 1));
@@ -392,33 +406,40 @@ export class Clips {
   }
 
   /**
+   * The files Meltor made in its folder, each group with the path they share. Their names say so, and for finished clips the
+   * record beside them (`recorded`). Everything else there may be the user's, who can choose any folder with --work.
+   */
+  async #files(): Promise<{ base: string; recorded: boolean; files: { path: string; rest: boolean; size: number; time: number }[] }[]> {
+    const named = (await readdir(this.#dir).catch(() => [] as string[])).flatMap((f) => { const m = FILE.exec(f); return m ? [{ path: join(this.#dir, f), base: join(this.#dir, m[1]!), rest: !!(m[2] ?? m[3]) }] : []; });
+    return Promise.all([...Map.groupBy(named, (f) => f.base)].map(async ([base, all]) => {
+      const record = await readRecord(`${base}.json`), files = await Promise.all(all.map(async ({ path, rest }) => { const s = await lstat(path).catch(() => undefined); return s?.isFile() ? [{ path, rest, size: s.size, time: s.mtimeMs }] : []; }));
+      return { base, recorded: (record?.state === "ok" || record?.state === "black") && typeof record.name === "string" && typeof record.size === "number", files: files.flat() };
+    }));
+  }
+
+  /**
    * Finished clips that neither these jobs nor the timeline that was built use, and what stopped renders left. Largest first.
    * Of a clip that isn't rendered as it is now, the newest version is not in the list: it may be the one in a finished video.
+   * `elsewhere`: the text of other projects; a clip whose key is in it is used too.
    */
-  async unused(pictures: readonly Job[]): Promise<Unused[]> {
-    const jobs = [...pictures, ...this.sounds.values()], used = new Set([...jobs.map((j) => this.#base(j)), ...this.#media]), found = new Map<string, Unused>(), hour = Date.now() - 36e5;
+  async unused(pictures: readonly Job[], elsewhere = ""): Promise<Unused[]> {
+    const jobs = [...pictures, ...this.sounds.values()], used = new Set([...jobs.map((j) => this.#base(j)), ...this.#media]), found: Unused[] = [], hour = Date.now() - 36e5;
     for (const j of jobs) if (!j.done) { const last = await this.#newest(j.clip); if (last) used.add(last.file.replace(/\.json$/, "")); }
-    for (const f of await readdir(this.#dir).catch(() => [] as string[])) {
-      const path = join(this.#dir, f), base = path.replace(/(\.(raw|part|json))?\.\w+$/, ""), rest = /\.((raw|part)\.\w+|tmp)$/.test(f);
-      if (!/-[0-9a-f]{16}(-\d+)?$/.test(base) || (used.has(base) && !rest)) continue;
-      const s = await stat(path).catch(() => undefined);
-      if (!s?.isFile() || (rest && s.mtimeMs > hour)) continue; // another run may be writing it
-      const u = found.get(base) ?? { name: basename(base).replace(/-[0-9a-f]{16}(-\d+)?$/, ""), files: [], bytes: 0, used: 0 };
-      u.files.push(path); u.bytes += s.size; u.used = Math.max(u.used, s.mtimeMs);
-      found.set(base, u);
+    for (const { base, recorded, files } of await this.#files()) {
+      const keep = !recorded || used.has(base) || elsewhere.includes(/[0-9a-f]{16}(?:-\d+)?$/.exec(base)![0]);
+      const old = files.filter((f) => (f.rest ? f.time <= hour : !keep)); // another run may be writing the rest
+      if (old.length) found.push({ name: basename(base).replace(/-[0-9a-f]{16}(-\d+)?$/, ""), files: old.map((f) => f.path), bytes: old.reduce((n, f) => n + f.size, 0), used: Math.max(...old.map((f) => f.time)) });
     }
-    return [...found.values()].sort((a, b) => b.bytes - a.bytes);
+    return found.sort((a, b) => b.bytes - a.bytes);
   }
 
   /** Mark the clips as used now, and drop the ones no run has used for two weeks. */
   async tidy(jobs: readonly Job[]): Promise<void> {
     for (const j of [...jobs, ...this.sounds.values()]) if (j.file) await touch(j.file.replace(/\.\w+$/, ".json"));
-    const old = Date.now() - KEEP_DAYS * 864e5, all = await readdir(this.#dir).catch(() => [] as string[]);
-    for (const f of all) {
-      const p = join(this.#dir, f), s = await stat(p).catch(() => undefined);
-      if (!s) continue;
-      const record = f.endsWith(".json") ? s : await stat(p.replace(/(\.raw|\.part)?\.\w+$/, ".json")).catch(() => s);
-      if (Math.max(record.mtimeMs, s.mtimeMs) < old) await rm(p, { force: true });
+    const old = Date.now() - KEEP_DAYS * 864e5;
+    for (const { recorded, files } of await this.#files()) {
+      const unused = recorded && files.every((f) => f.time < old);
+      for (const f of files) if (unused || (f.rest && f.time < old)) await rm(f.path, { force: true });
     }
     await this.#saveHashes();
   }
@@ -437,7 +458,7 @@ export class Clips {
 
   /** Content hash of a file, remembered by size and times, so that large footage is read once. */
   async #hash(path: string): Promise<string> {
-    this.#hashes ??= JSON.parse(await readFile(join(this.#o.work, "hashes.json"), "utf8").catch(() => "{}"));
+    this.#hashes ??= await readRecord(join(this.#o.work, "hashes.json")) ?? {};
     const s = await stat(path), stamp = `${s.size} ${s.mtimeMs} ${s.ctimeMs} ${s.ino}`, known = this.#hashes![path];
     if (known?.[0] === stamp) return known[1];
     const h = createHash("sha256");
@@ -445,6 +466,18 @@ export class Clips {
     const hash = h.digest("hex").slice(0, 32);
     this.#hashes![path] = [stamp, hash];
     return hash;
+  }
+
+  /** Meltor 0.2.7 and older kept clips whose size was not what the plugin had said. Remembered like the hashes. */
+  async #hasSize(path: string, { width, height }: ClipOutput): Promise<boolean> {
+    this.#hashes ??= await readRecord(join(this.#o.work, "hashes.json")) ?? {};
+    const { size, mtimeMs } = await stat(path), stamp = `${size} ${mtimeMs}`, id = `size of ${path}`;
+    if (this.#hashes[id]?.[0] !== stamp) {
+      const v = await probe(this.#o.engine, path).then((i) => i.video, () => undefined);
+      this.#hashes[id] = [stamp, `${v?.width}x${v?.height}`];
+      await this.#saveHashes();
+    }
+    return this.#hashes[id]![1] === `${width}x${height}`;
   }
 
   async #saveHashes(): Promise<void> {
@@ -456,9 +489,29 @@ export class Clips {
   }
 }
 
+/** A name as a part of a file name: any characters and any length. */
+export const fileName = (name: string): string => name.replace(/[^\w.-]+/g, "-").slice(0, 80);
+/** Written in TypeScript, a plugin can't forget it. */
+function checkFile({ name, file }: ClipSource): void {
+  if (typeof file !== "string") throw new MeltorError(`clip "${name}": its plugin has to set \`file\`, the file it is made from`);
+}
+/** Ends the calls of plugins that still wait when Node has nothing left to do. */
+const waits = new Set<(e: Error) => void>();
+const stopWaits = (): void => { for (const stop of waits) stop(new MeltorError("the plugin never finished, because it waits for a promise that nothing settles")); };
+/** When a plugin waits for something that never comes, Node would end without a word. */
+async function settled<T>(work: () => Promise<T> | T): Promise<T> {
+  let stop = (_: Error): void => {};
+  const never = new Promise<never>((_, fail) => { stop = fail; });
+  if (!waits.size) process.on("beforeExit", stopWaits); // one for all: Node warns about more than ten
+  waits.add(stop);
+  try { return await Promise.race([work(), never]); } finally {
+    waits.delete(stop);
+    if (!waits.size) process.off("beforeExit", stopWaits);
+  }
+}
 /** Errors of a plugin say which clip they are about. */
-async function named<T>(clip: ClipSource, work: () => Promise<T> | T): Promise<T> {
-  try { return await work(); } catch (e) { throw new MeltorError(`clip "${clip.name}" (${clip.file}): ${message(e)}`, { cause: e }); }
+export async function named<T>(clip: ClipSource, work: () => Promise<T> | T): Promise<T> {
+  try { return await settled(work); } catch (e) { throw new MeltorError(`clip "${clip.name}" (${clip.file}): ${message(e)}`, { cause: e }); }
 }
 const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
 const extension = (o: ClipOutput): string => (o.alpha ? ".mov" : ".mp4");

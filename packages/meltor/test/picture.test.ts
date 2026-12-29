@@ -42,6 +42,20 @@ test("the hash is about the picture only: sound changes nothing, everything else
   assert.equal(new Set([same, ...others]).size, others.length + 1);
 });
 
+test("a file that only has a name like Meltor's clips counts as what is in it", { skip }, async () => {
+  const name = "take-0123456789abcdef.mp4", take = () => id({ path: name });
+  await writeFile(join(dir, name), "one");
+  const one = await take();
+  await writeFile(join(dir, name), "two");
+  const two = await take();
+  assert.notEqual(two, one);
+  // One of Meltor's own has a record next to it, and may be made again.
+  await writeFile(join(dir, "take-0123456789abcdef.json"), '{ "inputs": {} }');
+  const own = await take();
+  await writeFile(join(dir, name), "one");
+  assert.equal(await take(), own);
+});
+
 test("a file keeps the hash in its tags", { skip }, async () => {
   const [picture, opus] = [join(dir, "p.mp4"), join(dir, "s.mka")];
   await must("ffmpeg", engine!.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x192:r=30:d=1", "-c:v", "libsvtav1", "-preset", "12", picture]);

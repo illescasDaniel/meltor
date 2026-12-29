@@ -22,7 +22,8 @@ async function draw(scene: SceneFile, ctx: RenderContext, { out, second, tabs, s
   const file = scene.file(ctx), dir = sceneCache(ctx, file, `html-${process.pid}${still ? "-still" : ""}`), errors: string[] = [];
   let encoder: Encoder | undefined, server: PageServer | undefined, browser: Browser | undefined;
   try {
-    const from = server = await serve(scene, ctx, dir, Math.min(tabs, count), (f, pixels) => encoder!.frame(f - first, pixels)), chrome = browser = await Browser.launch(executable);
+    const arrived = (f: number, pixels: Buffer[]): Promise<boolean> => { browser?.progress?.(); return encoder!.frame(f - first, pixels); }; // Meltor 0.2.7 has no progress(), and waits for ever
+    const from = server = await serve(scene, ctx, dir, Math.min(tabs, count), arrived), chrome = browser = await Browser.launch(executable, { stallSeconds: ctx.stallSeconds });
     const stage = { width, height, fps: n / d, frames, duration: (frames * d) / n, props: scene.options.props ?? {}, alpha: !!alpha };
     const wanted = still || alpha ? "rgba" : ctx.video.color === "hlg" ? "yuv444p" : "yuv420p", url = address(file);
     const open = async (at: string): Promise<Started & { page: Page }> => {
@@ -36,6 +37,8 @@ async function draw(scene: SceneFile, ctx: RenderContext, { out, second, tabs, s
     if (!still && isSoftware(renderer)) throw new MeltorError(`the page was drawn without the graphics card (${renderer})`);
     const to = encoder = new Encoder(engine.ffmpeg, ["-f", "rawvideo", "-pix_fmt", format, "-s", `${width}x${height}`, "-r", `${n}/${d}`, "-i", "-", ...codec(ctx, still, format), out]);
     const step = Math.max(opened.length, Math.round(n / d));
+    // The way to a late still can take minutes. Each answer in between shows that the page is alive.
+    for (let f = 0; f < first; f += 10) await opened[0]!.page.evaluate(`meltor.go(${f})`);
     let done = 0;
     // Each tab goes through all frames, so all are at the same point of the animation, and draws every third or so.
     await Promise.all(opened.map(async ({ page }, tab) => {

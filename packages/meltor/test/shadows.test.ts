@@ -21,7 +21,7 @@ test("rounded corners and shadow become one GPU filter", async () => {
   const { n, services, all, log } = await convert(card(RECT, [], [F.opacity(0.5)]));
   assert.deepEqual([n, services], [1, ["movit.rect", "movit.rounded_shadow", "movit.opacity"]]);
   const { in: _, out: __, ...f } = all[1]!;
-  assert.deepEqual(f, { rect: "1200 120 2520 1418 1", radius: "0.0169", shadow_color: "#8c000000", shadow_radius: "45", shadow_x: "0", shadow_y: "24", mlt_service: "movit.rounded_shadow" });
+  assert.deepEqual(f, { rect: "1200 120 2520 1418 1", radius: "0.0339", shadow_color: "#8c000000", shadow_radius: "45", shadow_x: "0", shadow_y: "24", mlt_service: "movit.rounded_shadow" });
   assert.match(log, /on the GPU: 1 layer$/);
   assert.equal((await convert(card([120, 1320, 960, 720], [F.crop({ left: 480, right: 480 }), F.liftGammaGain({ gain: 1.1 }), F.saturation(1.2)]))).n, 1);
 });

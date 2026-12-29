@@ -76,7 +76,7 @@ test("speech is found in a file and moves the music", { skip }, async () => {
   // What melt makes of it: the 1000 Hz of the music alone.
   const mlt = join(dir, "x.mlt"), wav = join(dir, "x.wav");
   await writeFile(mlt, xml);
-  const mix = await startMix(engine!, mlt, wav, join(dir, "x.log"), planSound({}));
+  const mix = await startMix(engine!, mlt, wav, join(dir, "x.log"), planSound({}), 30);
   try { await mix.done(); } finally { await mix.stop(); }
   const music = async (at: number) => {
     const { stderr } = await must("ffmpeg", engine!.ffmpeg, ["-hide_banner", "-ss", String(at), "-t", "0.3", "-i", wav, "-af", `${"bandpass=f=1000:width_type=h:w=50,".repeat(3)}volumedetect`, "-f", "null", "-"]);

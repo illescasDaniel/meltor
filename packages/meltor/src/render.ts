@@ -13,19 +13,23 @@ import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { type FileHandle, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
+import { blackBelow, fadesOf } from "./background.ts";
 import type { Engine } from "./engine.ts";
 import { MeltorError, message } from "./errors.ts";
 import { addMetadata, CHECK_FRAMES, checkHdr10, encodeArgs, finishAv1, type HdrMetadata, LUT_MIME, LUT_NAME, LUT_SIZE, measure, MULTIPASS, parseMetadata, PQ_CODECS, readLut } from "./hdr10.ts";
+import { ownSources } from "./cuts.ts";
 import { countFrames, probe, MAXRATE } from "./media.ts";
 import { hasGpuLut, lutsToGpu } from "./lut.ts";
+import { plain, withLinks } from "./links.ts";
+import type { Stretch } from "./look.ts";
 import { autoJobs, bytes, endSlice, lowMemory, memorySlice, startMelt } from "./melt.ts";
-import { describeLevels, encodeSound, levels, mux, planSound, type SoundPlan, startMix } from "./mix.ts";
+import { describeLevels, encodeSound, levels, mixedFrames, mux, planSound, type SoundPlan, startMix } from "./mix.ts";
 import { pictureId, pictureTag } from "./picture.ts";
 import { choosePieces, encodeKey, PieceStore } from "./pieces.ts";
 import { pqEngine, pqInOnePass } from "./pq.ts";
 import { isStopping, lastLines, must } from "./process.ts";
 import { Project } from "./project.ts";
-import { hasGpuShadows, shadowsToGpu } from "./shadows.ts";
+import { ffprobe, hasGpuShadows, shadowsToGpu } from "./shadows.ts";
 import { stretchSound } from "./speed.ts";
 import { svgFonts } from "./svg-text.ts";
 import { roundEven, short } from "./time.ts";
@@ -41,19 +45,19 @@ export interface RenderSettings {
   transfer?: "hlg" | "pq" | undefined;
   /** Default: av1_nvenc. Or hevc_nvenc. */
   vcodec?: string | undefined;
-  /** Quality, lower is better. Default 18; PQ: 24, or 16 with hevc_nvenc. */
+  /** Quality, lower is better: 0 to 63, with hevc_nvenc to 51. Default 18; PQ: 24, or 16 with hevc_nvenc. */
   cq?: number | undefined;
-  /** Default "320k". */
+  /** "6k" to "512k". Default "320k". */
   abitrate?: string | undefined;
-  /** Loudness of the sound; null: leave it alone. Default -14. */
+  /** Loudness of the sound, -70 to 0 LUFS; null: leave it alone. Default -14. */
   lufs?: number | null | undefined;
   /** The highest true peak of the sound, -24 to 0 dBFS; null: no limit. Sound that stays below it is not touched. Default -1, or null when `lufs` is null. */
   peak?: number | null | undefined;
-  /** Memory all renderers may use together. Default: 70 % of the RAM available when the render starts, at most "20G". */
+  /** Memory all renderers may use together. Default: 70 % of the RAM available when the render starts, at most "20G". At least "1G". */
   memoryMax?: string | undefined;
   /** Renderers at the same time. Default: as many as fit in the memory, at most 3. */
   jobs?: number | undefined;
-  /** A renderer that makes no progress for this long is run again. Default 180; 0: wait forever. */
+  /** A renderer that makes no progress for this long is run again, and a scene in the browser that gives no frame and no answer for this long ends the render. Default 180; 0: wait forever. */
   stallSeconds?: number | undefined;
   /** How often a failed or stuck piece is run again. Default 2. */
   retries?: number | undefined;
@@ -87,8 +91,34 @@ export interface Plan extends Encode, SoundPlan {
   reuse: boolean;
 }
 
+/** The highest `-cq` of the encoders, and the bitrates Opus takes, in bit/s. */
+const MAX_CQ: Record<string, number> = { av1_nvenc: 63, hevc_nvenc: 51 }, OPUS = [6000, 512_000] as const;
+/** Without --stall-seconds. */
+export const STALL_SECONDS = 180;
+/** Less than the smallest cap that is chosen without --memory-max. */
+const LEAST_MEMORY = 2 ** 30;
+
+/** Stops on numbers that are out of their range, whatever the video is. */
+export function checkSettings(s: RenderSettings): void {
+  const vcodec = s.vcodec ?? "av1_nvenc", whole = (from: number) => (n: number) => Number.isInteger(n) && n >= from, within = (from: number, to: number) => (n: number) => n >= from && n <= to;
+  const cq = MAX_CQ[vcodec] ?? 63, hlgCq = MAX_CQ[s.hlgVcodec ?? vcodec] ?? 63;
+  for (const [name, n, fits, expected] of [
+    ["cq", s.cq, within(0, cq), `0 to ${cq}`], ["hlg-cq", s.hlgCq, within(0, hlgCq), `0 to ${hlgCq}`],
+    ["lufs", s.lufs, within(-70, 0), `-70 to 0, or off${s.lufs && s.lufs > 0 && s.lufs <= 70 ? `. Did you mean -${s.lufs}?` : ""}`],
+    ["jobs", s.jobs, whole(1), "a whole number from 1"], ["decoder-threads", s.decoderThreads, whole(0), "a whole number from 0"],
+    ["stall-seconds", s.stallSeconds, within(0, Infinity), "0 or more"], ["retries", s.retries, whole(0), "a whole number from 0"],
+  ] as const) if (n != null && !fits(n)) throw new MeltorError(`--${name} ${n}: expected ${expected}`);
+  if (s.abitrate !== undefined) {
+    const [, n, unit = ""] = /^(\d+(?:\.\d+)?)([kKM]?)$/.exec(s.abitrate) ?? [], rate = Number(n) * (unit === "M" ? 1e6 : unit ? 1000 : 1);
+    if (!within(...OPUS)(rate)) throw new MeltorError(`--abitrate ${s.abitrate}: expected ${OPUS[0] / 1000}k to ${OPUS[1] / 1000}k, such as 320k`);
+  }
+  const memory = bytes(planSound(s).memoryMax);
+  if (memory !== undefined && memory < LEAST_MEMORY) throw new MeltorError(`--memory-max ${s.memoryMax}: expected 1G or more; one renderer of a 4K video can need 4G`);
+}
+
 /** Fill in the defaults and stop on settings that can't work, before anything is rendered. */
 export function planRender(s: RenderSettings, output: string, hlg: boolean): Plan {
+  checkSettings(s);
   const pq = s.transfer === "pq", ext = extname(output).toLowerCase(), vcodec = s.vcodec ?? "av1_nvenc", lut = s.sdrLut === "none" ? undefined : s.sdrLut;
   if (s.transfer !== undefined && s.transfer !== "hlg" && !pq) throw new MeltorError(`transfer "${String(s.transfer)}": expected hlg or pq`);
   if (ext !== ".mkv" && ext !== ".mp4") throw new MeltorError(`${basename(output)}: the output is a .mp4 or .mkv file`);
@@ -101,11 +131,10 @@ export function planRender(s: RenderSettings, output: string, hlg: boolean): Pla
   }
   const hlgVcodec = s.hlgVcodec ?? vcodec;
   for (const c of [vcodec, hlgVcodec]) if (c !== "av1_nvenc" && c !== "hevc_nvenc") throw new MeltorError(`${c}: the picture is encoded with av1_nvenc or hevc_nvenc`);
-  for (const [name, v] of Object.entries({ cq: s.cq, jobs: s.jobs, "stall-seconds": s.stallSeconds, retries: s.retries })) if (v !== undefined && !(v >= 0)) throw new MeltorError(`${name} ${v}: expected 0 or more`);
   return {
     pq, vcodec, cq: s.cq ?? (pq ? PQ_CODECS[vcodec]!.cq : 18), hlg: { vcodec: hlgVcodec, cq: s.hlgCq ?? 14 }, lut,
     metadata: !pq || s.hdrMetadata === "none" ? undefined : s.hdrMetadata === undefined || s.hdrMetadata === "auto" ? "auto" : parseMetadata(s.hdrMetadata),
-    ...planSound(s), jobs: Math.floor(s.jobs ?? 0), stallSeconds: s.stallSeconds ?? 180, retries: s.retries ?? 2, reuse: s.reuse ?? true,
+    ...planSound(s), jobs: s.jobs ?? 0, stallSeconds: s.stallSeconds ?? STALL_SECONDS, retries: s.retries ?? 2, reuse: s.reuse ?? true,
   };
 }
 
@@ -115,18 +144,63 @@ export interface ProjectInfo {
   fps: number;
   /** The same as a fraction, such as 60000/1001. */
   rate: string;
+  width: number;
+  height: number;
 }
 
+/** What melt takes for a project without a <profile>: MLT's dv_pal. */
+const NO_PROFILE = {
+  description: "DV/DVD PAL", width: "720", height: "576", progressive: "0", sample_aspect_num: "16", sample_aspect_den: "15",
+  display_aspect_num: "4", display_aspect_den: "3", frame_rate_num: "25", frame_rate_den: "1", colorspace: "601",
+};
+
+/** A project with its times in frames, its profile and an absolute `root`, as melt takes them. */
 export async function readProject(mlt: string): Promise<{ root: Element; info: ProjectInfo }> {
   if (!existsSync(mlt)) throw new MeltorError(`${mlt} does not exist`);
-  const root = parseXml(await readFile(mlt, "utf8"), mlt), tractor = [...walk(root)].filter((e) => e.tag === "tractor").at(-1), profile = elements(root, "profile")[0];
+  const root = parseXml(await readFile(mlt, "utf8"), mlt), tractor = [...walk(root)].filter((e) => e.tag === "tractor").at(-1);
   if (!tractor) throw new MeltorError(`${mlt}: no timeline (<tractor>) in it`);
-  const num = Number(profile?.attrs["frame_rate_num"] ?? 60), den = Number(profile?.attrs["frame_rate_den"] ?? 1);
+  if (root.attrs["profile"]) throw new MeltorError(`${mlt}: the profile "${root.attrs["profile"]}" is only a name. Write its size and frame rate in a <profile> element`);
+  if (root.attrs["root"]) root.attrs["root"] = resolve(root.attrs["root"]); // a relative one starts at the current folder
+  let profile = elements(root, "profile")[0];
+  if (!profile) root.children.unshift(profile = element("profile", { ...NO_PROFILE }));
+  const [num, den, width, height] = ["frame_rate_num", "frame_rate_den", "width", "height"].map((k) => Number(profile.attrs[k])) as [number, number, number, number];
+  if (!(num > 0 && den > 0)) throw new MeltorError(`${mlt}: the <profile> has no frame rate (frame_rate_num and frame_rate_den)`);
   countInFrames(root, num / den, mlt);
-  return { root, info: {
-    frames: Number(tractor.attrs["out"]) + 1, hlg: properties(tractor)["shotcut:colorTransfer"] === "arib-std-b67",
-    fps: num / den, rate: `${num}/${den}`,
-  } };
+  const longest = playtimes(root).get(tractor), out = position(tractor.attrs["out"]), frames = out === undefined ? longest : Math.min(out + 1, longest ?? Infinity);
+  if (frames === undefined) throw new MeltorError(`${mlt}: the length of the timeline is not known. Give its <tractor> an out="…", its last frame`);
+  if (!(frames > 0)) throw new MeltorError(`${mlt}: the timeline is empty`);
+  return { root, info: { frames, hlg: properties(tractor)["shotcut:colorTransfer"] === "arib-std-b67", fps: num / den, rate: `${num}/${den}`, width, height } };
+}
+
+const position = (v: string | undefined): number | undefined => (v === undefined || !Number.isFinite(Number(v)) ? undefined : Number(v));
+
+/**
+ * How many frames melt plays of the sources, playlists and tractors of a project; undefined where only the file can tell, or
+ * where something is written in a way that isn't read here. A tractor is as long as its longest track, whatever its `out`
+ * says, and a clip can't go past the `length` of its source. Everything stands before what refers to it.
+ */
+export function playtimes(root: Element): Map<Element, number | undefined> {
+  const byId = new Map<string | undefined, Element>(), lengths = new Map<Element, number | undefined>(), found = new Map<Element, number | undefined>();
+  const cut = (e: Element, length: number | undefined): number | undefined => {
+    const out = position(e.attrs["out"]), last = length === undefined ? out : out === undefined || out < 0 || out >= length ? Math.max(0, length - 1) : out;
+    return last === undefined ? undefined : Math.abs(last - Math.min(position(e.attrs["in"]) ?? 0, length === undefined ? Infinity : Math.max(0, length - 1))) + 1;
+  };
+  /** Without `in` and `out` of its own, an entry or a track is as long as what it plays. */
+  const refer = (e: Element): number | undefined => {
+    const of = byId.get(e.attrs["producer"]);
+    return of && (e.attrs["in"] === undefined && e.attrs["out"] === undefined ? found.get(of) : cut(e, lengths.get(of)));
+  };
+  for (const e of elements(root)) {
+    const kids = elements(e).filter((c) => c.tag !== "property" && c.tag !== "properties" && c.tag !== "filter" && c.tag !== "transition");
+    let length: number | undefined;
+    if (e.tag === "producer" || e.tag === "chain") length = position(properties(e)["length"]);
+    else if (e.tag === "playlist") length = kids.reduce<number | undefined>((n, c) => { const m = c.tag === "blank" ? position(c.attrs["length"]) : c.tag === "entry" ? refer(c) : undefined; return n === undefined || m === undefined ? undefined : n + m; }, 0);
+    else if (e.tag === "tractor") length = kids.reduce<number | undefined>((n, c) => { const m = c.tag === "track" ? refer(c) : undefined; return n === undefined || m === undefined ? undefined : Math.max(n, m); }, 0);
+    byId.set(e.attrs["id"], e);
+    lengths.set(e, length);
+    found.set(e, e.tag === "producer" || e.tag === "chain" ? cut(e, length) : length);
+  }
+  return found;
 }
 
 /**
@@ -392,7 +466,7 @@ async function picture(engine: Engine, job: PictureJob, log: Log): Promise<void>
   await store.open();
   const { used, missing } = choosePieces(plan.reuse ? await store.current() : [], [first, first + frames - 1], GOP);
   const spans = missing.flatMap(([from, to]) => planSpan(from, to, jobs, roundEven(CHUNK_SECONDS * info.fps)));
-  const run = (memory: { slice?: string | undefined; memoryMax?: string }) => (p: Piece, fd: number) => startMelt(engine, pictureArgs(mlt, p.out, encode, info.hlg, p.span), { log: fd, decoderThreads: plan.decoderThreads, fonts, ...memory });
+  const run = (memory: { slice?: string | undefined; memoryMax?: string }) => (p: Piece, fd: number) => startMelt(engine, pictureArgs(mlt, p.out, encode, info.hlg, p.span), { log: fd, cwd: work, decoderThreads: plan.decoderThreads, fonts, ...memory });
   const count = (f: string) => (existsSync(f) ? countFrames(engine, f) : Promise.resolve(-1));
   if (!used.length && spans.length === 1) {
     await rm(out, { force: true });
@@ -446,7 +520,7 @@ const tryHdr10 = (engine: Engine, pq: Engine | undefined, encode: Encode): Promi
   await writeFile(mlt, p.toXml());
   const fd = await open(log, "w");
   try {
-    const melt = startMelt(pq, pictureArgs(mlt, raw, encode, true), { log: fd.fd, decoderThreads: 1 }), code = await new Promise<number>((done) => { melt.on("close", (c) => done(c ?? 1)); melt.on("error", () => done(1)); });
+    const melt = startMelt(pq, pictureArgs(mlt, raw, encode, true), { log: fd.fd, cwd: dir, decoderThreads: 1 }), code = await new Promise<number>((done) => { melt.on("close", (c) => done(c ?? 1)); melt.on("error", () => done(1)); });
     if (code) throw new MeltorError(`melt ended with ${code}:\n${lastLines((await readFile(log, "latin1")).replace(/\r/g, "\n"), 5)}`);
   } finally { await fd.close(); }
   await finishAv1(engine, raw, out, "30/1", md);
@@ -464,11 +538,12 @@ async function attachLut(plan: Plan, work: string, log: Log): Promise<string[]> 
 }
 
 /** Render `mlt` to `out`, which must not exist. `work` holds the logs and the files in between. */
-export async function render(engine: Engine, mlt: string, out: string, settings: RenderSettings, work: string, log: Log): Promise<Plan & { total: number; info: ProjectInfo }> {
+export async function render(engine: Engine, mlt: string, out: string, settings: RenderSettings, work: string, log: Log): Promise<Plan & { total: number; info: ProjectInfo; fades: Stretch[] }> {
+  work = resolve(work); // melt runs in it, and finds its own program and its fonts there
   if (existsSync(out)) throw new MeltorError(`${out} exists already`);
   const { root, info } = await readProject(mlt), plan = planRender(settings, out, info.hlg), frames = windowFrames(plan.frames, info);
   if (plan.lut) await readLut(plan.lut);
-  const folder = dirname(resolve(mlt)), name = basename(mlt, ".mlt");
+  const folder = dirname(resolve(mlt)), name = plain(basename(mlt, ".mlt"));
   await mkdir(work, { recursive: true });
   log(`rendering ${frames} frames (${short(frames / info.fps)} s), ${info.hlg ? (plan.pq ? "HLG to HDR10" : "HLG") : "SDR"}`);
   const made = pictureTag(out, await pictureId(engine, root, folder, plan.frames)); // before the render: a file may change while it runs
@@ -476,13 +551,16 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   const sounds = renderCopy(root, folder, false), stretched = join(work, "speed");
   await rm(stretched, { recursive: true, force: true });
   await mkdir(stretched);
-  await stretchSound(engine, sounds, folder, stretched, plan.frames);
-  await writeFile(soundMlt, formatXml(sounds));
+  await stretchSound(engine, sounds, folder, stretched, mixedFrames(plan.frames, info.fps));
+  await writeFile(soundMlt, formatXml(await withLinks(sounds, folder, work, "links-sound")));
   const copy = renderCopy(root, folder, true);
+  ownSources(copy);
   if (extendHeld(copy, engine.holdsFrames) && !engine.holdsFrames) log("warning: this engine is older than melty v0.2.1: keyframes stop where a clip's source ends, also in stills of clips that are not rendered");
   await lutsToGpu(copy, folder, hasGpuLut(engine), log);
-  if (hasGpuShadows(engine)) await shadowsToGpu(copy, engine, log);
+  const look = ffprobe(engine);
+  if (hasGpuShadows(engine)) await shadowsToGpu(copy, engine, log, look);
   const fonts = await svgFonts(copy, folder, join(work, "svg"), log);
+  await blackBelow(copy, engine, folder, work, info, look);
   let twice: string | undefined, melty = engine;
   if (plan.pq) {
     twice = plan.vcodec === "av1_nvenc" ? pqInOnePass(copy) : plan.vcodec;
@@ -490,10 +568,10 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
     else melty = await pqEngine(engine, join(work, "pq-engine"));
     await tryHdr10(engine, twice ? undefined : melty, plan);
   }
-  await writeFile(pictureMlt, formatXml(copy));
+  await writeFile(pictureMlt, formatXml(await withLinks(copy, folder, work, "links")));
   await rm(wav, { force: true });
 
-  const t0 = Date.now(), seconds = () => (Date.now() - t0) / 1000, sound = await startMix(engine, soundMlt, wav, join(work, "melt-sound.log"), plan);
+  const t0 = Date.now(), seconds = () => (Date.now() - t0) / 1000, sound = await startMix(engine, soundMlt, wav, join(work, "melt-sound.log"), plan, info.fps);
   try {
     const encode = twice ? plan.hlg : plan, store = new PieceStore(work, await encodeKey(engine, [...pictureArgs("", "", encode, info.hlg), melty === engine ? "" : "pq"]), engine, copy, folder);
     await picture(melty, { mlt: pictureMlt, out: video, frames, info, encode, plan, work, fonts, store }, log);
@@ -516,5 +594,6 @@ export async function render(engine: Engine, mlt: string, out: string, settings:
   for (const f of [finished, wav, opus]) await rm(f); // as big as the video; the logs stay
   await rm(stretched, { recursive: true, force: true });
   await rm(join(work, "pq-engine"), { recursive: true, force: true });
-  return { ...plan, total: frames, info };
+  const second = (frame: number) => (frame - (plan.frames?.[0] ?? 0)) / info.fps;
+  return { ...plan, total: frames, info, fades: fadesOf(root).map(([a, b]) => ({ from: second(a), to: second(b + 1) })) };
 }

@@ -4,8 +4,8 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, utim
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
-import type { Clip } from "../src/clip.ts";
-import { Clips, type Job } from "../src/clips.ts";
+import { type Clip, soundId } from "../src/clip.ts";
+import { Clips, fileName, type Job } from "../src/clips.ts";
 import { type Engine, findEngine } from "../src/engine.ts";
 import { convert, fits, probe } from "../src/media.ts";
 import { exec, must } from "../src/process.ts";
@@ -169,6 +169,25 @@ test("unused clips: older versions and leftovers, not what the video uses", { sk
   assert.ok(!old[0]!.files.some((f) => f.startsWith(current)));
 });
 
+test("only files that Meltor made are ever deleted from its folder, and no folder", { skip }, async (t) => {
+  await fresh(t);
+  const folder = join(dir, ".meltor/clips"), old = new Date(Date.now() - 20 * 864e5), key = "0123456789abcdef";
+  await run(one());
+  await writeFile(join(dir, "scene.txt"), "two");
+  const { clips, jobs } = await run(one()), made = (await readdir(folder)).sort(), current = basename(jobs[0]!.file, ".mp4");
+  // Of the user's, also with a name or a record that looks like Meltor's.
+  await mkdir(join(folder, `sub-${key}.mp4`), { recursive: true });
+  const theirs = ["holiday.mp4", `trip-${key}.mp4`, `cam-${key}.mov`, "notes.json", `sub-${key}.mp4`];
+  for (const f of theirs.slice(0, 3)) await writeFile(join(folder, f), "mine");
+  for (const f of ["notes.json", `cam-${key}.json`]) await writeFile(join(folder, f), '{"name":"mine"}');
+  await writeFile(join(folder, `stopped-${key}.part.mp4`), "half"); // left by a stopped render, which has no record
+  for (const f of await readdir(folder)) await utimes(join(folder, f), old, old);
+  assert.deepEqual((await clips.unused(jobs)).map((u) => u.files.length).sort(), [1, 2]);
+  assert.deepEqual((await clips.unused(jobs, `<property name="resource">.meltor/clips/${made.find((f) => !f.startsWith(current) && f.endsWith(".mp4"))}</property>`)).map((u) => u.name), ["stopped"]); // another project uses it
+  await clips.tidy(jobs);
+  assert.deepEqual((await readdir(folder)).sort(), [...theirs, `cam-${key}.json`, ...made.filter((f) => f.startsWith(current))].sort());
+});
+
 test("scenes are drawn two at a time, but not two of the same file, and a failure keeps the others", { skip }, async (t) => {
   await fresh(t);
   let now = 0, most = 0;
@@ -285,6 +304,44 @@ test("missing files are named with their place on the timeline", { skip }, async
 test("a wrong number of frames is an error", { skip }, async (t) => {
   await fresh(t);
   await assert.rejects(run(one(pattern({ output: { width: 320, height: 180, frames: 31, color: "sdr" } }))), /wrote 30 frames instead of 31/);
+});
+
+test("a wrong size is an error, and a clip that was kept with one is not current", { skip }, async (t) => {
+  await fresh(t);
+  const small = pattern({ source: "testsrc2=s=160x90:r=30" });
+  await assert.rejects(run(one(small)), /clip "pattern" \(scene\.txt\).*wrote 160x90 instead of 320x180/);
+  // As versions before this check kept it.
+  const { file } = (await run(one())).jobs[0]!, record = file.replace(/mp4$/, "json");
+  await small.render(file, {} as Parameters<Clip["render"]>[1]);
+  await writeFile(record, JSON.stringify({ ...JSON.parse(await readFile(record, "utf8")), size: (await stat(file)).size }));
+  for (const dry of [true, false]) assert.deepEqual((await run(one(), { dry })).why, ["its rendered file has another size than its scene"]);
+  assert.deepEqual((await run(one())).why, ["current"]);
+});
+
+test("a clip's name can have any characters and any length", { skip }, async (t) => {
+  await fresh(t);
+  assert.deepEqual([fileName("intro/title 1"), fileName("x".repeat(300)).length], ["intro-title-1", 80]);
+  for (const name of ["intro/title", "x".repeat(300)]) assert.deepEqual([(await run(one(pattern({ name })))).rendered, (await run(one(pattern({ name })))).why], [[name], ["current"]]);
+});
+
+test("options that are not JSON, and a clip without a file, are errors with the clip's name", { skip }, async () => {
+  const loop: Record<string, unknown> = {}, sound = { kind: "sound", name: "said", plugin: "test 1", file: "said.txt", gpu: false, inputs: () => [], estimate: { duration: 1 }, maker: { make: async () => {} } } as const;
+  loop["loop"] = loop;
+  await assert.rejects(run(one(pattern({ options: { n: 1n } }))), /^MeltorError: clip "pattern" \(scene\.txt\): its options and props must be JSON values: .*BigInt$/);
+  await assert.rejects(run(one(pattern({ options: loop }))), /JSON values: Converting circular structure to JSON$/);
+  assert.throws(() => soundId({ ...sound, options: { n: 1n } }), /clip "said" \(said\.txt\): its options and props must be JSON values/);
+  await assert.rejects(run(one(pattern({ file: undefined as unknown as string }))), /clip "pattern": its plugin has to set `file`/);
+});
+
+test("many clips at once don't make Node warn about listeners", { skip }, async () => {
+  const clips = new Clips({ engine: engine!, dir, work: join(dir, ".meltor"), video: { width: 320, height: 180, fps: [30, 1], color: "sdr" }, log() {} }), before = process.listenerCount("beforeExit"), seen: number[] = [];
+  await Promise.all(Array.from({ length: 12 }, (_, i) => clips.plan(pattern({ name: `n${i}`, inputs: async () => { seen.push(process.listenerCount("beforeExit")); await new Promise((r) => setTimeout(r, 10)); return []; } }))));
+  assert.deepEqual([seen.length, Math.max(...seen) - before, process.listenerCount("beforeExit")], [12, 1, before]);
+});
+
+test("plugins learn how long a scene may hang", { skip }, () => {
+  const context = (stallSeconds?: number) => new Clips({ engine: engine!, dir, work: join(dir, ".meltor"), video: { width: 320, height: 180, fps: [30, 1], color: "sdr" }, stallSeconds, log() {} }).context(pattern());
+  assert.deepEqual([context(5).stallSeconds, context(0).stallSeconds, "stallSeconds" in context()], [5, 0, false]);
 });
 
 test("black blocks: one more try, then an error unless they are allowed", { skip }, async (t) => {

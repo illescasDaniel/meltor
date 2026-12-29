@@ -71,7 +71,7 @@ test("in a video: lengths, the error when it is too long, and what can't have a 
     [["timewarp", `2:${join(dir, "n.mkv")}`, "49"], ["timewarp", `0.5:${join(dir, "n.mkv")}`, "119"], ["avformat-novalidate", join(dir, "n.mkv"), "99"]]);
   await writeFile(join(dir, "check.mlt"), p.toXml());
   assert.deepEqual(await validate(join(dir, "check.mlt"), engine!), { errors: [], warnings: [] });
-  await assert.rejects(build((v) => { v.track("a").add("n.mkv", { speed: 2, duration: 3 }); }), /it needs 3 s of source, which is 1\.66667 s long at 2 times its speed/);
+  await assert.rejects(build((v) => { v.track("a").add("n.mkv", { speed: 2, duration: 3 }); }), /it needs 6 s of source, which is 3\.3\d* s long\. Shorten it/);
   await assert.rejects(build((v) => { v.track("a").add("n.png", { speed: 2, duration: 3 }); }), /an image has no speed/);
 });
 
@@ -150,7 +150,7 @@ test("sound: only what is mixed is made", { skip }, async () => {
     await stretchSound(engine!, copy, dir, out, window);
     const now = elements(copy, "producer").map((e) => properties(e)["mlt_service"]).filter((s) => s !== "color"), files = await readdir(out);
     // The first sample that isn't silence, in frames.
-    const first = await Promise.all(files.map(async (f) => { const b = await readFile(join(out, f)); return Math.floor((b.subarray(80).findIndex((x) => x !== 0) / 6 / 1600) + 0.05); }));
+    const first = await Promise.all(files.map(async (f) => { const b = await readFile(join(out, f)); return Math.floor((b.subarray(80).findIndex((x) => x !== 0) / 8 / 1600) + 0.05); }));
     return [now, first];
   };
   assert.deepEqual(await kept([0, 30]), [["avformat-novalidate", "timewarp"], [0]]);
